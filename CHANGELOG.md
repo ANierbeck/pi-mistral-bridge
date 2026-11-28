@@ -150,6 +150,19 @@ Semantic Versioning.
 - `ask_vibe` no longer reports the requested mode as `vibeModeId` when the
   session advertised no modes and nothing was set; it reports the session's
   current mode (`modes.currentModeId`) or `unknown`.
+- Command output is sanitized on both channels: terminal escape and control
+  characters from config values, model names and discovery errors are
+  neutralized, and `Bearer` values are redacted before printing.
+- The doctor report includes the startup-discovery timeout and the model-refresh
+  interval, and a failed discovery now carries its remediation hint even when
+  older models remain registered.
+- A refresh aborted by session shutdown is reported as a shutdown warning, not
+  as a discovery failure, and `lastDiscovery` is not overwritten by that abort.
+- A background discovery failure now reaches the session UI: `ModelCatalog` gets
+  the extension's error sink (ADR-0013), which shows it through `ctx.ui.notify`.
+- A discovery result is published to Pi before the catalog commits it, so a
+  throwing publication (`registerProvider`) is retried on the next discovery
+  instead of leaving Pi with a list the catalog believes it published.
 
 ### Added
 
@@ -234,10 +247,10 @@ Semantic Versioning.
   and `refresh` forces a new discovery. Both explain a provider-name collision
   instead of printing an empty list, and write to `ui.notify` in TUI/RPC mode
   and to stdout when there is no UI.
-- Warnings and anomalies go through `ctx.ui.notify` once a session starts
-  (`src/notify.ts`), so they show up in the transcript instead of being written
-  to the raw terminal and painting over the TUI; stderr is used only before
-  `session_start`. One notifier is shared by the provider and the AskVibe pool.
+- Warnings and anomalies go through the ADR-0013 sink: `ctx.ui.notify` while a
+  session UI is attached, so they show up in the transcript instead of painting
+  over the TUI, and a record in `errors-<pid>.jsonl`. Nothing is written to
+  stderr on the runtime path.
 - `ModelCatalog.lastDiscovery` records the outcome of the most recent discovery
   (initial or background refresh) for the doctor.
 - Provider mode reports a Vibe rate limit to Pi through the `onResponse`

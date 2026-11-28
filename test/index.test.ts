@@ -558,6 +558,40 @@ describe('extension lifecycle wiring (session_start / session_shutdown)', () => 
       await provider.dispose();
     }
   });
+
+  it('routes background refresh failures to the session UI', async () => {
+    const fake: FakeSpawnHarness = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { pi, registrations, handlers } = makeFakePi();
+    const provider = registerMistralProvider(
+      pi,
+      { ...CONFIG, modelRefreshIntervalMs: 25 },
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: () => {},
+      }
+    );
+    try {
+      await waitFor(() => registrations.length === 1, 'provider registration');
+      const notes: string[] = [];
+      const ctx = {
+        hasUI: true,
+        ui: { notify: (text: string) => notes.push(text) },
+      } as unknown as ExtensionCommandContext;
+      await handlers.get('session_start')!({ type: 'session_start' }, ctx);
+
+      fake.behavior.failInitialize = true; // every later spawn fails the handshake
+      await waitFor(
+        () => notes.some((note) => note.includes('model refresh failed')),
+        'refresh anomaly in the UI'
+      );
+    } finally {
+      await provider.dispose();
+    }
+  });
 });
 
 // AGENTS.md §9 (ADR-0005): shipped src/ must not name a concrete Mistral

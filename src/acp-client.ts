@@ -1506,16 +1506,16 @@ export class VibeProcessPool {
     }
     // Concurrent gets of the same key share one in-flight spawn, so a
     // racing second `entries.set` can never orphan the first child.
-    const proc = await (this.pending.get(key) ?? this.startPending(key, modelAlias, thinking)).catch(
-      (error: unknown) => {
-        // dispose() aborts in-flight starts: report the pool state, not only the
-        // child's death (the cause is kept for debugging).
-        if (this.disposed) {
-          throw new AcpClientError('protocol', 'VibeProcessPool is disposed', { cause: error });
-        }
-        throw error;
+    const proc = await (
+      this.pending.get(key) ?? this.startPending(key, modelAlias, thinking)
+    ).catch((error: unknown) => {
+      // dispose() aborts in-flight starts: report the pool state, not only the
+      // child's death (the cause is kept for debugging).
+      if (this.disposed) {
+        throw new AcpClientError('protocol', 'VibeProcessPool is disposed', { cause: error });
       }
-    );
+      throw error;
+    });
     if (this.disposed) {
       // dispose() ran while the start was in flight: never register into a
       // disposed pool — terminate the fresh child and fail (AGENTS.md §15).
