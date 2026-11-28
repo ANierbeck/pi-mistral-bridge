@@ -6,6 +6,23 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Added
+
+- Error log file `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl`,
+  always written regardless of `debug`: one JSON line per bridge error or
+  warning with a fixed category and a sanitised message, no content
+  (ADR-0013).
+- Bridge errors are shown in Pi's UI via `ctx.ui.notify` (level `error`, at
+  most once per category per minute) when a UI is present.
+
+### Changed
+
+- Anomalies and warnings no longer go to stderr; they go to the error log
+  (and errors to Pi's UI). Discovery, refresh and turn failures report the
+  error class name, not the error text; permission anomalies no longer
+  include the Vibe-supplied title; unknown config keys are reported without
+  the file path.
+
 ## 0.1.4 - 2026-11-28
 
 ### Added

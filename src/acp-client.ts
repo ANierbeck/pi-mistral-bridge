@@ -49,6 +49,7 @@ import {
   sanitizeInheritedEnv,
   type BridgeMcpServer,
 } from './vibe-protocol.ts';
+import { BRIDGE_LOG_DIR_PARTS, resolveErrorSink, type ErrorSink } from './error-log.ts';
 
 // ------------------------------------------------------------------- errors
 
@@ -139,10 +140,8 @@ const defaultSpawnChild: SpawnChildFn = (command, args, env, cwd) =>
 // --------------------------------------------------------------- debug log
 
 /** Default debug log dir: `~/.pi/agent/logs/mistral-bridge/` (AGENTS.md §15). */
-export const DEBUG_LOG_DIR_PARTS = ['.pi', 'agent', 'logs', 'mistral-bridge'] as const;
-
 export function defaultDebugLogDir(): string {
-  return join(homedir(), ...DEBUG_LOG_DIR_PARTS);
+  return join(homedir(), ...BRIDGE_LOG_DIR_PARTS);
 }
 
 /**
@@ -765,7 +764,8 @@ export interface VibeAcpProcessOptions {
   debug: boolean;
   logDir: string;
   spawnChild?: SpawnChildFn | undefined;
-  onAnomaly?: ((message: string) => void) | undefined;
+  /** Error sink (ADR-0013); defaults to the error log in `logDir`. */
+  onAnomaly?: ErrorSink | undefined;
   /** Debug log file base, named per process by {@link debugLogFileName}. */
   logFileBase: string;
   /** Optional per-process sequence number of the debug log file (pool spawn counter). */
@@ -793,11 +793,6 @@ export interface VibeAcpProcessOptions {
     | undefined;
 }
 
-function defaultAnomalySink(message: string): void {
-  // src/ must not use console (eslint no-console); anomalies go to stderr.
-  process.stderr.write(`pi-mistral-bridge: ${message}\n`);
-}
-
 function describeExit(exit: { code: number | null; signal: string | null } | null): string {
   return `code ${exit?.code ?? 'null'}, signal ${exit?.signal ?? 'none'}`;
 }
@@ -823,7 +818,7 @@ export class VibeAcpProcess {
   private readonly ctx: acp.ClientContext;
   private readonly sessions = new Map<string, AcpSession>();
   private readonly debugLog: AcpDebugLog | null;
-  private readonly onAnomaly: (message: string) => void;
+  private readonly onAnomaly: ErrorSink;
   private readonly permissionHandler: VibeAcpProcessOptions['permissionHandler'];
   private exitInfo: { code: number | null; signal: string | null } | null = null;
 
@@ -840,7 +835,7 @@ export class VibeAcpProcess {
     this.ctx = conn.agent;
     this.debugLog = debugLog;
     this.abortWatchdogMs = options.abortWatchdogMs;
-    this.onAnomaly = options.onAnomaly ?? defaultAnomalySink;
+    this.onAnomaly = resolveErrorSink(options.onAnomaly, options.logDir);
     this.permissionHandler = options.permissionHandler;
   }
 
@@ -1046,10 +1041,14 @@ export class VibeAcpProcess {
       params.options.find((o) => o.optionId === wantedId) ??
       params.options.find((o) => o.kind === wantedKind);
     if (!bridge) {
-      this.onAnomaly(
-        `rejected session/request_permission for non-Pi toolCallId ${params.toolCall.toolCallId} ` +
-          `(tool_name=${shortToolName(info?.toolName)}, title=${info?.title ?? 'unknown'}) — ADR-0006 anomaly`
-      );
+      // content-free (ADR-0013): the Vibe-supplied title can carry arguments
+      this.onAnomaly({
+        severity: 'error',
+        category: 'permission-anomaly',
+        message:
+          `rejected session/request_permission for non-Pi toolCallId ${params.toolCall.toolCallId} ` +
+          `(tool_name=${shortToolName(info?.toolName)}) — ADR-0006 anomaly`,
+      });
     }
     this.debugLog?.write('system', {
       permission_decision: {
@@ -1135,7 +1134,8 @@ export interface VibeProcessPoolOptions {
   logDir?: string;
   /** Test injection: child spawn. Defaults to `node:child_process.spawn`. */
   spawnChild?: SpawnChildFn | undefined;
-  onAnomaly?: ((message: string) => void) | undefined;
+  /** Error sink (ADR-0013); defaults to the error log in `logDir`. */
+  onAnomaly?: ErrorSink | undefined;
   /** Passed to every spawned process; AskVibe pools install the ADR-0004 handler here. */
   permissionHandler?: VibeAcpProcessOptions['permissionHandler'];
 }

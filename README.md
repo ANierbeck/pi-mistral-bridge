@@ -236,6 +236,12 @@ to anything under Vibe's own directory.
 - Debug logs are written only when `debug: true`, under
   `~/.pi/agent/logs/mistral-bridge/`, with authorization headers and tokens
   redacted.
+- Error records are always written, regardless of `debug`, to
+  `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl` (ADR-0013). They hold
+  a time, a severity, a fixed category and a short sanitised message only —
+  no prompts, tool arguments, tool results or payloads. Errors are also shown
+  in Pi's UI (at most once per category per minute); warnings go to the file
+  only. Nothing is written to stderr.
 - All `vibe-acp` child processes are cleaned up on Pi session shutdown, on
   abort, and on extension reload — no orphaned processes.
 
@@ -251,7 +257,7 @@ to anything under Vibe's own directory.
 ## Troubleshooting
 
 - **No `mistral-bridge` models in the picker**, or a `model discovery failed` /
-  `vibe-acp --setup` hint on stderr: Vibe is probably not signed in. Run
+  `vibe-acp --setup` notification (also recorded in `errors-<pid>.jsonl`): Vibe is probably not signed in. Run
   `vibe-acp --setup`, then `/reload` in Pi.
 - **Errors starting with `Mistral Vibe quota exceeded`**: Vibe surfaced a
   quota/429 or rate-limit error from Mistral (Vibe's ACP error code `-31001`
@@ -264,7 +270,12 @@ to anything under Vibe's own directory.
   bridge never handles credentials itself.
 - **Config errors** name the file and key, e.g.
   `mistral-bridge.json at …: "toolPreTimeoutMs" must not exceed 60000 ms …`.
-  Unknown keys only warn (`pi-mistral-bridge: unknown key "…" (ignored)`).
+  Unknown keys only warn, as a record in `errors-<pid>.jsonl`
+  (`mistral-bridge.json: unknown key "…" (ignored)`).
+- **Error log**: `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl` is
+  always written, one JSON line per error or warning
+  (`t`, `severity`, `category`, `message`, optional `counters`, `notified`).
+  It contains no content and is separate from the debug logs.
 - **Debugging**: set `"debug": true`, reproduce, then inspect the redacted
   JSONL logs under `~/.pi/agent/logs/mistral-bridge/`. Every file name
   carries the id of the Pi process that wrote it, so concurrent Pi processes

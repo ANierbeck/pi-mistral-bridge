@@ -42,13 +42,19 @@
  * `vibe-acp --setup` if Vibe is not signed in — the bridge never asks for or
  * stores a key, AGENTS.md §14).
  */
-import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ExtensionUIContext,
+  ProviderConfig,
+} from '@earendil-works/pi-coding-agent';
 import { getBuiltinProviders } from '@earendil-works/pi-ai/providers/all';
 import { DEFAULT_PROVIDER_NAME, loadConfig, type BridgeConfig } from './config.ts';
 import type { SpawnChildFn } from './acp-client.ts';
 import { MistralProvider } from './provider.ts';
 import { registerAskVibeTool, type AskVibeManager, type RegisterAskVibeDeps } from './ask-vibe.ts';
 import { ModelCatalog, PI_BUILTIN_MISTRAL_PROVIDER } from './models.ts';
+import { createFileErrorSink, errorNameOf, type ErrorSink } from './error-log.ts';
 // The capability fallbacks and the reserved builtin provider name live in
 // src/models.ts (T7) next to the catalog that uses them; re-exported here so
 // the entry-point module keeps its stable public surface.
@@ -102,12 +108,47 @@ export interface RegisterMistralProviderDeps {
   cwd?: string | undefined;
   /** Test injection: child spawn. */
   spawnChild?: SpawnChildFn | undefined;
-  /** Anomaly sink. */
-  onAnomaly?: ((message: string) => void) | undefined;
-  /** Warning sink for discovery failures; defaults to stderr. */
-  onWarn?: ((message: string) => void) | undefined;
-  /** Debug log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
+  /** Error sink for anomalies; defaults to the extension's {@link ExtensionErrorSink}. */
+  onAnomaly?: ErrorSink | undefined;
+  /** Error sink for discovery/startup reports; defaults to the extension's {@link ExtensionErrorSink}. */
+  onWarn?: ErrorSink | undefined;
+  /** Debug and error log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
   logDir?: string | undefined;
+}
+
+/**
+ * The extension's ONE error sink per load (ADR-0013): every record goes to
+ * `errors-<pid>.jsonl`; errors are also shown via `ctx.ui.notify` while a
+ * session with a UI is running ({@link setUi} from `session_start`, cleared
+ * on `session_shutdown`). Without a UI (print mode, subagents) only the file
+ * is written.
+ */
+export interface ExtensionErrorSink {
+  sink: ErrorSink;
+  setUi(ui: ExtensionUIContext | undefined): void;
+}
+
+/** Creates the {@link ExtensionErrorSink}; `dir` defaults to the bridge log dir. */
+export function createExtensionErrorSink(dir?: string): ExtensionErrorSink {
+  let currentUi: ExtensionUIContext | undefined;
+  const sink = createFileErrorSink({
+    dir,
+    notify: (message, level) => {
+      if (!currentUi) return false;
+      currentUi.notify(`pi-mistral-bridge: ${message}`, level);
+      return true;
+    },
+  });
+  return {
+    sink,
+    setUi: (ui): void => {
+      currentUi = ui;
+    },
+  };
+}
+
+function uiOf(ctx: ExtensionContext | undefined): ExtensionUIContext | undefined {
+  return ctx?.hasUI ? ctx.ui : undefined;
 }
 
 /**
@@ -137,7 +178,7 @@ export interface RegisteredBridge {
 async function awaitFirstDiscovery(
   firstDiscovery: Promise<void>,
   config: BridgeConfig,
-  warn: (message: string) => void
+  warn: ErrorSink
 ): Promise<void> {
   let timedOut = false;
   const timeout = new Promise<'timeout'>((resolve) => {
@@ -155,11 +196,14 @@ async function awaitFirstDiscovery(
     timeout,
   ]);
   if (timedOut) {
-    warn(
-      `startup model discovery still in progress after ${config.startupDiscoveryTimeoutMs} ms — ` +
+    warn({
+      severity: 'warning',
+      category: 'discovery-slow',
+      message:
+        `startup model discovery still in progress after ${config.startupDiscoveryTimeoutMs} ms — ` +
         `continuing startup; the "${config.providerName}" models appear as soon as the discovery ` +
-        `finishes (the background refresh keeps the list flowing)`
-    );
+        `finishes`,
+    });
   }
 }
 
@@ -173,26 +217,25 @@ async function awaitFirstDiscovery(
 function registerProviderWithStartup(
   pi: ExtensionAPI,
   config: BridgeConfig,
-  deps: RegisterMistralProviderDeps = {}
+  deps: RegisterMistralProviderDeps,
+  errors: ExtensionErrorSink
 ): RegisteredBridge {
   const cwd = deps.cwd ?? process.cwd();
-  const warn: (message: string) => void =
-    deps.onWarn ??
-    ((message: string): void => {
-      process.stderr.write(`pi-mistral-bridge: ${message}\n`);
-    });
+  const warn = deps.onWarn ?? errors.sink;
+  const onAnomaly = deps.onAnomaly ?? errors.sink;
 
   // AGENTS.md §6: the bridge registers only its OWN provider; it must never
   // shadow any provider Pi already registers (registerProvider REPLACES the
   // model list of the named provider). The reserved names are Pi's builtin
   // providers, resolved at runtime (see reservedProviderNames).
   if (reservedProviderNames().has(config.providerName)) {
-    warn(
-      `mistral-bridge.json: "providerName" must not be "${config.providerName}" — it collides with a ` +
-        `provider Pi already registers, and the bridge never registers or shadows a provider it does ` +
-        `not own (AGENTS.md §6); nothing was registered. Choose a unique name (default ` +
-        `"${DEFAULT_PROVIDER_NAME}").`
-    );
+    warn({
+      severity: 'error',
+      category: 'provider-name-collision',
+      message:
+        `mistral-bridge.json: "providerName" "${config.providerName}" collides with a Pi provider; ` +
+        `nothing was registered (AGENTS.md §6). Choose a unique name (default "${DEFAULT_PROVIDER_NAME}").`,
+    });
     // Register NOTHING (AGENTS.md §6). The returned provider is an inert
     // placeholder so the caller's lifecycle hooks have a valid object: no
     // discovery spawn, no bridge/pool, no registerProvider call.
@@ -200,7 +243,7 @@ function registerProviderWithStartup(
       config,
       cwd,
       spawnChild: deps.spawnChild,
-      onAnomaly: deps.onAnomaly,
+      onAnomaly,
       logDir: deps.logDir,
     });
     pi.on('session_shutdown', () => {
@@ -216,7 +259,7 @@ function registerProviderWithStartup(
     config,
     cwd,
     spawnChild: deps.spawnChild,
-    onAnomaly: deps.onAnomaly,
+    onAnomaly,
     logDir: deps.logDir,
     onUsageContextSize: (apiId, contextSize): void =>
       catalogRef.current?.noteContextSize(apiId, contextSize),
@@ -236,7 +279,7 @@ function registerProviderWithStartup(
     config,
     cwd,
     spawnChild: deps.spawnChild,
-    onAnomaly: deps.onAnomaly,
+    onAnomaly,
     logDir: deps.logDir,
     onModels: (models, aliasByApiId): void => {
       if (provider.isDisposed) return; // disposed during discovery: register nothing
@@ -275,19 +318,24 @@ function registerProviderWithStartup(
       if (!catalog.isDisposed) {
         // register NOTHING on failure (an empty models list would replace the
         // provider's list with nothing); the message tells the user what to do
-        warn(
-          `model discovery failed — no "${config.providerName}" models registered; if Vibe is not ` +
-            `signed in run \`vibe-acp --setup\`, then /reload. (${String(error)})`
-        );
+        warn({
+          severity: 'error',
+          category: 'discovery-failed',
+          message:
+            `model discovery failed — no "${config.providerName}" models registered; if Vibe is not ` +
+            `signed in run \`vibe-acp --setup\`, then /reload. (${errorNameOf(error)})`,
+        });
       }
     }
   })();
   const startupReady = awaitFirstDiscovery(firstDiscovery, config, warn);
 
-  pi.on('session_start', () => {
+  pi.on('session_start', (_event, ctx) => {
+    errors.setUi(uiOf(ctx));
     void provider.openSession();
   });
   pi.on('session_shutdown', () => {
+    errors.setUi(undefined);
     void provider.dispose();
   });
   return { provider, startupReady };
@@ -304,7 +352,8 @@ export function registerMistralProvider(
   config: BridgeConfig,
   deps: RegisterMistralProviderDeps = {}
 ): MistralProvider {
-  return registerProviderWithStartup(pi, config, deps).provider;
+  return registerProviderWithStartup(pi, config, deps, createExtensionErrorSink(deps.logDir))
+    .provider;
 }
 
 // ------------------------------------------------------------- entry point
@@ -330,10 +379,13 @@ export interface WiredExtension {
 export function wireExtension(
   pi: ExtensionAPI,
   config: BridgeConfig,
-  deps: WireExtensionDeps = {}
+  deps: WireExtensionDeps = {},
+  errors: ExtensionErrorSink = createExtensionErrorSink(deps.logDir)
 ): WiredExtension {
-  const { provider, startupReady } = registerProviderWithStartup(pi, config, deps);
-  const askVibe = config.askVibe.enabled ? registerAskVibeTool(pi, config, deps) : null;
+  const { provider, startupReady } = registerProviderWithStartup(pi, config, deps, errors);
+  const askVibe = config.askVibe.enabled
+    ? registerAskVibeTool(pi, config, { ...deps, onAnomaly: deps.onAnomaly ?? errors.sink })
+    : null;
   return { provider, askVibe, startupReady };
 }
 
@@ -349,9 +401,10 @@ export function wireExtension(
 export async function bridgeExtension(
   pi: ExtensionAPI,
   config: BridgeConfig,
-  deps: WireExtensionDeps = {}
+  deps: WireExtensionDeps = {},
+  errors: ExtensionErrorSink = createExtensionErrorSink(deps.logDir)
 ): Promise<WiredExtension> {
-  const wired = wireExtension(pi, config, deps);
+  const wired = wireExtension(pi, config, deps, errors);
   await wired.startupReady;
   return wired;
 }
@@ -364,5 +417,6 @@ export async function bridgeExtension(
  * `startupDiscoveryTimeoutMs` (see the module doc).
  */
 export default async function (pi: ExtensionAPI): Promise<void> {
-  await bridgeExtension(pi, loadConfig(process.cwd()));
+  const errors = createExtensionErrorSink();
+  await bridgeExtension(pi, loadConfig(process.cwd(), { onWarn: errors.sink }), {}, errors);
 }

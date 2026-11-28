@@ -85,6 +85,7 @@ import {
   type VibeAcpProcess,
 } from './acp-client.ts';
 import { ASK_VIBE_MODES, isAskVibeMode, type AskVibeMode, type BridgeConfig } from './config.ts';
+import { resolveErrorSink, type ErrorSink } from './error-log.ts';
 import {
   modeStateFromConfigOptions,
   PERMISSION_OPTION_ALLOW_ONCE,
@@ -153,14 +154,15 @@ export interface AskVibeManagerOptions {
   /** The Pi session cwd, passed to `session/new`. */
   cwd: string;
   spawnChild?: SpawnChildFn | undefined;
-  onAnomaly?: ((message: string) => void) | undefined;
+  /** Error sink (ADR-0013); defaults to the error log in `logDir`. */
+  onAnomaly?: ErrorSink | undefined;
   logDir?: string | undefined;
 }
 
 export interface RegisterAskVibeDeps {
   cwd?: string | undefined;
   spawnChild?: SpawnChildFn | undefined;
-  onAnomaly?: ((message: string) => void) | undefined;
+  onAnomaly?: ErrorSink | undefined;
   logDir?: string | undefined;
 }
 
@@ -231,6 +233,7 @@ function pickOption(
  */
 export class AskVibeManager {
   private readonly options: AskVibeManagerOptions;
+  private readonly errorSink: ErrorSink;
   private pool: VibeProcessPool | null = null;
   private disposed = false;
   /** UI state of the CURRENT ask call (calls are serialized; see ask()). */
@@ -244,6 +247,7 @@ export class AskVibeManager {
 
   constructor(options: AskVibeManagerOptions) {
     this.options = options;
+    this.errorSink = resolveErrorSink(options.onAnomaly, options.logDir);
   }
 
   get isDisposed(): boolean {
@@ -279,7 +283,7 @@ export class AskVibeManager {
       cwd: this.options.cwd,
       logDir: this.options.logDir ?? defaultDebugLogDir(),
       spawnChild: this.options.spawnChild,
-      onAnomaly: this.options.onAnomaly,
+      onAnomaly: this.errorSink,
       permissionHandler: (params, proc): Promise<acp.RequestPermissionResponse> =>
         this.handlePermissionRequest(params, proc),
     });
@@ -341,7 +345,11 @@ export class AskVibeManager {
         details.vibeModeId = resolution.modeId;
         if (resolution.note) {
           details.modeNote = resolution.note;
-          this.options.onAnomaly?.(`ask_vibe: ${resolution.note}`);
+          this.errorSink({
+            severity: 'warning',
+            category: 'ask-vibe',
+            message: `ask_vibe: ${resolution.note}`,
+          });
         }
         if (resolution.set) {
           try {
@@ -472,10 +480,13 @@ export class AskVibeManager {
     // Persisting grants are refused by kind OR optionId prefix — Vibe must
     // not slip an allow_always* id past on a mismatched kind.
     if (option.kind === 'allow_always' || option.optionId.startsWith('allow_always')) {
-      this.options.onAnomaly?.(
-        `ask_vibe: downgraded persisting permission option "${option.optionId}" (kind "${option.kind}") to ${PERMISSION_OPTION_ALLOW_ONCE} — ` +
-          'the bridge never answers allow_always* grants (src/vibe-protocol.ts)'
-      );
+      this.errorSink({
+        severity: 'warning',
+        category: 'ask-vibe',
+        message:
+          `ask_vibe: downgraded persisting permission option "${option.optionId}" (kind "${option.kind}") to ${PERMISSION_OPTION_ALLOW_ONCE} — ` +
+          'the bridge never answers allow_always* grants (src/vibe-protocol.ts)',
+      });
       return allowOnce ? selected(allowOnce) : { outcome: { outcome: 'cancelled' } };
     }
     return selected(option);
