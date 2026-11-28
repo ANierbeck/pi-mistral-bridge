@@ -297,6 +297,19 @@ Gates before every commit: `npm run typecheck`, `npm run lint`,
 `npm run format:check`, `npx vitest run`, `npm run test:coverage`,
 `npm run build`, `npm run secret-scan`.
 
+### Try a local build without releasing
+
+```bash
+npm run build
+pi -ne -e ./dist/index.js          # -ne: skip installed extensions (no duplicate provider)
+```
+
+`-ne` keeps the installed npm copy from loading next to the local build;
+`-e` loads exactly the built `dist/index.js`. Add `--offline` and
+`--list-models` for a quick check that needs no prompt. Check
+`~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl` for bridge errors; they
+are written even with `debug: false`.
+
 ## Acknowledgments
 
 Modelled on [pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge)
