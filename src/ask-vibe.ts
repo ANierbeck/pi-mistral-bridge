@@ -348,7 +348,8 @@ export class AskVibeManager {
           this.errorSink({
             severity: 'warning',
             category: 'ask-vibe',
-            message: `ask_vibe: ${resolution.note}`,
+            // constant text (ADR-0013): the ids live in details.modeNote only
+            message: 'ask_vibe: requested mode was not set verbatim — see details.modeNote',
           });
         }
         if (resolution.set) {
@@ -483,8 +484,9 @@ export class AskVibeManager {
       this.errorSink({
         severity: 'warning',
         category: 'ask-vibe',
+        // constant text (ADR-0013): no option ids or kinds
         message:
-          `ask_vibe: downgraded persisting permission option "${option.optionId}" (kind "${option.kind}") to ${PERMISSION_OPTION_ALLOW_ONCE} — ` +
+          `ask_vibe: downgraded a persisting permission option to ${PERMISSION_OPTION_ALLOW_ONCE} — ` +
           'the bridge never answers allow_always* grants (src/vibe-protocol.ts)',
       });
       return allowOnce ? selected(allowOnce) : { outcome: { outcome: 'cancelled' } };

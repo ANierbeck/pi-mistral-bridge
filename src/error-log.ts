@@ -87,7 +87,8 @@ export function errorNameOf(error: unknown): string {
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
 
-function sanitiseMessage(message: string): string {
+/** Strips control characters and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. */
+export function sanitiseMessage(message: string): string {
   return message.replace(CONTROL_CHARS_RE, '').slice(0, MAX_ERROR_MESSAGE_LENGTH);
 }
 
@@ -117,10 +118,11 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
   };
 
   const sink = (event: ErrorEvent): void => {
-    const at = now();
-    const message = sanitiseMessage(event.message);
-    const notified = notifyOnce(event, message, at);
     try {
+      const at = now();
+      // coerced: a non-string message at runtime must never make the sink throw
+      const message = sanitiseMessage(String(event.message ?? ''));
+      const notified = notifyOnce(event, message, at);
       const dir = options.dir ?? defaultErrorLogDir();
       const record = {
         t: new Date(at).toISOString(),

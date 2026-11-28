@@ -797,10 +797,6 @@ function describeExit(exit: { code: number | null; signal: string | null } | nul
   return `code ${exit?.code ?? 'null'}, signal ${exit?.signal ?? 'none'}`;
 }
 
-function shortToolName(value: unknown): string {
-  return typeof value === 'string' ? value : 'unknown';
-}
-
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One spawned `vibe-acp` process and its ACP connection. */
@@ -1041,13 +1037,11 @@ export class VibeAcpProcess {
       params.options.find((o) => o.optionId === wantedId) ??
       params.options.find((o) => o.kind === wantedKind);
     if (!bridge) {
-      // content-free (ADR-0013): the Vibe-supplied title can carry arguments
+      // constant text (ADR-0013): neither the Vibe-supplied title nor ids/tool names
       this.onAnomaly({
         severity: 'error',
         category: 'permission-anomaly',
-        message:
-          `rejected session/request_permission for non-Pi toolCallId ${params.toolCall.toolCallId} ` +
-          `(tool_name=${shortToolName(info?.toolName)}) — ADR-0006 anomaly`,
+        message: 'rejected session/request_permission for a non-Pi tool call — ADR-0006 anomaly',
       });
     }
     this.debugLog?.write('system', {

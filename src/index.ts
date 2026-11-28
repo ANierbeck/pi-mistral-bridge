@@ -54,7 +54,14 @@ import type { SpawnChildFn } from './acp-client.ts';
 import { MistralProvider } from './provider.ts';
 import { registerAskVibeTool, type AskVibeManager, type RegisterAskVibeDeps } from './ask-vibe.ts';
 import { ModelCatalog, PI_BUILTIN_MISTRAL_PROVIDER } from './models.ts';
-import { createFileErrorSink, errorNameOf, type ErrorSink } from './error-log.ts';
+import {
+  createFileErrorSink,
+  errorNameOf,
+  sanitiseMessage,
+  type ErrorCategory,
+  type ErrorSeverity,
+  type ErrorSink,
+} from './error-log.ts';
 // The capability fallbacks and the reserved builtin provider name live in
 // src/models.ts (T7) next to the catalog that uses them; re-exported here so
 // the entry-point module keeps its stable public surface.
@@ -120,8 +127,10 @@ export interface RegisterMistralProviderDeps {
  * The extension's ONE error sink per load (ADR-0013): every record goes to
  * `errors-<pid>.jsonl`; errors are also shown via `ctx.ui.notify` while a
  * session with a UI is running ({@link setUi} from `session_start`, cleared
- * on `session_shutdown`). Without a UI (print mode, subagents) only the file
- * is written.
+ * on `session_shutdown`). Errors raised before any UI is known (Pi awaits the
+ * factory before `session_start`) are held, latest per category, and shown
+ * when a UI arrives. Without a UI (print mode, subagents) only the file is
+ * written.
  */
 export interface ExtensionErrorSink {
   sink: ErrorSink;
@@ -131,18 +140,39 @@ export interface ExtensionErrorSink {
 /** Creates the {@link ExtensionErrorSink}; `dir` defaults to the bridge log dir. */
 export function createExtensionErrorSink(dir?: string): ExtensionErrorSink {
   let currentUi: ExtensionUIContext | undefined;
+  // Errors raised while no UI is known (Pi awaits the factory before
+  // session_start): the latest message per category, shown once a UI arrives.
+  const pending = new Map<ErrorCategory, string>();
+  const show = (ui: ExtensionUIContext, message: string, level: ErrorSeverity): void => {
+    ui.notify(`pi-mistral-bridge: ${message}`, level);
+  };
   const sink = createFileErrorSink({
     dir,
     notify: (message, level) => {
       if (!currentUi) return false;
-      currentUi.notify(`pi-mistral-bridge: ${message}`, level);
+      show(currentUi, message, level);
       return true;
     },
   });
   return {
-    sink,
+    sink: (event) => {
+      sink(event);
+      if (event.severity === 'error' && !currentUi) {
+        pending.set(event.category, sanitiseMessage(String(event.message ?? '')));
+      }
+    },
     setUi: (ui): void => {
       currentUi = ui;
+      if (!ui) return;
+      const flushed = [...pending.values()];
+      pending.clear();
+      for (const message of flushed) {
+        try {
+          show(ui, message, 'error');
+        } catch {
+          // a UI failure never breaks the session start
+        }
+      }
     },
   };
 }
