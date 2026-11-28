@@ -146,13 +146,23 @@ export const PI_TOOL_PREFIX = 'pi__';
 export const MCP_DISPLAY_NAME_PREFIX = 'mcp_';
 
 /**
- * The `mcp_<server>.` display-name prefix for a given MCP server (Vibe
- * normalizes the server name, `[^A-Za-z0-9_$]` → `_`, in display names;
- * run 6: server `pi-1` publishes `pi_1_pi__echo_a` on vibe-acp 3.1.4).
+/**
+ * Vibe's normalization of an MCP server name in display names and group names:
+ * every character outside `[A-Za-z0-9_$]` becomes `_` (vibe 3.1.4,
+ * `vibe/_mcp_naming.py` `_IDENTIFIER_CHARACTER`; run 6: server `pi-1` publishes
+ * `pi_1_pi__echo_a`). A hyphen is NOT kept. Everything matched against a display
+ * name must use this form.
+ */
+export function normalizeMcpServerName(mcpServerName: string): string {
+  return mcpServerName.replace(/[^A-Za-z0-9_$]/g, '_');
+}
+
+/**
+ * The `mcp_<server>.` display-name prefix for a given MCP server (normalized
+ * per {@link normalizeMcpServerName}).
  */
 export function buildMcpDisplayNamePrefix(mcpServerName: string): string {
-  const normalized = mcpServerName.replace(/[^A-Za-z0-9_$]/g, '_');
-  return `${MCP_DISPLAY_NAME_PREFIX}${normalized}.`;
+  return `${MCP_DISPLAY_NAME_PREFIX}${normalizeMcpServerName(mcpServerName)}.`;
 }
 
 /**
@@ -225,7 +235,10 @@ export function sessionMcpServerName(family: string, label: number): string {
  * `["<family>_[0-9]*_pi__*", "read_file"]` (ADR-0011).
  */
 export function buildEnabledToolsGlobs(family: string): string[] {
-  return [`${family}_[0-9]*_${PI_TOOL_PREFIX}*`, ...PROVIDER_ENABLED_BUILTIN_TOOLS];
+  return [
+    `${normalizeMcpServerName(family)}_[0-9]*_${PI_TOOL_PREFIX}*`,
+    ...PROVIDER_ENABLED_BUILTIN_TOOLS,
+  ];
 }
 
 /** Serializes the allowlist globs as the JSON-array env value. */

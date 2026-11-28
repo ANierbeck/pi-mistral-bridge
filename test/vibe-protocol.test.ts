@@ -109,6 +109,16 @@ describe('allowlist glob builder (VIBE_ENABLED_TOOLS)', () => {
     expect(fnmatch(piToolGlob, normalize('pi_notes_pi__echo'))).toBe(false);
   });
 
+  it('normalizes the server name the same way Vibe normalizes display names', () => {
+    // Vibe publishes `{normalized_server}_pi__<tool>` and matches the allowlist
+    // against that display name; `normalizeMcpServerName` applies the 3.1.4 rule
+    // `[^A-Za-z0-9_$] -> _` (a hyphen becomes `_` too). With a raw name the glob
+    // matches nothing and every Pi tool is policy-denied without a permission request.
+    expect(buildEnabledToolsGlobs('pi.bridge')).toEqual(['pi_bridge_[0-9]*_pi__*', 'read_file']);
+    expect(buildEnabledToolsGlobs('pi bridge')).toEqual(['pi_bridge_[0-9]*_pi__*', 'read_file']);
+    expect(buildEnabledToolsGlobs('pi-bridge')).toEqual(['pi_bridge_[0-9]*_pi__*', 'read_file']);
+  });
+
   it('serializes the globs as a JSON array env value', () => {
     expect(buildEnabledToolsEnvValue('pi')).toBe('["pi_[0-9]*_pi__*","read_file"]');
     expect(JSON.parse(buildEnabledToolsEnvValue('pi'))).toEqual(['pi_[0-9]*_pi__*', 'read_file']);
