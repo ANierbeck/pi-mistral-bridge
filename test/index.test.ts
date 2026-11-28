@@ -22,6 +22,7 @@ import type { BridgeConfig } from '../src/config.ts';
 import {
   BRIDGE_API,
   bridgeExtension,
+  createExtensionErrorSink,
   FALLBACK_CONTEXT_WINDOW,
   FALLBACK_MAX_TOKENS,
   registerMistralProvider,
@@ -586,6 +587,69 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
         category: 'discovery-failed',
         notified: true,
       });
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('a discovery failure BEFORE session_start reaches the UI once the session starts; its file record stays notified:false', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-early-'));
+    const fake = hungDiscovery();
+    const { pi, handlers } = makeFakePi();
+    const notified: Array<[string, string | undefined]> = [];
+    const { provider } = wireExtension(
+      pi,
+      { ...CONFIG, discoveryTimeoutMs: 100, debug: false },
+      { cwd: CWD, spawnChild: fake.spawnChild, logDir }
+    );
+    try {
+      // Pi awaits the factory first: the failure happens with no UI known yet
+      await waitFor(
+        () => readdirSync(logDir).includes(`errors-${process.pid}.jsonl`),
+        'early error record'
+      );
+      expect(notified).toEqual([]);
+      await handlers.get('session_start')!(
+        { type: 'session_start' },
+        { hasUI: true, ui: { notify: (m: string, t?: string) => notified.push([m, t]) } }
+      );
+      expect(notified).toHaveLength(1);
+      expect(notified[0][1]).toBe('error');
+      expect(notified[0][0]).toContain('model discovery failed');
+      expect(errorRecords(logDir)[0]).toMatchObject({
+        category: 'discovery-failed',
+        notified: false,
+      });
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('after session_shutdown an error no longer calls the old ctx.ui.notify and its record says notified:false', async () => {
+    // Discovery is aborted by the shutdown, so drive the extension's sink
+    // through the same setUi calls the lifecycle handlers make.
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-shutdown-'));
+    const fake = hungDiscovery();
+    const { pi, handlers } = makeFakePi();
+    const notified: string[] = [];
+    const errors = createExtensionErrorSink(logDir);
+    const { provider } = wireExtension(
+      pi,
+      { ...CONFIG, discoveryTimeoutMs: 30_000 },
+      { cwd: CWD, spawnChild: fake.spawnChild, logDir },
+      errors
+    );
+    try {
+      await handlers.get('session_start')!(
+        { type: 'session_start' },
+        { hasUI: true, ui: { notify: (m: string) => notified.push(m) } }
+      );
+      await handlers.get('session_shutdown')!({ type: 'session_shutdown', reason: 'quit' }, {});
+      errors.sink({ severity: 'error', category: 'consume-failed', message: 'after shutdown' });
+      expect(notified).toEqual([]);
+      expect(errorRecords(logDir)).toEqual([
+        expect.objectContaining({ category: 'consume-failed', notified: false }),
+      ]);
     } finally {
       await provider.dispose();
     }

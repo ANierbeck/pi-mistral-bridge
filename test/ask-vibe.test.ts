@@ -267,7 +267,9 @@ describe('ask_vibe tool registration + basic ask (ADR-0004)', () => {
       expect(result.details.vibeModeId).toBe('ask'); // the effective mode actually set
       expect(result.details.modeNote).toMatch(/plan/);
       expect(result.details.modeNote).toMatch(/ask/);
-      expect(h.anomalies.some((m) => /plan/.test(m) && /ask/.test(m))).toBe(true);
+      // the warning is constant text (ADR-0013): no mode ids, only details.modeNote carries them
+      expect(h.anomalies.some((m) => /mode/.test(m))).toBe(true);
+      expect(h.anomalies.some((m) => /plan|"ask"|accept-edits/.test(m))).toBe(false);
     } finally {
       await h.manager.dispose();
     }
@@ -749,8 +751,9 @@ describe('ask_vibe edge branches', () => {
         outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
       });
       expect(
-        h.anomalies.some((m) => m.includes('downgrad') && m.includes('allow_always_custom'))
+        h.anomalies.some((m) => m.includes('downgrad') && !m.includes('allow_always_custom'))
       ).toBe(true);
+      expect(h.anomalies.some((m) => m.includes('allow_always_custom'))).toBe(false);
     } finally {
       await h.manager.dispose();
     }

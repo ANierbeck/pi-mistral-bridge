@@ -186,6 +186,19 @@ describe('createFileErrorSink', () => {
     expect(stdout).not.toHaveBeenCalled();
   });
 
+  it('never throws on a non-string message at runtime and still writes a record', () => {
+    const dir = tmpDir('error-non-string');
+    const sink = createFileErrorSink({ dir, pid: PID });
+    expect(() =>
+      sink({ severity: 'error', category: 'consume-failed', message: undefined as never })
+    ).not.toThrow();
+    expect(() =>
+      sink({ severity: 'error', category: 'stream-ended', message: 42 as never })
+    ).not.toThrow();
+    expect(sink.writeFailures).toBe(0);
+    expect(readRecords(dir).map((r) => r.message)).toEqual(['', '42']);
+  });
+
   it('never throws when notify throws', () => {
     const dir = tmpDir('error-notify-throws');
     const sink = createFileErrorSink({
@@ -238,13 +251,16 @@ describe('default sink (no sink injected)', () => {
   });
 });
 
-describe('static guard: no stderr on the runtime path', () => {
-  it('src/ contains no process.stderr.write', () => {
-    const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
-    const offenders = readdirSync(srcDir, { recursive: true })
-      .map(String)
-      .filter((file) => file.endsWith('.ts'))
-      .filter((file) => readFileSync(join(srcDir, file), 'utf8').includes('process.stderr.write'));
+describe('static guard: no stderr, stdout or console on the runtime path', () => {
+  const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
+  const srcFiles = readdirSync(srcDir, { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith('.ts'));
+
+  it.each(['process.stderr', 'process.stdout', 'console.'])('src/ contains no %s', (needle) => {
+    const offenders = srcFiles.filter((file) =>
+      readFileSync(join(srcDir, file), 'utf8').includes(needle)
+    );
     expect(offenders).toEqual([]);
   });
 });

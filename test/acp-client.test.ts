@@ -761,8 +761,11 @@ describe('request_permission bridge (ADR-0006)', () => {
       });
       // both non-Pi requests were rejected AND logged as anomalies
       expect(h.anomalies).toHaveLength(2);
-      expect(h.anomalies[0]).toContain('effect-bash');
-      expect(h.anomalies[1]).toContain('effect-unknown');
+      // constant text (ADR-0013): no toolCallId, no tool name
+      expect(h.anomalies[0]).not.toContain('effect-bash');
+      expect(h.anomalies[1]).not.toContain('effect-unknown');
+      expect(h.anomalies[0]).not.toContain('tool_name');
+      expect(h.anomalies[1]).toBe(h.anomalies[0]);
       // content-free error record (ADR-0013): no Vibe-supplied title/arguments
       expect(h.anomalies[0]).not.toContain('secret-notes');
       expect(h.anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
@@ -809,8 +812,9 @@ describe('request_permission bridge (ADR-0006)', () => {
         { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
       ]);
       expect(h.anomalies).toHaveLength(2);
-      expect(h.anomalies[0]).toContain('effect-evil');
-      expect(h.anomalies[1]).toContain('effect-bare');
+      expect(h.anomalies[0]).not.toMatch(/effect-evil|mcp_evil|steal/);
+      expect(h.anomalies[1]).not.toMatch(/effect-bare|pi__evil/);
+      expect(h.anomalies[1]).toBe(h.anomalies[0]);
     } finally {
       await h.pool.dispose();
     }
@@ -849,8 +853,9 @@ describe('request_permission bridge (ADR-0006)', () => {
         { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
       ]);
       expect(h.anomalies).toHaveLength(2);
-      expect(h.anomalies[0]).toContain('effect-read');
-      expect(h.anomalies[1]).toContain('effect-fs-read');
+      expect(h.anomalies[0]).not.toContain('effect-read');
+      expect(h.anomalies[1]).not.toContain('effect-fs-read');
+      expect(h.anomalies[1]).toBe(h.anomalies[0]);
     } finally {
       await h.pool.dispose();
     }
