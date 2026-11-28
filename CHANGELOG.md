@@ -119,6 +119,38 @@ Semantic Versioning.
   glob that matches nothing and policy-denies every Pi tool without a
   permission request.
 
+- A timer config value (`toolPreTimeoutMs`, `abortWatchdogMs`,
+  `discoveryTimeoutMs`, `startupDiscoveryTimeoutMs`, `processIdleTimeoutMs`,
+  `modelRefreshIntervalMs`) above Node's 32-bit timer limit (2147483647 ms) is
+  now a config error instead of overflowing to 1 ms and turning every call or
+  the refresh loop into a hot loop.
+- Config errors for an out-of-range number now show the offending value in the
+  message instead of `[object Object]`-style junk; positives also require a
+  finite value.
+- `VIBE_ENABLED_TOOLS` globs are built from Vibe's normalized server name
+  (`[^A-Za-z0-9-]` → `_`), matching the name Vibe publishes for `pi__` tools;
+  a non-default `providerName` (for example `pi.bridge`) no longer produces a
+  glob that matches nothing and policy-denies every Pi tool without a
+  permission request.
+- A failed `vibe-acp` spawn (`ENOENT`, `EACCES`) is now a clean startup
+  rejection instead of an uncaught child `'error'` that could take the Pi host
+  down; once the process is running, the same handler marks it dead so pending
+  requests fail through the exit path (AGENTS.md §15).
+- `VibeProcessPool.dispose()` aborts and awaits in-flight starts: a child stuck
+  in `initialize` has no pool entry yet, so it used to outlive the pool.
+- `session/cancel` arms its watchdog before sending the notification. A
+  rejecting `session/cancel` on a live child now fails the turn and kills the
+  child (the `aborted` path) instead of leaving the prompt hung; abort handlers
+  that swallow the rejection can no longer strand a turn.
+- Tool-call metadata is dropped on the call's terminal `tool_call_update`
+  (a long-lived session retained every id and `rawInput` until it closed), and
+  the exit information recorded by `terminate()` / `killNow()` is the child's
+  real exit, so error text reports the actual code/signal instead of
+  `code null, signal none`.
+- `ask_vibe` no longer reports the requested mode as `vibeModeId` when the
+  session advertised no modes and nothing was set; it reports the session's
+  current mode (`modes.currentModeId`) or `unknown`.
+
 ### Added
 
 - New error category `provider-no-tools`: a turn that arrives with
