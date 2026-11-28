@@ -1,9 +1,10 @@
-# Bridge anomalies: content-free log and Pi UI instead of stderr
+# Bridge errors: always-on error log and Pi UI instead of stderr
 
 ## Status
 
-Proposed (2026-11-28). Owner agreed to the direction; the decision on
-always-on logging versus debug-only is recorded in ADR-0013 (Proposed).
+Proposed (2026-11-28). Owner decided: error records are always on, in their
+own file, separate from debug logs; default level `error`. Recorded in
+ADR-0013 (Proposed, pending acceptance).
 
 ## Problem
 
@@ -28,42 +29,46 @@ Consequences observed by the owner on 2026-11-28:
 
 ## Solution
 
-1. Route every anomaly and warning through one sink that the bridge owns:
-   a content-free JSONL file `~/.pi/agent/logs/mistral-bridge/anomalies-<pid>.jsonl`
-   with `t`, `category`, `message` and optional numeric counters. No prompts,
-   tool arguments, tool results, paths from the workspace or error payloads.
-2. Also show the anomaly through Pi's public `ctx.ui.notify(message, level)`
-   where a UI context exists (AGENTS §6, `docs/extensions.md`). Without a UI
-   (print mode, subagents) only the file is written.
-3. Remove the direct `process.stderr.write` calls from `src/`. The sink
+1. **Error log, always on.** Every anomaly, warning and error goes to
+   `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl`, with `t`, a fixed
+   `category`, a sanitised `message`, and optional numeric counters. No
+   prompts, tool arguments, tool results, workspace paths or error payloads.
+   The file name follows the per-process convention of
+   `debugLogFileName` (`errors-<pid>.jsonl`, no sequence number).
+2. **Debug stays separate.** `debug: true` keeps writing the existing
+   `mcp-bridge-*`, `vibe-acp-*` and `model-discovery-*` files. Nothing from
+   the debug files is copied into the error file.
+3. **Pi UI.** Errors call Pi's public `ctx.ui.notify(message, "error")`
+   where a UI context exists (AGENTS §6, `docs/extensions.md`). Warnings go
+   to the error file only. Without a UI (print mode, subagents) only the
+   file is written.
+4. **Remove the direct `process.stderr.write` calls from `src/`.** The sink
    functions stay as injection points for tests.
-4. Sanitise messages at the source: `consumeLoop failed: ${String(error)}`
-   can carry arbitrary text. The sink keeps the error class name and a fixed
-   category; the full text stays out of the file.
+5. **Sanitise at the source.** `consumeLoop failed: ${String(error)}` can carry
+   arbitrary text. The sink keeps the error class name and a fixed category;
+   the full text stays out of the file.
 
 Red-first (AGENTS §4): tests written against the current code first. They
-assert that (a) no `process.stderr` write happens in provider mode when no
-sink is injected, (b) an anomaly produces one line in the anomaly log with
-category and no payload fields, (c) `ctx.ui.notify` is called when a UI is
-present and not called without one.
+assert that (a) no `process.stderr` write happens on the runtime path when
+no sink is injected, (b) an error produces one line in `errors-<pid>.jsonl`
+with category and no payload fields, with `debug: false`, (c) an error calls
+`ctx.ui.notify` with level `error` when a UI is present and does not call it
+without one, and (d) a warning writes to the file and does not notify.
 
 ## Open decisions
 
-- **Always-on file or debug-only file.** AGENTS §15 says debug logs are
-  written only when `debug` is enabled. The anomaly file would be always
-  on. This needs ADR-0013 (Proposed); the owner decides.
-- **Notification level** per category (`warning` for dropped batches,
-  `error` for consumer failures) and whether `notify` is rate-limited
-  (a storm of late waves must not flood the UI).
-- **Retention.** Per-process files are never deleted (as the per-process
+- **Notify rate limit**: how many notifications per minute, so that a storm
+  of late waves does not flood the UI. Proposal: at most one notification per
+  category per 60 s, the rest are counted in the file.
+- **Retention**: per-process files are never deleted (as the per-process
   debug logs). Size cap or rotation is a separate decision.
 
 ## Verified against
 
-- `main` at `dda295e` (PR #24 merged, 0.1.4 released)
+- `main` at `678b5fa` (PR #25 merged; PR #24 released 0.1.4 at `dda295e`)
 - Call sites checked by grep: `src/provider.ts`, `src/acp-client.ts`,
   `src/index.ts`, `src/config.ts` (see Problem)
 - Pi API: `docs/extensions.md` in `@earendil-works/pi-coding-agent` 1.7.0
   (`ctx.ui.notify`)
-- Not checked: how Pi renders stderr from an extension in the TUI
-  (the owner's report is the only evidence for the input-area symptom)
+- Not checked: how Pi renders stderr from an extension in the TUI (the
+  owner's report is the only evidence for the input-area symptom)
