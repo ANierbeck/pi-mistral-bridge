@@ -26,7 +26,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0010](0010-bridge-failure-feedback.md) | Bridge failure feedback contract (dead-turn detection, one corrective retry, `mistral-bridge:` prefix) | Accepted | Partially amended by [0012](0012-dead-turn-detector-recognises-transcript-markers.md) (detector also recognises fabricated transcript markers) |
 | [0011](0011-provider-mode-read-file-builtin.md) | Provider mode: enable Vibe's read-only `read_file` builtin (amends ADR-0006) | Accepted | — |
 | [0012](0012-dead-turn-detector-recognises-transcript-markers.md) | Dead-turn detector also recognises fabricated transcript markers (extends ADR-0010) | Accepted | — |
-| [0013](0013-bridge-anomalies-to-content-free-log-and-ui.md) | Bridge anomalies go to a content-free log and Pi's UI, not stderr | Proposed | — |
+| [0013](0013-bridge-anomalies-to-content-free-log-and-ui.md) | Bridge anomalies go to a content-free log and Pi's UI, not stderr | Accepted | — |
 
 ## Template
 
