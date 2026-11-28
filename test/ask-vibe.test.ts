@@ -141,7 +141,7 @@ function makeHarness(behavior: FakeBehavior = {}, config: BridgeConfig = CONFIG)
     cwd: CWD,
     spawnChild: fake.spawnChild,
     logDir: LOG_DIR,
-    onAnomaly: (m) => anomalies.push(m),
+    onAnomaly: (event) => anomalies.push(event.message),
   });
   return { fake, manager, fakePi, anomalies };
 }

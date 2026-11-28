@@ -134,7 +134,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     try {
       await waitFor(() => registrations.length === 1, 'provider registration');
@@ -190,7 +190,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     try {
       await waitFor(() => warns.length === 1, 'discovery failure warning');
@@ -211,7 +211,12 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, providerName: 'mistral' },
-      { cwd: CWD, spawnChild: fake.spawnChild, logDir: LOG_DIR, onWarn: (m) => warns.push(m) }
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: (e) => warns.push(e.message),
+      }
     );
     try {
       await waitFor(() => warns.length === 1, 'shadow warning');
@@ -230,7 +235,12 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, providerName: 'anthropic' },
-      { cwd: CWD, spawnChild: fake.spawnChild, logDir: LOG_DIR, onWarn: (m) => warns.push(m) }
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: (e) => warns.push(e.message),
+      }
     );
     try {
       await waitFor(() => warns.length === 1, 'collision warning');
@@ -262,13 +272,20 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, discoveryTimeoutMs: 120 },
-      { cwd: CWD, spawnChild: fake.spawnChild, logDir: LOG_DIR, onWarn: (m) => warns.push(m) }
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: (e) => warns.push(e.message),
+      }
     );
     try {
       await waitFor(() => warns.length === 1, 'discovery timeout warning', 5_000);
       expect(registrations).toEqual([]); // nothing registered on timeout
       expect(warns[0]).toContain('model discovery failed');
-      expect(warns[0]).toContain('timed out after 120 ms');
+      // content-free (ADR-0013): the error class name, never the error text
+      expect(warns[0]).toContain('(AcpClientError)');
+      expect(warns[0]).not.toContain('timed out');
       // the hung child was killed by the timeout, not orphaned (AGENTS.md §15)
       expect(fake.children[0].killedWith.length).toBeGreaterThan(0);
     } finally {
@@ -286,7 +303,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     try {
       await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
@@ -312,7 +329,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     try {
       await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
@@ -360,7 +377,7 @@ describe('async extension factory: bounded await of the first model discovery', 
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     }).then((wired) => {
       factoryResolved = true;
       return wired;
@@ -403,7 +420,7 @@ describe('async extension factory: bounded await of the first model discovery', 
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     const elapsed = Date.now() - start;
     try {
@@ -440,7 +457,7 @@ describe('async extension factory: bounded await of the first model discovery', 
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: (m) => warns.push(m),
+      onWarn: (e) => warns.push(e.message),
     });
     await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
     await provider.dispose(); // session_shutdown while the factory would still be waiting
@@ -531,6 +548,107 @@ const ALLOWED_MODEL_TOKENS: readonly string[] = [
   'pi-mistral-bridge', // ACP client identity (AGENTS.md §14, ACP_CLIENT_NAME)
   'mistral.vibe.', // vibe-acp extension _meta key namespace (src/vibe-protocol.ts)
 ];
+
+describe('error log + UI notify wiring (ADR-0013)', () => {
+  function hungDiscovery(): ReturnType<typeof makeFakeSpawn> {
+    return makeFakeSpawn({ onInitialize: () => new Promise(() => {}) });
+  }
+
+  function errorRecords(dir: string): Array<Record<string, unknown>> {
+    return readFileSync(join(dir, `errors-${process.pid}.jsonl`), 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  it('with no sink injected, a discovery failure after session_start (UI present) is written to errors-<pid>.jsonl and shown via ctx.ui.notify(…, "error")', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-ui-'));
+    const fake = hungDiscovery();
+    const { pi, handlers } = makeFakePi();
+    const notified: Array<[string, string | undefined]> = [];
+    const { provider } = wireExtension(
+      pi,
+      { ...CONFIG, discoveryTimeoutMs: 150, debug: false },
+      { cwd: CWD, spawnChild: fake.spawnChild, logDir }
+    );
+    try {
+      await handlers.get('session_start')!(
+        { type: 'session_start' },
+        { hasUI: true, ui: { notify: (m: string, t?: string) => notified.push([m, t]) } }
+      );
+      await waitFor(() => notified.length === 1, 'error notification');
+      expect(notified[0][1]).toBe('error');
+      expect(notified[0][0]).toContain('model discovery failed');
+      const records = errorRecords(logDir);
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        severity: 'error',
+        category: 'discovery-failed',
+        notified: true,
+      });
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('without a UI (hasUI false) the error is written to the file only, notified:false', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-noui-'));
+    const fake = hungDiscovery();
+    const { pi, handlers } = makeFakePi();
+    const notified: string[] = [];
+    const { provider } = wireExtension(
+      pi,
+      { ...CONFIG, discoveryTimeoutMs: 150 },
+      { cwd: CWD, spawnChild: fake.spawnChild, logDir }
+    );
+    try {
+      await handlers.get('session_start')!(
+        { type: 'session_start' },
+        { hasUI: false, ui: { notify: (m: string) => notified.push(m) } }
+      );
+      await waitFor(
+        () => readdirSync(logDir).includes(`errors-${process.pid}.jsonl`),
+        'error record'
+      );
+      expect(notified).toEqual([]);
+      expect(errorRecords(logDir)[0]).toMatchObject({
+        category: 'discovery-failed',
+        notified: false,
+      });
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('a startup-timeout warning is written to the file and never notified', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-warn-'));
+    const fake = hungDiscovery();
+    const { pi, handlers } = makeFakePi();
+    const notified: string[] = [];
+    const wired = wireExtension(
+      pi,
+      { ...CONFIG, startupDiscoveryTimeoutMs: 50 },
+      { cwd: CWD, spawnChild: fake.spawnChild, logDir }
+    );
+    try {
+      await handlers.get('session_start')!(
+        { type: 'session_start' },
+        { hasUI: true, ui: { notify: (m: string) => notified.push(m) } }
+      );
+      await wired.startupReady;
+      expect(notified).toEqual([]);
+      expect(errorRecords(logDir)).toEqual([
+        expect.objectContaining({
+          severity: 'warning',
+          category: 'discovery-slow',
+          notified: false,
+        }),
+      ]);
+    } finally {
+      await wired.provider.dispose();
+    }
+  });
+});
 
 describe('AGENTS.md §9: no hardcoded model ids in shipped src', () => {
   const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));

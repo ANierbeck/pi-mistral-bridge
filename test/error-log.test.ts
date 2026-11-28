@@ -1,0 +1,250 @@
+// ADR-0013: bridge errors and warnings go to an always-on, content-free error
+// log file (`errors-<pid>.jsonl`) and errors to Pi's UI — never to stderr.
+
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BridgeConfig } from '../src/config.ts';
+import {
+  createFileErrorSink,
+  defaultErrorLogDir,
+  errorLogFileName,
+  errorNameOf,
+} from '../src/error-log.ts';
+import { MistralProvider } from '../src/provider.ts';
+
+const CONFIG: BridgeConfig = {
+  vibeAcpPath: 'vibe-acp',
+  providerName: 'mistral-bridge',
+  askVibe: { enabled: false, defaultMode: 'ask', autoApprove: false },
+  debug: false,
+  processIdleTimeoutMs: 600_000,
+  toolPreTimeoutMs: 1_500,
+  abortWatchdogMs: 5_000,
+  discoveryTimeoutMs: 30_000,
+  startupDiscoveryTimeoutMs: 30_000,
+  modelRefreshIntervalMs: 600_000,
+};
+
+const PID = 4242;
+
+function tmpDir(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), `pi-mistral-bridge-${prefix}-`));
+}
+
+function readRecords(dir: string, pid: number = PID): Array<Record<string, unknown>> {
+  return readFileSync(join(dir, errorLogFileName(pid)), 'utf8')
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe('errorLogFileName / defaultErrorLogDir', () => {
+  it('names the file per process like the debug logs', () => {
+    expect(errorLogFileName(17)).toBe('errors-17.jsonl');
+    expect(errorLogFileName()).toBe(`errors-${process.pid}.jsonl`);
+  });
+
+  it('is the bridge log dir under HOME', () => {
+    const home = tmpDir('error-home');
+    vi.stubEnv('HOME', home);
+    expect(defaultErrorLogDir()).toBe(join(home, '.pi', 'agent', 'logs', 'mistral-bridge'));
+  });
+});
+
+describe('createFileErrorSink', () => {
+  it('appends one JSON line with exactly t, severity, category, message, counters, notified', () => {
+    const dir = join(tmpDir('error-log'), 'nested', 'logs'); // mkdir -p on first write
+    const sink = createFileErrorSink({ dir, pid: PID, now: () => Date.UTC(2026, 10, 28, 12) });
+    sink({
+      severity: 'warning',
+      category: 'batch-dropped',
+      message: 'MCP batch dropped',
+      counters: { calls: 2 },
+    });
+    sink({ severity: 'warning', category: 'stream-ended', message: 'second' });
+    const records = readRecords(dir);
+    expect(records).toHaveLength(2);
+    expect(records[0]).toEqual({
+      t: '2026-11-28T12:00:00.000Z',
+      severity: 'warning',
+      category: 'batch-dropped',
+      message: 'MCP batch dropped',
+      counters: { calls: 2 },
+      notified: false,
+    });
+    expect(Object.keys(records[1]).sort()).toEqual(
+      ['category', 'message', 'notified', 'severity', 't'].sort()
+    );
+  });
+
+  it('notifies errors with level "error" at most once per category per interval; suppressed events are still written with notified:false', () => {
+    const dir = tmpDir('error-notify');
+    let clock = 1_000;
+    const notify = vi.fn();
+    const sink = createFileErrorSink({ dir, pid: PID, notify, now: () => clock });
+    sink({ severity: 'error', category: 'consume-failed', message: 'first' });
+    clock += 30_000;
+    sink({ severity: 'error', category: 'consume-failed', message: 'suppressed' });
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'other category' });
+    clock += 30_001; // past the default 60 s interval of the first notification
+    sink({ severity: 'error', category: 'consume-failed', message: 'again' });
+
+    expect(notify.mock.calls).toEqual([
+      ['first', 'error'],
+      ['other category', 'error'],
+      ['again', 'error'],
+    ]);
+    expect(readRecords(dir).map((r) => [r.message, r.notified])).toEqual([
+      ['first', true],
+      ['suppressed', false],
+      ['other category', true],
+      ['again', true],
+    ]);
+  });
+
+  it('honours a custom notifyIntervalMs', () => {
+    let clock = 0;
+    const notify = vi.fn();
+    const sink = createFileErrorSink({
+      dir: tmpDir('error-interval'),
+      pid: PID,
+      notify,
+      now: () => clock,
+      notifyIntervalMs: 10,
+    });
+    sink({ severity: 'error', category: 'consume-failed', message: 'a' });
+    clock += 10;
+    sink({ severity: 'error', category: 'consume-failed', message: 'b' });
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('records notified:false and keeps the rate-limit slot when notify reports no UI (returns false)', () => {
+    const dir = tmpDir('error-no-ui');
+    let hasUi = false;
+    const shown: string[] = [];
+    const sink = createFileErrorSink({
+      dir,
+      pid: PID,
+      notify: (message) => {
+        if (!hasUi) return false;
+        shown.push(message);
+        return true;
+      },
+    });
+    sink({ severity: 'error', category: 'discovery-failed', message: 'before ui' });
+    hasUi = true;
+    sink({ severity: 'error', category: 'discovery-failed', message: 'with ui' });
+    expect(shown).toEqual(['with ui']);
+    expect(readRecords(dir).map((r) => r.notified)).toEqual([false, true]);
+  });
+
+  it('never notifies warnings', () => {
+    const dir = tmpDir('error-warning');
+    const notify = vi.fn();
+    const sink = createFileErrorSink({ dir, pid: PID, notify });
+    sink({ severity: 'warning', category: 'config-unknown-key', message: 'unknown key' });
+    expect(notify).not.toHaveBeenCalled();
+    expect(readRecords(dir)).toHaveLength(1);
+    expect(readRecords(dir)[0].notified).toBe(false);
+  });
+
+  it('strips control characters and truncates the message to 200 characters', () => {
+    const dir = tmpDir('error-sanitise');
+    const notify = vi.fn();
+    const sink = createFileErrorSink({ dir, pid: PID, notify });
+    sink({
+      severity: 'error',
+      category: 'consume-failed',
+      message: 'a\u0000b\nc\u001b[31md\u007f',
+    });
+    sink({ severity: 'warning', category: 'stream-ended', message: 'x'.repeat(500) });
+    const records = readRecords(dir);
+    expect(records[0].message).toBe('abc[31md');
+    expect(notify).toHaveBeenCalledWith('abc[31md', 'error');
+    expect(records[1].message).toBe('x'.repeat(200));
+  });
+
+  it('swallows write failures (dir under a regular file) and counts them', () => {
+    const file = join(tmpDir('error-fail'), 'not-a-dir');
+    writeFileSync(file, 'plain file');
+    const stderr = vi.spyOn(process.stderr, 'write');
+    const stdout = vi.spyOn(process.stdout, 'write');
+    const sink = createFileErrorSink({ dir: join(file, 'logs'), pid: PID });
+    expect(() =>
+      sink({ severity: 'warning', category: 'stream-ended', message: 'lost' })
+    ).not.toThrow();
+    expect(sink.writeFailures).toBe(1);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(stdout).not.toHaveBeenCalled();
+  });
+
+  it('never throws when notify throws', () => {
+    const dir = tmpDir('error-notify-throws');
+    const sink = createFileErrorSink({
+      dir,
+      pid: PID,
+      notify: () => {
+        throw new Error('ui gone');
+      },
+    });
+    expect(() =>
+      sink({ severity: 'error', category: 'consume-failed', message: 'x' })
+    ).not.toThrow();
+    expect(readRecords(dir)[0].notified).toBe(false);
+  });
+});
+
+describe('errorNameOf', () => {
+  it('returns the class name, never the message', () => {
+    expect(errorNameOf(new TypeError('secret'))).toBe('TypeError');
+    expect(errorNameOf('secret')).toBe('string');
+    expect(errorNameOf(undefined)).toBe('undefined');
+    expect(errorNameOf(null)).toBe('null');
+    expect(errorNameOf({ message: 'secret' })).toBe('object');
+  });
+});
+
+describe('default sink (no sink injected)', () => {
+  it('a provider batch-dropped anomaly writes no stderr and creates errors-<pid>.jsonl under HOME with debug:false', () => {
+    const home = tmpDir('error-default-home');
+    vi.stubEnv('HOME', home);
+    const stderr = vi.spyOn(process.stderr, 'write');
+    const provider = new MistralProvider({ config: { ...CONFIG, debug: false }, cwd: home });
+    // no running ACP prompt: the batch is dropped as an anomaly (same private
+    // path the provider tests reach through a cast)
+    (provider as unknown as { onBatch(calls: unknown[]): void }).onBatch([
+      { callId: 'c1', piToolName: 'echo', args: { text: 'secret-arg' } },
+    ]);
+    expect(stderr).not.toHaveBeenCalled();
+    const dir = join(home, '.pi', 'agent', 'logs', 'mistral-bridge');
+    expect(readdirSync(dir)).toEqual([errorLogFileName()]);
+    const records = readRecords(dir, process.pid);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      severity: 'warning',
+      category: 'batch-dropped',
+      counters: { calls: 1 },
+      notified: false,
+    });
+    expect(JSON.stringify(records[0])).not.toContain('secret-arg');
+  });
+});
+
+describe('static guard: no stderr on the runtime path', () => {
+  it('src/ contains no process.stderr.write', () => {
+    const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
+    const offenders = readdirSync(srcDir, { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith('.ts'))
+      .filter((file) => readFileSync(join(srcDir, file), 'utf8').includes('process.stderr.write'));
+    expect(offenders).toEqual([]);
+  });
+});

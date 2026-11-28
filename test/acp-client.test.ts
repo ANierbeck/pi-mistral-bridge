@@ -35,6 +35,7 @@ import {
   VIBE_RATE_LIMIT_ERROR_CODE,
   buildAcpMcpServerEntry,
 } from '../src/vibe-protocol.ts';
+import type { ErrorEvent } from '../src/error-log.ts';
 import {
   makeFakeSpawn,
   requestPermission,
@@ -64,6 +65,7 @@ interface Harness {
   spawns: Array<{ command: string; args: string[]; env: Record<string, string> }>;
   agents: FakeAgent[];
   anomalies: string[];
+  anomalyEvents: ErrorEvent[];
   behavior: FakeBehavior;
   logDir: string;
 }
@@ -81,6 +83,7 @@ function makePool(
   } = {}
 ): Harness {
   const anomalies: string[] = [];
+  const anomalyEvents: ErrorEvent[] = [];
   const fake = makeFakeSpawn({
     promptScript: opts.promptScript,
     onCancel: opts.onCancel,
@@ -96,7 +99,10 @@ function makePool(
     mcpServer: MCP_SERVER,
     logDir,
     spawnChild: fake.spawnChild,
-    onAnomaly: (message) => anomalies.push(message),
+    onAnomaly: (event) => {
+      anomalyEvents.push(event);
+      anomalies.push(event.message);
+    },
   });
   return {
     pool,
@@ -104,6 +110,7 @@ function makePool(
     spawns: fake.spawns,
     agents: fake.agents,
     anomalies,
+    anomalyEvents,
     behavior: fake.behavior,
     logDir,
   };
@@ -725,7 +732,7 @@ describe('request_permission bridge (ADR-0006)', () => {
       await sendUpdate(agent, sessionId, {
         sessionUpdate: 'tool_call',
         toolCallId: 'effect-bash',
-        title: 'bash',
+        title: 'bash: cat secret-notes.txt',
         status: 'in_progress',
         _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.bash' },
       });
@@ -756,6 +763,12 @@ describe('request_permission bridge (ADR-0006)', () => {
       expect(h.anomalies).toHaveLength(2);
       expect(h.anomalies[0]).toContain('effect-bash');
       expect(h.anomalies[1]).toContain('effect-unknown');
+      // content-free error record (ADR-0013): no Vibe-supplied title/arguments
+      expect(h.anomalies[0]).not.toContain('secret-notes');
+      expect(h.anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
+        ['error', 'permission-anomaly'],
+        ['error', 'permission-anomaly'],
+      ]);
     } finally {
       await h.pool.dispose();
     }
