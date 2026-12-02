@@ -1,0 +1,102 @@
+# Context tokens for Pi: report the ACP reading, not Vibe's session sum
+
+## Status
+
+Proposed (2026-12-02). Checked against Vibe 3.2.0, Pi 1.7.0 and
+`@agentclientprotocol/sdk` 2.9.1. The decision is recorded in ADR-0014
+(Proposed).
+
+## Problem
+
+Pi reads context occupancy from `Usage.totalTokens`. Its compaction check
+takes `usage.totalTokens` when the field is non-zero and otherwise sums the
+cache fields. Its footer divides the projected occupancy by the model window.
+Both readings are right only if `totalTokens` means "tokens in context now".
+
+The bridge fills that field from `usage_update._meta.totalTokens`
+(`src/acp-client.ts`, `mapUsageUpdate`). Vibe sends a session counter there:
+`stats.session_total_llm_tokens`, the sum of `session_prompt_tokens` and
+`session_completion_tokens` (`vibe/app_server/models.py:483`). Each model call
+adds its whole prompt to that number.
+
+Vibe states the difference itself. The cumulative token usage "counts every
+call's prompt and climbs past the window on its own". The context usage is "the
+live context, as the Harness measured it on its newest model call"
+(`vibe/app_server/_unified_harness_backend_adapter.py:23945`). The ACP schema
+carries the same sentence on the wire. `usage_update.used` is "Tokens currently
+in context." and `size` is "Total context window size in tokens."
+(`acp/schema.py:1606`).
+
+The bridge already reads `used` and maps it to `contextUsed`, then drops it.
+Only `used`, plus `size` for the window, answers Pi's question.
+
+One ACP session with a 400,000-token window, from the bridge's own debug log:
+
+| reading | `used` | `_meta.totalTokens` | Pi's occupancy |
+|---|---|---|---|
+| earlier update | 65,409 | 393,561 | 98.4% of the window |
+| six steps later | 70,416 | 866,710 | 216.7% of the window |
+
+`_meta.lastTurnTotalTokens` carried 70,416 on the second row, equal to `used`.
+The context itself grew by 5,007 tokens, which is 1.25% of the window. Pi was
+told that occupancy had more than doubled. Pi compacts at a threshold below the
+window, so 393,561 tokens is already within 2% of the trigger and 866,710 is
+past it, while the real reading stays at 18%.
+
+A second path repeats the defect. `runPrompt` finishes a prompt with the prompt
+response's `usage` field when present. That field is the prompt's own sum over
+its model calls. One recorded prompt reported 369,967 tokens while its context
+reading was 70,416. Pi keeps that number on the turn's last message, so a fix in
+`mapUsageUpdate` alone would not survive the end of the turn.
+
+## Solution
+
+1. `mapUsageUpdate` reports the context reading as `totalTokens`. It uses
+   `update.used` when positive, else `_meta.lastTurnTotalTokens`, else today's
+   `_meta.totalTokens` as a last resort. The middle step needs one new constant
+   in `USAGE_UPDATE_META`.
+2. `runPrompt` prefers the last `usage` event streamed during the prompt. It
+   falls back to the response field only when no update arrived in that prompt.
+3. `input`, `output` and `cacheRead` keep Vibe's values. `cost` stays zero
+   (ADR-0003). The split is an open decision below.
+4. `src/vibe-protocol.ts` documents the wire semantics beside
+   `USAGE_UPDATE_META` and gains the `lastTurnTotalTokens` key.
+
+Tests, red first (AGENTS §4):
+
+- `test/acp-client.test.ts`: a `usage_update` whose counters dwarf `used` must
+  yield `usage.totalTokens === used`. The same prompt must return the streamed
+  reading, not the response sum.
+- `test/acp-client.test.ts`: `used` absent with `_meta.lastTurnTotalTokens`
+  present yields that value. Both absent yields `_meta.totalTokens`, so the
+  last-resort path stays covered.
+- Two existing fixtures expect `105` where the reading is `100`, in
+  `test/acp-client.test.ts` and `test/provider.test.ts`. Those numbers change to
+  `100`, because `105` is the counter that caused this report.
+
+## Open decisions
+
+1. Should `input` exclude `cacheRead`? Vibe reports `cachedTokens` beside
+   `promptTokens`, and the payload does not show whether one contains the
+   other. `cost` is zero, so only a display line is at stake. A separate change
+   should decide it.
+2. Should the bridge hold the last reading when `used` is `0`? Vibe holds it
+   server-side, because `_context_tokens` returns `None` when the Harness
+   measured no call. The bridge therefore treats `0` as "no reading" and
+   falls through.
+3. Should the bridge report occupancy through a dedicated Pi field? Pi has none
+   today, because it derives occupancy from `usage.totalTokens`. Revisit if Pi
+   adds one.
+
+## Verified against
+
+- Vibe 3.2.0: `vibe/acp/agent.py` `_send_usage_update` sends
+  `used=stats.context_tokens`, `size=runtime.context_window` and the session
+  counters in `_meta`.
+- Vibe 3.2.0: `vibe/app_server/models.py:483` defines
+  `session_total_llm_tokens = session_prompt_tokens + session_completion_tokens`.
+- ACP: `acp/schema.py:1606` defines `used` and `size` as quoted above.
+- Pi 1.7.0: `calculateContextTokens` prefers `usage.totalTokens`, and the footer
+  prints projected occupancy over the window.
+- Wire evidence: one `vibe-acp-*.jsonl` file under the bridge debug log
+  directory, rows from 2026-12-02 13:17 to 13:18, one session.
