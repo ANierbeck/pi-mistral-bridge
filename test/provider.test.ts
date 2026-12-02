@@ -340,7 +340,8 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
-        totalTokens: 105,
+        // the ACP reading (used: 100), never the 105 session counter (ADR-0014)
+        totalTokens: 100,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
 
@@ -3042,7 +3043,8 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       // the corrective settle has not happened yet: the usage is the dead
       // response's (stale for the corrective part)
       const snapshot = structuredClone(first.message.usage);
-      expect(snapshot.totalTokens).toBe(105);
+      // the dead turn's reading (used: 100), not its 105 session counter
+      expect(snapshot.totalTokens).toBe(100);
       expect(snapshot.input).toBe(80);
       expect(snapshot.output).toBe(20);
 

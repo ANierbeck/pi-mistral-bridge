@@ -482,7 +482,8 @@ describe('prompt: streaming, event mapping, result', () => {
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
-        totalTokens: 105,
+        // the reading (used), not the 105 session counter in _meta
+        totalTokens: 100,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       expect(usage.contextSize).toBe(200_000);
@@ -493,7 +494,8 @@ describe('prompt: streaming, event mapping, result', () => {
       expect(result.usage.input).toBe(80);
       expect(result.usage.output).toBe(20);
       expect(result.usage.cacheRead).toBe(5);
-      expect(result.usage.totalTokens).toBe(105);
+      // the streamed reading wins over the response's session counter
+      expect(result.usage.totalTokens).toBe(100);
       expect(result.usage.cost).toEqual({
         input: 0,
         output: 0,
@@ -504,6 +506,86 @@ describe('prompt: streaming, event mapping, result', () => {
     } finally {
       await h.pool.dispose();
     }
+  });
+
+  it('reports the tokens in context as totalTokens, not the session counter', async () => {
+    // ACP defines `used` as "Tokens currently in context" (schema.py, UsageUpdate).
+    // Vibe puts a session counter in _meta.totalTokens, which climbs past the
+    // window on its own (ADR-0014). Pi reads occupancy from usage.totalTokens,
+    // so the counter must never land there.
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 70_416,
+          size: 400_000,
+          _meta: {
+            steps: 6,
+            promptTokens: 852_394,
+            completionTokens: 14_316,
+            cachedTokens: 814_592,
+            totalTokens: 866_710,
+            lastTurnTotalTokens: 70_416,
+          },
+        });
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: 866_710,
+            inputTokens: 852_394,
+            outputTokens: 14_316,
+            cachedReadTokens: 814_592,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events, result } = await collect(session.prompt('say hi'));
+      const usage = events.find((e) => e.type === 'usage');
+      if (usage?.type !== 'usage') throw new Error('no usage event');
+      expect(usage.usage.totalTokens).toBe(70_416);
+      expect(usage.contextUsed).toBe(70_416);
+      expect(usage.contextSize).toBe(400_000);
+      // the response repeats the counter; the streamed reading wins
+      expect(result.usage.totalTokens).toBe(70_416);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('falls back to _meta.lastTurnTotalTokens, then to the session counter', async () => {
+    const readingFor = async (update: Record<string, unknown>): Promise<number> => {
+      const h = makePool({
+        promptScript: async (params, agent) => {
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'usage_update',
+            size: 400_000,
+            ...update,
+          } as acp.SessionUpdate);
+          return { stopReason: 'end_turn' };
+        },
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD });
+        const { events } = await collect(session.prompt('say hi'));
+        const usage = events.find((e) => e.type === 'usage');
+        return usage?.type === 'usage' ? usage.usage.totalTokens : -1;
+      } finally {
+        await h.pool.dispose();
+      }
+    };
+    // ACP types `used` as required and the agent rejects an update without it,
+    // so a 0 reading is the shape Vibe's "no call measured yet" takes.
+    const meta = { promptTokens: 900, completionTokens: 40 };
+    // 0 reading, per-turn copy present: the copy is the reading
+    expect(
+      await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940, lastTurnTotalTokens: 512 } })
+    ).toBe(512);
+    // 0 reading and no per-turn copy: keep the session counter as the last resort
+    expect(await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940 } })).toBe(940);
   });
 
   it('accepts ContentBlock[] prompts and forwards them unchanged', async () => {

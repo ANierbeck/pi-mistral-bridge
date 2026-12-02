@@ -67,9 +67,11 @@ Tests, red first (AGENTS §4):
 - `test/acp-client.test.ts`: a `usage_update` whose counters dwarf `used` must
   yield `usage.totalTokens === used`. The same prompt must return the streamed
   reading, not the response sum.
-- `test/acp-client.test.ts`: `used` absent with `_meta.lastTurnTotalTokens`
+- `test/acp-client.test.ts`: a `0` reading with `_meta.lastTurnTotalTokens`
   present yields that value. Both absent yields `_meta.totalTokens`, so the
-  last-resort path stays covered.
+  last-resort path stays covered. The wire enforces `used`, so the first
+  fallback is reached through a `0` reading, not an absent field: the agent
+  rejects a `session/update` without `used`.
 - Two existing fixtures expect `105` where the reading is `100`, in
   `test/acp-client.test.ts` and `test/provider.test.ts`. Those numbers change to
   `100`, because `105` is the counter that caused this report.
