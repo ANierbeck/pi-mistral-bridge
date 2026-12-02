@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as acp from '@agentclientprotocol/sdk';
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import {
   AcpClientError,
   QUOTA_ERROR_PREFIX,
@@ -478,11 +480,13 @@ describe('prompt: streaming, event mapping, result', () => {
       });
       // usage_update: tokens incl. cached, cost forced to 0, context size/used surfaced
       expect(usage.usage).toEqual({
-        input: 80,
+        // promptTokens 80 include the 5 cached ones (ADR-0014)
+        input: 75,
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
-        totalTokens: 105,
+        // the reading (used), not the 105 session counter in _meta
+        totalTokens: 100,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       expect(usage.contextSize).toBe(200_000);
@@ -490,16 +494,346 @@ describe('prompt: streaming, event mapping, result', () => {
 
       // prompt response: stopReason + usage from the unstable response field
       expect(result.stopReason).toBe('end_turn');
-      expect(result.usage.input).toBe(80);
+      expect(result.usage.input).toBe(75);
       expect(result.usage.output).toBe(20);
       expect(result.usage.cacheRead).toBe(5);
-      expect(result.usage.totalTokens).toBe(105);
+      // the streamed reading wins over the response's session counter
+      expect(result.usage.totalTokens).toBe(100);
       expect(result.usage.cost).toEqual({
         input: 0,
         output: 0,
         cacheRead: 0,
         cacheWrite: 0,
         total: 0,
+      });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('reports the tokens in context as totalTokens, not the session counter', async () => {
+    // ACP defines `used` as "Tokens currently in context" (schema.py, UsageUpdate).
+    // Vibe puts a session counter in _meta.totalTokens, which climbs past the
+    // window on its own (ADR-0014). Pi reads occupancy from usage.totalTokens,
+    // so the counter must never land there.
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 70_416,
+          size: 400_000,
+          _meta: {
+            steps: 6,
+            promptTokens: 852_394,
+            completionTokens: 14_316,
+            cachedTokens: 814_592,
+            totalTokens: 866_710,
+            lastTurnTotalTokens: 70_416,
+          },
+        });
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: 866_710,
+            inputTokens: 852_394,
+            outputTokens: 14_316,
+            cachedReadTokens: 814_592,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events, result } = await collect(session.prompt('say hi'));
+      const usage = events.find((e) => e.type === 'usage');
+      if (usage?.type !== 'usage') throw new Error('no usage event');
+      expect(usage.usage.totalTokens).toBe(70_416);
+      expect(usage.contextUsed).toBe(70_416);
+      expect(usage.contextSize).toBe(400_000);
+      // the response repeats the counter; the streamed reading wins
+      expect(result.usage.totalTokens).toBe(70_416);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('falls back to _meta.lastTurnTotalTokens, then reports no reading', async () => {
+    const readingFor = async (update: Record<string, unknown>): Promise<number> => {
+      const h = makePool({
+        promptScript: async (params, agent) => {
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'usage_update',
+            size: 400_000,
+            ...update,
+          } as acp.SessionUpdate);
+          return { stopReason: 'end_turn' };
+        },
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD });
+        const { events } = await collect(session.prompt('say hi'));
+        const usage = events.find((e) => e.type === 'usage');
+        return usage?.type === 'usage' ? usage.usage.totalTokens : -1;
+      } finally {
+        await h.pool.dispose();
+      }
+    };
+    // ACP types `used` as required and the agent rejects an update without it,
+    // so a 0 reading is the shape Vibe's "no call measured yet" takes.
+    const meta = { promptTokens: 900, completionTokens: 40 };
+    // 0 reading, per-turn copy present: the copy is the reading
+    expect(
+      await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940, lastTurnTotalTokens: 512 } })
+    ).toBe(512);
+    // 0 reading and no per-turn copy: unmeasured, never the session spend
+    expect(await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940 } })).toBe(0);
+  });
+
+  it('reuses the last streamed reading when a prompt sends no usage update', async () => {
+    let calls = 0;
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        calls += 1;
+        if (calls === 1) {
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'usage_update',
+            used: 100,
+            size: 400_000,
+            _meta: { promptTokens: 90, completionTokens: 15, totalTokens: 105 },
+          } as acp.SessionUpdate);
+        }
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: calls === 1 ? 105 : 210,
+            inputTokens: 90,
+            outputTokens: 15,
+            cachedReadTokens: 0,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const first = await collect(session.prompt('one'));
+      const second = await collect(session.prompt('two'));
+      expect(first.result.usage.totalTokens).toBe(100);
+      // the second prompt streams nothing, so the reading is the last one Vibe sent
+      expect(second.result.usage.totalTokens).toBe(100);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it("reports the spend of each call, not Vibe's session totals", async () => {
+    // Vibe's _meta counters are session totals (agent.py:1935). Pi reads
+    // input + cacheRead as one request and treats a sum above the window as
+    // an overflow, so each update must carry the change since the last one,
+    // with input net of the cached tokens it contains (ADR-0014).
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 30_000,
+          size: 400_000,
+          _meta: { promptTokens: 28_000, completionTokens: 500, cachedTokens: 20_000 },
+        });
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 31_000,
+          size: 400_000,
+          _meta: { promptTokens: 58_000, completionTokens: 900, cachedTokens: 48_000 },
+        });
+        return {
+          stopReason: 'end_turn',
+          // the prompt's own sum over both calls
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: 58_900,
+            inputTokens: 58_000,
+            outputTokens: 900,
+            cachedReadTokens: 48_000,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const { events, result } = await collect(session.prompt('two calls'));
+      const spends = events.flatMap((e) => (e.type === 'usage' ? [e.usage] : []));
+      expect(
+        spends.map(({ input, output, cacheRead, totalTokens }) => ({
+          input,
+          output,
+          cacheRead,
+          totalTokens,
+        }))
+      ).toEqual([
+        { input: 8_000, output: 500, cacheRead: 20_000, totalTokens: 30_000 },
+        { input: 2_000, output: 400, cacheRead: 28_000, totalTokens: 31_000 },
+      ]);
+      // the prompt ends with its last call, not the response's sum of both
+      expect(result.usage).toEqual(spends[1]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('never lets one update read as a context overflow to Pi', async () => {
+    // The reply before a false compaction: the session totals had passed the
+    // 400,000 window 18 times while the context held 109,720 tokens. As the
+    // first update of a session, the whole total is one interval.
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 109_720,
+          size: 400_000,
+          _meta: {
+            promptTokens: 3_624_993,
+            completionTokens: 33_199,
+            cachedTokens: 3_560_704,
+            totalTokens: 3_658_192,
+            lastTurnTotalTokens: 109_720,
+          },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const { result } = await collect(session.prompt('long run'));
+      expect(result.usage.totalTokens).toBe(109_720);
+      expect(result.usage.input + result.usage.cacheRead).toBeLessThanOrEqual(109_720);
+      const reply = {
+        role: 'assistant',
+        content: [],
+        api: 'mistral-bridge',
+        provider: 'mistral-bridge',
+        model: 'devstral-small',
+        usage: result.usage,
+        stopReason: 'stop',
+        timestamp: 0,
+      } as unknown as AssistantMessage;
+      expect(isContextOverflow(reply, 400_000)).toBe(false);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('repeats the newest spend for an update without counters and measures on from the last ones', async () => {
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 1_100,
+          size: 400_000,
+          _meta: { promptTokens: 1_000, completionTokens: 100, cachedTokens: 400 },
+        });
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 1_200,
+          size: 400_000,
+          _meta: { steps: 3 },
+        });
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 1_500,
+          size: 400_000,
+          _meta: { promptTokens: 2_500, completionTokens: 250, cachedTokens: 1_400 },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const { events } = await collect(session.prompt('three updates'));
+      const spends = events.flatMap((e) =>
+        e.type === 'usage' ? [[e.usage.input, e.usage.output, e.usage.cacheRead]] : []
+      );
+      expect(spends).toEqual([
+        [600, 100, 400],
+        [600, 100, 400],
+        [500, 150, 1_000],
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it("keeps the last call's spend when Vibe repeats its counters at the end of a prompt", async () => {
+    // Vibe sends one more usage_update when a prompt ends (agent.py:1030),
+    // with the counters of the call before it. A Pi message keeps the last
+    // update it sees, so that update must not zero the call's spend.
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        const update = {
+          sessionUpdate: 'usage_update',
+          used: 14_186,
+          size: 400_000,
+          _meta: { promptTokens: 14_000, completionTokens: 60, cachedTokens: 13_900 },
+        } as const;
+        await sendUpdate(agent, params.sessionId, update);
+        await sendUpdate(agent, params.sessionId, update);
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const { result } = await collect(session.prompt('one call'));
+      expect(result.usage).toMatchObject({
+        input: 100,
+        output: 60,
+        cacheRead: 13_900,
+        totalTokens: 14_186,
+      });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('maps the response of a prompt that streams no update, capped by the last reading', async () => {
+    let calls = 0;
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        calls += 1;
+        if (calls === 1) {
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'usage_update',
+            used: 1_000,
+            size: 400_000,
+            _meta: { promptTokens: 900, completionTokens: 100, cachedTokens: 0 },
+          });
+          return { stopReason: 'end_turn' };
+        }
+        return {
+          stopReason: 'end_turn',
+          // three calls summed: more prompt than the context holds
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: 3_150,
+            inputTokens: 3_000,
+            outputTokens: 150,
+            cachedReadTokens: 2_400,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      await collect(session.prompt('one'));
+      const second = await collect(session.prompt('two'));
+      expect(second.result.usage).toMatchObject({
+        input: 0,
+        output: 150,
+        cacheRead: 1_000,
+        totalTokens: 1_000,
       });
     } finally {
       await h.pool.dispose();

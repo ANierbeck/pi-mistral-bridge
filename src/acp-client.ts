@@ -268,30 +268,96 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
-  if (!isPlainObject(raw)) return fallback ?? toUsage(0, 0, 0, 0);
+/**
+ * Vibe's session token totals, as `usage_update._meta` carries them
+ * (ADR-0014). `prompt` includes `cached`: Vibe counts cached tokens as part of
+ * the prompt (`vibe/app_server/models.py`, `TokenUsage`).
+ */
+interface SpendCounters {
+  prompt: number;
+  completion: number;
+  cached: number;
+}
+
+const NO_SPEND: SpendCounters = Object.freeze({ prompt: 0, completion: 0, cached: 0 });
+
+/** The response's `usage`: the prompt's own sum over its model calls. Null when absent. */
+function readWireUsage(raw: unknown): { spend: SpendCounters; totalTokens: number } | null {
+  if (!isPlainObject(raw)) return null;
   const wire = raw as WirePromptUsage;
-  return toUsage(
-    num(wire.inputTokens),
-    num(wire.outputTokens),
-    num(wire.cachedReadTokens),
-    num(wire.totalTokens)
-  );
+  return {
+    spend: {
+      prompt: num(wire.inputTokens),
+      completion: num(wire.outputTokens),
+      cached: num(wire.cachedReadTokens),
+    },
+    totalTokens: num(wire.totalTokens),
+  };
+}
+
+/** Reads the session totals from `_meta`; a counter Vibe left out keeps its last value. */
+function readCounters(meta: Record<string, unknown>, last: SpendCounters): SpendCounters {
+  const pick = (key: string, previous: number): number => {
+    const value = meta[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : previous;
+  };
+  return {
+    prompt: pick(USAGE_UPDATE_META.promptTokens, last.prompt),
+    completion: pick(USAGE_UPDATE_META.completionTokens, last.completion),
+    cached: pick(USAGE_UPDATE_META.cachedTokens, last.cached),
+  };
+}
+
+/** The spend between two readings of the session totals, never negative. */
+function spendBetween(before: SpendCounters, after: SpendCounters): SpendCounters {
+  return {
+    prompt: Math.max(0, after.prompt - before.prompt),
+    completion: Math.max(0, after.completion - before.completion),
+    cached: Math.max(0, after.cached - before.cached),
+  };
+}
+
+/**
+ * Pi's usage for one spend (ADR-0014). Pi counts `input` and `cacheRead` apart
+ * and reads their sum as the size of one request: its overflow check compacts
+ * when the sum exceeds the window. So `input` is the prompt net of cached
+ * tokens, and when `promptCap` (the context reading) is positive the prompt
+ * side is capped at it, cached part first. A spend that covers several calls
+ * cannot then read as an overflow. One call is never capped, because its
+ * prompt is part of the reading.
+ */
+function toPiUsage(spend: SpendCounters, totalTokens: number, promptCap: number | null): Usage {
+  const cap = promptCap !== null && promptCap > 0 ? promptCap : Number.POSITIVE_INFINITY;
+  const cacheRead = Math.min(spend.cached, cap);
+  const input = Math.max(0, Math.min(spend.prompt, cap) - cacheRead);
+  return toUsage(input, spend.completion, cacheRead, totalTokens);
+}
+
+/**
+ * Tokens currently in context, as ACP defines the field `used` (ADR-0014).
+ *
+ * `_meta.lastTurnTotalTokens` repeats the reading for the newest call and covers
+ * a `0` reading, which is what Vibe sends before it has measured a call. When
+ * neither is present the reading is unknown and reported as `0`. It is never
+ * the session spend in `_meta.totalTokens`, which climbs past the window.
+ */
+function contextReading(update: acp.UsageUpdate, meta: Record<string, unknown>): number {
+  const used = num(update.used);
+  if (used > 0) return used;
+  const lastTurn = num(meta[USAGE_UPDATE_META.lastTurnTotalTokens]);
+  return lastTurn > 0 ? lastTurn : 0;
 }
 
 function mapUsageUpdate(update: acp.UsageUpdate): {
-  usage: Usage;
+  meta: Record<string, unknown>;
+  reading: number;
   contextSize: number;
   contextUsed: number;
 } {
   const meta = isPlainObject(update._meta) ? update._meta : {};
   return {
-    usage: toUsage(
-      num(meta[USAGE_UPDATE_META.promptTokens]),
-      num(meta[USAGE_UPDATE_META.completionTokens]),
-      num(meta[USAGE_UPDATE_META.cachedTokens]),
-      num(meta[USAGE_UPDATE_META.totalTokens])
-    ),
+    meta,
+    reading: contextReading(update, meta),
     contextSize: update.size,
     contextUsed: update.used,
   };
@@ -482,7 +548,14 @@ export class AcpSession {
   private readonly toolCalls = new Map<string, ToolCallInfo>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
-  private lastUsage: Usage | null = null;
+  /** The usage of the last update streamed during the active prompt (ADR-0014). */
+  private promptUsage: Usage | null = null;
+  /** The last context reading Vibe sent, kept across prompts (ADR-0014). */
+  private lastReading: number | null = null;
+  /** Vibe's session token totals as of the last update; a new session starts at zero. */
+  private counters: SpendCounters = NO_SPEND;
+  /** The spend of the newest model call: the last change of the counters (ADR-0014). */
+  private newestSpend: SpendCounters = NO_SPEND;
   private closed = false;
 
   constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
@@ -556,6 +629,7 @@ export class AcpSession {
       typeof input === 'string' ? [{ type: 'text', text: input }] : input;
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
+    this.promptUsage = null;
     void this.runPrompt(prompt, blocks);
     return prompt;
   }
@@ -569,13 +643,26 @@ export class AcpSession {
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
       prompt.finish({
         stopReason: response.stopReason,
-        usage: mapWireUsage(rawUsage, this.lastUsage),
+        usage: this.promptUsage ?? this.responseUsage(rawUsage),
       });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
     } finally {
       if (this.activePrompt === prompt) this.activePrompt = null;
     }
+  }
+
+  /**
+   * The usage of a prompt that streamed no update (ADR-0014). The response
+   * sums the prompt's model calls, so its prompt side is capped at the last
+   * reading. The reading is kept across prompts and wins as `totalTokens`;
+   * only a session that never saw one falls back to the response's figure.
+   */
+  private responseUsage(rawUsage: unknown): Usage {
+    const wire = readWireUsage(rawUsage);
+    const reading = this.lastReading;
+    if (wire === null) return toPiUsage(NO_SPEND, reading ?? 0, reading);
+    return toPiUsage(wire.spend, reading ?? wire.totalTokens, reading);
   }
 
   /**
@@ -651,7 +738,7 @@ export class AcpSession {
     }
     const event = this.mapUpdate(update);
     if (!event) return;
-    if (event.type === 'usage') this.lastUsage = event.usage;
+    if (event.type === 'usage' && this.activePrompt !== null) this.promptUsage = event.usage;
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
     this.activePrompt?.push(event);
   }
@@ -724,10 +811,19 @@ export class AcpSession {
         };
       }
       case 'usage_update': {
+        // Vibe's _meta counters are session totals: report the change since
+        // the last update, the spend of the calls in between. An update that
+        // leaves them unchanged, such as the one Vibe sends when a prompt ends
+        // (agent.py:1030), repeats the newest call's spend (ADR-0014).
         const mapped = mapUsageUpdate(update);
+        const counters = readCounters(mapped.meta, this.counters);
+        const spend = spendBetween(this.counters, counters);
+        this.counters = counters;
+        if (spend.prompt + spend.completion + spend.cached > 0) this.newestSpend = spend;
+        this.lastReading = mapped.reading;
         return {
           type: 'usage',
-          usage: mapped.usage,
+          usage: toPiUsage(this.newestSpend, mapped.reading, mapped.reading),
           contextSize: mapped.contextSize,
           contextUsed: mapped.contextUsed,
         };
