@@ -360,7 +360,9 @@ export const USAGE_UPDATE_COST = 'cost';
  *
  * `totalTokens` is Vibe's `session_total_llm_tokens`, a session counter that
  * climbs past the window on its own; the occupancy figures are `usage_update.used`
- * and `lastTurnTotalTokens` (ADR-0014).
+ * and `lastTurnTotalTokens` (ADR-0014). `promptTokens`, `completionTokens` and
+ * `cachedTokens` are session totals too, with the cached tokens counted inside
+ * the prompt tokens: the bridge reports their change per update (ADR-0014).
  */
 export const USAGE_UPDATE_META = Object.freeze({
   promptTokens: 'promptTokens',
