@@ -725,7 +725,7 @@ describe('prompt: streaming, event mapping, result', () => {
     }
   });
 
-  it('reports no spend for an update without counters and measures on from the last ones', async () => {
+  it('repeats the newest spend for an update without counters and measures on from the last ones', async () => {
     const h = makePool({
       promptScript: async (params, agent) => {
         await sendUpdate(agent, params.sessionId, {
@@ -758,9 +758,41 @@ describe('prompt: streaming, event mapping, result', () => {
       );
       expect(spends).toEqual([
         [600, 100, 400],
-        [0, 0, 0],
+        [600, 100, 400],
         [500, 150, 1_000],
       ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it("keeps the last call's spend when Vibe repeats its counters at the end of a prompt", async () => {
+    // Vibe sends one more usage_update when a prompt ends (agent.py:1030),
+    // with the counters of the call before it. A Pi message keeps the last
+    // update it sees, so that update must not zero the call's spend.
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        const update = {
+          sessionUpdate: 'usage_update',
+          used: 14_186,
+          size: 400_000,
+          _meta: { promptTokens: 14_000, completionTokens: 60, cachedTokens: 13_900 },
+        } as const;
+        await sendUpdate(agent, params.sessionId, update);
+        await sendUpdate(agent, params.sessionId, update);
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const { result } = await collect(session.prompt('one call'));
+      expect(result.usage).toMatchObject({
+        input: 100,
+        output: 60,
+        cacheRead: 13_900,
+        totalTokens: 14_186,
+      });
     } finally {
       await h.pool.dispose();
     }

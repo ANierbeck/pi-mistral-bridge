@@ -554,6 +554,8 @@ export class AcpSession {
   private lastReading: number | null = null;
   /** Vibe's session token totals as of the last update; a new session starts at zero. */
   private counters: SpendCounters = NO_SPEND;
+  /** The spend of the newest model call: the last change of the counters (ADR-0014). */
+  private newestSpend: SpendCounters = NO_SPEND;
   private closed = false;
 
   constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
@@ -810,15 +812,18 @@ export class AcpSession {
       }
       case 'usage_update': {
         // Vibe's _meta counters are session totals: report the change since
-        // the last update, the spend of the calls in between (ADR-0014)
+        // the last update, the spend of the calls in between. An update that
+        // leaves them unchanged, such as the one Vibe sends when a prompt ends
+        // (agent.py:1030), repeats the newest call's spend (ADR-0014).
         const mapped = mapUsageUpdate(update);
         const counters = readCounters(mapped.meta, this.counters);
         const spend = spendBetween(this.counters, counters);
         this.counters = counters;
+        if (spend.prompt + spend.completion + spend.cached > 0) this.newestSpend = spend;
         this.lastReading = mapped.reading;
         return {
           type: 'usage',
-          usage: toPiUsage(spend, mapped.reading, mapped.reading),
+          usage: toPiUsage(this.newestSpend, mapped.reading, mapped.reading),
           contextSize: mapped.contextSize,
           contextUsed: mapped.contextUsed,
         };
