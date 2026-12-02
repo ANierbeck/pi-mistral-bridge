@@ -555,7 +555,7 @@ describe('prompt: streaming, event mapping, result', () => {
     }
   });
 
-  it('falls back to _meta.lastTurnTotalTokens, then to the session counter', async () => {
+  it('falls back to _meta.lastTurnTotalTokens, then reports no reading', async () => {
     const readingFor = async (update: Record<string, unknown>): Promise<number> => {
       const h = makePool({
         promptScript: async (params, agent) => {
@@ -584,8 +584,45 @@ describe('prompt: streaming, event mapping, result', () => {
     expect(
       await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940, lastTurnTotalTokens: 512 } })
     ).toBe(512);
-    // 0 reading and no per-turn copy: keep the session counter as the last resort
-    expect(await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940 } })).toBe(940);
+    // 0 reading and no per-turn copy: unmeasured, never the session spend
+    expect(await readingFor({ used: 0, _meta: { ...meta, totalTokens: 940 } })).toBe(0);
+  });
+
+  it('reuses the last streamed reading when a prompt sends no usage update', async () => {
+    let calls = 0;
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        calls += 1;
+        if (calls === 1) {
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'usage_update',
+            used: 100,
+            size: 400_000,
+            _meta: { promptTokens: 90, completionTokens: 15, totalTokens: 105 },
+          } as acp.SessionUpdate);
+        }
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: calls === 1 ? 105 : 210,
+            inputTokens: 90,
+            outputTokens: 15,
+            cachedReadTokens: 0,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD });
+      const first = await collect(session.prompt('one'));
+      const second = await collect(session.prompt('two'));
+      expect(first.result.usage.totalTokens).toBe(100);
+      // the second prompt streams nothing, so the reading is the last one Vibe sent
+      expect(second.result.usage.totalTokens).toBe(100);
+    } finally {
+      await h.pool.dispose();
+    }
   });
 
   it('accepts ContentBlock[] prompts and forwards them unchanged', async () => {

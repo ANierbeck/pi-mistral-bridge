@@ -8,7 +8,7 @@ Proposed (2026-12-02).
 
 Pi takes a turn's context occupancy from `Usage.totalTokens`. A non-zero
 `totalTokens` wins over the summed cache fields, and the compaction check and
-the footer percentage both come from that number. The field therefore has one
+the footer percentage both come from that number. The field has one
 meaning for Pi: the tokens in context now.
 
 ADR-0003 makes the bridge report `cost` as zero, because Vibe does not price a
@@ -50,27 +50,34 @@ tokens for a prompt whose context reading was 70,416.
 
 ## Options Considered
 
-1. **Keep the session sum.** Pi's occupancy then grows with call count inside
-   one session. Observed at 216.7% of the window for a context of 17.6%.
-2. **Report the delta between consecutive counters.** The delta is a per-call
-   prompt only when one update covers one call. A two-call interval measured
-   131,464 tokens while `used` read 65,409. It also needs a per-session
-   baseline, which a resume or rebuild resets.
-3. **Report `usage_update.used` as `totalTokens`, with fallbacks.** The field is
-   ACP's own definition of the reading, it needs no state, and it is present on
-   every update the bridge has logged.
+1. **Keep the session sum.** Pros: no change, and the number keeps the meaning
+   Vibe gave it. Cons: Pi's occupancy then grows with call count inside one
+   session, observed at 216.7% of the window for a context of 17.6%, so the
+   compaction threshold fires on spend rather than on occupancy.
+2. **Report the delta between consecutive counters.** Pros: derived from the
+   counter alone, so it needs no field that a Vibe upgrade could drop. Cons: the
+   delta is a per-call prompt only when one update covers one call, and a
+   two-call interval measured 131,464 tokens while `used` read 65,409. It also
+   needs a per-session baseline, which a resume or rebuild resets.
+3. **Report `usage_update.used` as `totalTokens`, with fallbacks.** Pros: the
+   field is ACP's own definition of the reading, it needs no state, and every
+   update the bridge has logged carries it. Cons: a `0` reading needs a second
+   source, and with neither present the bridge must report that it does not
+   know.
 
 ## Decision
 
 Option 3, proposed.
 
-- **`totalTokens` carries the reading.** `mapUsageUpdate` uses `update.used`
-  when it is positive, else `_meta.lastTurnTotalTokens`, else
-  `_meta.totalTokens`. The last resort keeps a working value for a Vibe version
-  that sends neither of the first two.
-- **The prompt result prefers the streamed reading.** `runPrompt` reports the
-  last `usage` event of the prompt and falls back to the response's `usage`
-  field only when no update arrived during that prompt.
+- **`totalTokens` carries the reading, or `0` when Vibe measured none.**
+  `mapUsageUpdate` uses `update.used` when it is positive, else
+  `_meta.lastTurnTotalTokens`, else `0`. `_meta.totalTokens` is never the
+  reading. A `0` makes Pi sum the parts of the same payload, which is the only
+  estimate left when Vibe has measured no call.
+- **The prompt result reports the last reading the session saw.** The reading is
+  kept across prompts, so a turn that streams no `usage_update` still reports
+  the occupancy Vibe last measured. Only a session that has never seen a
+  reading falls back to the response's `usage` field.
 - **The counters keep their meaning.** `input`, `output` and `cacheRead` stay
   Vibe's session counters, `cacheWrite` stays 0 and `cost` stays zero
   (ADR-0003).
@@ -86,8 +93,10 @@ Option 3, proposed.
   bridged model. Pi does not, because it prefers `totalTokens`.
 - Compaction follows the context again, and the footer percentage matches
   Vibe's own reading of the same session.
-- A Vibe version that sends neither `used` nor `lastTurnTotalTokens` keeps
-  today's behaviour, so the fix degrades to the defect rather than to zero.
+- A Vibe version that sends neither `used` nor `lastTurnTotalTokens` degrades
+  to `0` and lets Pi sum the parts, not to the session spend.
+- The reported occupancy lags by at most one prompt when a turn streams no
+  update. The number is the last measurement, never a projection.
 - Vibe's own compaction log records the cumulative figure too
   (`mistralai/vibe/harness/runtime/session/compaction_log.py:24`,
   `reported_context_tokens`). That is a Vibe-side issue, out of scope here.
@@ -99,6 +108,6 @@ Option 3, proposed.
 - Should `input` exclude `cacheRead`? Vibe reports `cachedTokens` beside
   `promptTokens`, and the payload does not show whether one contains the other.
   With `cost` at zero the answer only affects a display line.
-- Should the bridge hold the last reading when `used` is `0` instead of falling
-  through? Vibe already holds it server-side, so the bridge sees `0` only on
-  the handshake updates.
+- Should a session that has streamed no reading at all report the response
+  field, as it does today, or `0`? The response sums that prompt's model calls.
+  Vibe sent a reading on every update logged so far, so the path stays rare.

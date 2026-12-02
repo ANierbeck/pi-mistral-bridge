@@ -282,17 +282,16 @@ function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
 /**
  * Tokens currently in context, as ACP defines the field `used` (ADR-0014).
  *
- * `_meta.totalTokens` is Vibe's session spend and climbs past the window on its
- * own, so it is the last resort only. `_meta.lastTurnTotalTokens` repeats the
- * reading for the newest call and covers a `0` reading, which is what Vibe sends
- * before it has measured a call.
+ * `_meta.lastTurnTotalTokens` repeats the reading for the newest call and covers
+ * a `0` reading, which is what Vibe sends before it has measured a call. When
+ * neither is present the reading is unknown and reported as `0`. It is never
+ * the session spend in `_meta.totalTokens`, which climbs past the window.
  */
 function contextReading(update: acp.UsageUpdate, meta: Record<string, unknown>): number {
   const used = num(update.used);
   if (used > 0) return used;
   const lastTurn = num(meta[USAGE_UPDATE_META.lastTurnTotalTokens]);
-  if (lastTurn > 0) return lastTurn;
-  return num(meta[USAGE_UPDATE_META.totalTokens]);
+  return lastTurn > 0 ? lastTurn : 0;
 }
 
 function mapUsageUpdate(update: acp.UsageUpdate): {
@@ -499,8 +498,8 @@ export class AcpSession {
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
   private lastUsage: Usage | null = null;
-  /** The context reading the prompt in flight reported, if any (ADR-0014). */
-  private promptContextTokens: number | null = null;
+  /** The last context reading Vibe sent, kept across prompts (ADR-0014). */
+  private lastReading: number | null = null;
   private closed = false;
 
   constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
@@ -574,7 +573,6 @@ export class AcpSession {
       typeof input === 'string' ? [{ type: 'text', text: input }] : input;
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
-    this.promptContextTokens = null;
     void this.runPrompt(prompt, blocks);
     return prompt;
   }
@@ -587,14 +585,13 @@ export class AcpSession {
       });
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
       const settled = mapWireUsage(rawUsage, this.lastUsage);
+      // The streamed reading is the occupancy Pi compacts on. Kept across
+      // prompts, so a turn that streams none reports the last one Vibe sent
+      // instead of the response, which sums that turn's model calls (ADR-0014).
+      const reading = this.lastReading;
       prompt.finish({
         stopReason: response.stopReason,
-        // The response repeats the session sum; the streamed reading is the
-        // occupancy Pi compacts on (ADR-0014).
-        usage:
-          this.promptContextTokens === null
-            ? settled
-            : { ...settled, totalTokens: this.promptContextTokens },
+        usage: reading === null ? settled : { ...settled, totalTokens: reading },
       });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
@@ -678,7 +675,7 @@ export class AcpSession {
     if (!event) return;
     if (event.type === 'usage') {
       this.lastUsage = event.usage;
-      this.promptContextTokens = event.usage.totalTokens;
+      this.lastReading = event.usage.totalTokens;
     }
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
     this.activePrompt?.push(event);
