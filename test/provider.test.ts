@@ -37,6 +37,7 @@ import {
 } from '../src/mcp-bridge.ts';
 import { MistralProvider } from '../src/provider.ts';
 import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
+import { renderToolGuide } from '../src/tool-guide.ts';
 import {
   PROMPT_RESPONSE_USAGE,
   TOOL_CALL_META_TOOL_NAME,
@@ -499,10 +500,16 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(text1).toContain(PROVIDER_TOOL_GUIDANCE);
       // (b) exactly after the system prompt and before the first [user] line
       expect(text1).toBe(
-        `${SYSTEM_PROMPT}\n\n${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${SYSTEM_PROMPT}\n\n${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
+      expect(text1).toContain('`tools.mcp_pi.pi__echo({ text: string })`');
       expect(text1.indexOf(SYSTEM_PROMPT)).toBeLessThan(text1.indexOf(PROVIDER_TOOL_GUIDANCE));
-      expect(text1.indexOf(PROVIDER_TOOL_GUIDANCE)).toBeLessThan(text1.indexOf(HISTORY_PREAMBLE));
+      expect(text1.indexOf(PROVIDER_TOOL_GUIDANCE)).toBeLessThan(
+        text1.indexOf('## Calling this session')
+      );
+      expect(text1.indexOf('## Calling this session')).toBeLessThan(
+        text1.indexOf(HISTORY_PREAMBLE)
+      );
       expect(text1.indexOf(HISTORY_PREAMBLE)).toBeLessThan(text1.indexOf('[user]\n'));
       // the transcript itself carries the delimited past-tool records — and
       // never the old `[tool pi__…]` shape the model imitated as text in a
@@ -557,9 +564,9 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(first.message.stopReason).toBe('stop');
       expect(h.prompts()).toHaveLength(1);
       const text1 = h.prompts()[0].params.prompt[0].text as string;
-      // exactly guidance + preamble + transcript: no system prompt, no leading "\n\n"
+      // exactly guidance + tool guide + preamble + transcript: no system prompt, no leading "\n\n"
       expect(text1).toBe(
-        `${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
       expect(text1.startsWith(PROVIDER_TOOL_GUIDANCE)).toBe(true);
       expect(text1).not.toContain(SYSTEM_PROMPT);

@@ -12,7 +12,7 @@
  *   (ADR-0007); the alias for a Pi model id comes from the discovery map
  *   (api id → alias, ADR-0005).
  * - Turn flows per `decideFlow` (ADR-0003, src/session-map.ts):
- *   - `rebuild` → new ACP session, prompt = system prompt + HISTORY_PREAMBLE + renderTranscript;
+ *   - `rebuild` → new ACP session, prompt = system prompt + tool guide (ADR-0023) + HISTORY_PREAMBLE + renderTranscript;
  *   - `delta` → same ACP session, prompt = renderDelta of the new messages;
  *   - `continueToolResults` → `mcpBridge.deliverResults` for the parked batch,
  *     keep consuming the SAME still-running ACP prompt; MCP calls of a later
@@ -105,6 +105,7 @@ import {
   renderTranscript,
 } from './transcript.ts';
 import { sessionMcpServerName, type BridgeMcpServer } from './vibe-protocol.ts';
+import { renderToolGuide } from './tool-guide.ts';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -752,7 +753,11 @@ export class MistralProvider {
     // detection per ADR-0010).
     // PROVIDER_TOOL_GUIDANCE comes first: Vibe's gated builtins (bash, edit,
     // write_file, ...) stay visible to the model and always fail (ADR-0006/0011).
-    const framing = `${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}`;
+    // ADR-0023: the tool guide names the programmatic path of every Pi tool
+    const toolGuide = renderToolGuide(tools, bridge.serverName);
+    const framing = [PROVIDER_TOOL_GUIDANCE, toolGuide, HISTORY_PREAMBLE]
+      .filter((part) => part.length > 0)
+      .join('\n\n');
     const promptText = systemPrompt
       ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
       : `${framing}\n\n${transcript}`;
