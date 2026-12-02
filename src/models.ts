@@ -50,6 +50,7 @@ import {
   type SpawnChildFn,
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
+import { MODEL_OPTION_META_THINKING_LEVELS } from './vibe-protocol.ts';
 
 /** Pi's builtin provider name that the bridge must never register or shadow (AGENTS.md §6). */
 export const PI_BUILTIN_MISTRAL_PROVIDER = 'mistral';
@@ -73,6 +74,51 @@ export interface DiscoveredModel {
   name: string;
   /** Capability fields carried on the option itself, if any (empty on vibe-acp 3.1.4). */
   capabilities: ModelCapabilities;
+  /**
+   * The thinking levels Vibe reports for this model
+   * ({@link MODEL_OPTION_META_THINKING_LEVELS}, vibe-acp 3.2.0+); undefined
+   * when the option carries none (ADR-0015).
+   */
+  thinkingLevels?: string[] | undefined;
+}
+
+/** Pi's thinking levels, in Pi's order (`ModelThinkingLevel` in pi-ai). */
+export const PI_THINKING_LEVELS = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+type PiThinkingLevel = (typeof PI_THINKING_LEVELS)[number];
+
+/**
+ * The Pi `thinkingLevelMap` for the levels Vibe reports (ADR-0015): a Pi level
+ * Vibe offers under the same name maps to it, every other level is `null`,
+ * which Pi reads as unsupported and clamps away from. Undefined when the
+ * model offers no level beyond `off`: Pi then shows no thinking control.
+ */
+export function thinkingLevelMapFor(
+  levels: readonly string[] | undefined
+): Record<PiThinkingLevel, string | null> | undefined {
+  if (!levels?.some((level) => level !== 'off')) return undefined;
+  const offered = new Set(levels);
+  return Object.fromEntries(
+    PI_THINKING_LEVELS.map((level) => [level, offered.has(level) ? level : null])
+  ) as Record<PiThinkingLevel, string | null>;
+}
+
+/** The thinking levels on one model option's `_meta`, if it carries a list of strings. */
+function thinkingLevelsFromOption(option: acp.SessionConfigSelectOption): string[] | undefined {
+  const meta = (option as unknown as Record<string, unknown>)._meta;
+  if (!isPlainObject(meta)) return undefined;
+  const levels = meta[MODEL_OPTION_META_THINKING_LEVELS];
+  if (!Array.isArray(levels)) return undefined;
+  const strings = levels.filter((level): level is string => typeof level === 'string');
+  return strings.length > 0 ? strings : undefined;
 }
 
 /** Capability metadata of one model; every field optional, merged by precedence. */
@@ -195,6 +241,7 @@ export async function discoverModels(options: DiscoverModelsOptions): Promise<Di
             : option.value,
         name: option.name ?? option.value,
         capabilities: capabilitiesFromOption(option),
+        thinkingLevels: thinkingLevelsFromOption(option),
       }));
     } finally {
       await proc.terminate('model-discovery-done').catch(() => {
@@ -410,6 +457,12 @@ export class ModelCatalog {
   /** The `ProviderModelConfig` for one discovered model: id = API id, cost 0 (ADR-0003), enriched capabilities. */
   toProviderModel(discovered: DiscoveredModel): ProviderModelConfig {
     const caps = this.capabilitiesFor(discovered.apiId, discovered.capabilities);
+    // Vibe's own level list outranks every other reasoning source (AGENTS.md §9, ADR-0015)
+    const thinkingLevelMap = thinkingLevelMapFor(discovered.thinkingLevels);
+    const reasoning =
+      discovered.thinkingLevels !== undefined
+        ? thinkingLevelMap !== undefined
+        : (caps.reasoning ?? false);
     return {
       // ADR-0007: the registered Pi model id is the stable API id
       // (`<providerName>/<api id>`); routing to the per-alias pool process
@@ -417,7 +470,8 @@ export class ModelCatalog {
       id: discovered.apiId,
       name: discovered.name,
       input: caps.input ?? ['text'],
-      reasoning: caps.reasoning ?? false,
+      reasoning,
+      ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: caps.contextWindow ?? FALLBACK_CONTEXT_WINDOW,
       maxTokens: caps.maxTokens ?? FALLBACK_MAX_TOKENS,
