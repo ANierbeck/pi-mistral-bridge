@@ -48,6 +48,7 @@ import {
   NEVER_SET_ENV_KEYS,
   sanitizeInheritedEnv,
   type BridgeMcpServer,
+  type ThinkingOverride,
 } from './vibe-protocol.ts';
 
 // ------------------------------------------------------------------- errors
@@ -754,6 +755,8 @@ export interface VibeAcpProcessOptions {
    * (ADR-0005): Vibe runs on its own default model.
    */
   modelAlias?: string | undefined;
+  /** The thinking level this process runs at, as a `VIBE_MODELS` entry (ADR-0015). */
+  thinking?: ThinkingOverride | undefined;
   vibeAcpPath: string;
   cwd?: string | undefined;
   /**
@@ -854,7 +857,11 @@ export class VibeAcpProcess {
     const env = sanitizeInheritedEnv(process.env);
     Object.assign(
       env,
-      buildProviderProcessEnv({ modelAlias: options.modelAlias, mcpServer: options.mcpServer })
+      buildProviderProcessEnv({
+        modelAlias: options.modelAlias,
+        mcpServer: options.mcpServer,
+        thinking: options.thinking,
+      })
     );
     // Real invariant (AGENTS.md §14): the bridge never SETS a
     // NEVER_SET_ENV_KEY on the child. An inherited `VIBE_HOME` (the user's
@@ -1187,8 +1194,10 @@ export class VibeProcessPool {
    * {@link DEFAULT_MODEL_POOL_KEY} entry — a process on Vibe's own default
    * model (no `VIBE_ACTIVE_MODEL`), used by the AskVibe pool (ADR-0004/0007).
    */
-  async get(modelAlias: string | undefined): Promise<VibeAcpProcess> {
-    const key = modelAlias ?? DEFAULT_MODEL_POOL_KEY;
+  async get(modelAlias: string | undefined, thinking?: ThinkingOverride): Promise<VibeAcpProcess> {
+    // the thinking level is fixed per process (ADR-0015), so it is part of the key
+    const base = modelAlias ?? DEFAULT_MODEL_POOL_KEY;
+    const key = thinking ? `${base}@thinking=${thinking.level}` : base;
     if (this.disposed) throw new AcpClientError('protocol', 'VibeProcessPool is disposed');
     const existing = this.entries.get(key);
     if (existing) {
@@ -1200,7 +1209,7 @@ export class VibeProcessPool {
     }
     // Concurrent gets of the same key share one in-flight spawn, so a
     // racing second `entries.set` can never orphan the first child.
-    const proc = await (this.pending.get(key) ?? this.startPending(key, modelAlias));
+    const proc = await (this.pending.get(key) ?? this.startPending(key, modelAlias, thinking));
     if (this.disposed) {
       // dispose() ran while the start was in flight: never register into a
       // disposed pool — terminate the fresh child and fail (AGENTS.md §15).
@@ -1223,9 +1232,14 @@ export class VibeProcessPool {
   }
 
   /** Starts one spawn for `key` and records it in {@link pending} until it settles. */
-  private startPending(key: string, modelAlias: string | undefined): Promise<VibeAcpProcess> {
+  private startPending(
+    key: string,
+    modelAlias: string | undefined,
+    thinking: ThinkingOverride | undefined
+  ): Promise<VibeAcpProcess> {
     const p = VibeAcpProcess.start({
       modelAlias,
+      thinking,
       vibeAcpPath: this.options.vibeAcpPath,
       cwd: this.options.cwd,
       mcpServer: this.options.mcpServer,

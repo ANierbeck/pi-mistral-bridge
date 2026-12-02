@@ -3126,3 +3126,89 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
 
 // keep the import used for the stream type in helpers
 void createAssistantMessageEventStream;
+
+describe('MistralProvider.streamSimple: thinking level (ADR-0015)', () => {
+  const THINKING_MODEL: Model<Api> = {
+    ...MODEL,
+    reasoning: true,
+    thinkingLevelMap: {
+      off: null,
+      minimal: null,
+      low: 'low',
+      medium: null,
+      high: 'high',
+      xhigh: null,
+      max: 'max',
+    },
+  };
+
+  it('spawns vibe-acp with the requested level and rebuilds on a new process when the level changes', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(THINKING_MODEL, contextOf([user('hi')]), {
+          sessionId: 'pi-t',
+          reasoning: 'high',
+        })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      expect(JSON.parse(h.fake.spawns[0].env[VIBE_ENV.MODELS])).toEqual([
+        {
+          alias: 'devstral-small',
+          name: 'devstral-small-latest',
+          provider: 'mistral',
+          thinking: 'high',
+        },
+      ]);
+
+      // same level: delta on the same session, no new process
+      const second = await collectStream(
+        h.provider.streamSimple(
+          THINKING_MODEL,
+          contextOf([user('hi'), first.message, user('again')]),
+          { sessionId: 'pi-t', reasoning: 'high' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      expect(h.fake.spawns).toHaveLength(1);
+      expect(h.sessionNews()).toBe(1);
+
+      // a new level: a second process carrying it, and a rebuild
+      const third = await collectStream(
+        h.provider.streamSimple(
+          THINKING_MODEL,
+          contextOf([user('hi'), first.message, user('again'), second.message, user('more')]),
+          { sessionId: 'pi-t', reasoning: 'max' }
+        )
+      );
+      expect(third.message.stopReason).toBe('stop');
+      expect(h.fake.spawns).toHaveLength(2);
+      expect(JSON.parse(h.fake.spawns[1].env[VIBE_ENV.MODELS])[0].thinking).toBe('max');
+      expect(h.sessionNews()).toBe(2);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('sets no override for a model without a thinking map, nor for a level the map marks unsupported', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), {
+          sessionId: 'pi-n',
+          reasoning: 'high',
+        })
+      );
+      expect(h.fake.spawns[0].env[VIBE_ENV.MODELS]).toBeUndefined();
+      await collectStream(
+        h.provider.streamSimple(THINKING_MODEL, contextOf([user('x')]), {
+          sessionId: 'pi-m',
+          reasoning: 'medium',
+        })
+      );
+      expect(h.fake.spawns.every((s) => s.env[VIBE_ENV.MODELS] === undefined)).toBe(true);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});

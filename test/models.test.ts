@@ -635,3 +635,74 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     }
   });
 });
+
+describe('ModelCatalog thinking levels from the model option (ADR-0015)', () => {
+  it('maps the levels Vibe reports in _meta.thinking_levels to a Pi thinkingLevelMap and enables reasoning', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [
+        {
+          value: 'glm',
+          name: 'GLM',
+          description: 'glm-api',
+          _meta: { thinking_levels: ['low', 'high', 'max'] },
+        },
+        {
+          value: 'ds',
+          name: 'DeepSeek',
+          description: 'ds-api',
+          _meta: { thinking_levels: ['off', 'low', 'high', 'max'] },
+        },
+        {
+          value: 'plain',
+          name: 'Plain',
+          description: 'plain-api',
+          _meta: { thinking_levels: ['off'] },
+        },
+      ],
+    });
+    const { catalog } = makeCatalog(fake);
+    try {
+      const models = await catalog.discover();
+      const byId = new Map(models.map((m: any) => [m.id, m]));
+      expect(byId.get('glm-api')?.reasoning).toBe(true);
+      expect(byId.get('glm-api')?.thinkingLevelMap).toEqual({
+        off: null,
+        minimal: null,
+        low: 'low',
+        medium: null,
+        high: 'high',
+        xhigh: null,
+        max: 'max',
+      });
+      expect(byId.get('ds-api')?.reasoning).toBe(true);
+      expect(byId.get('ds-api')?.thinkingLevelMap).toEqual({
+        off: 'off',
+        minimal: null,
+        low: 'low',
+        medium: null,
+        high: 'high',
+        xhigh: null,
+        max: 'max',
+      });
+      // a model offering only `off` has no thinking control
+      expect(byId.get('plain-api')?.reasoning).toBe(false);
+      expect(byId.get('plain-api')?.thinkingLevelMap).toBeUndefined();
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('keeps the previous shape when the option carries no thinking levels', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'a', name: 'A', description: 'a-api' }],
+    });
+    const { catalog } = makeCatalog(fake);
+    try {
+      const [model]: readonly any[] = await catalog.discover();
+      expect(model.reasoning).toBe(false);
+      expect(model.thinkingLevelMap).toBeUndefined();
+    } finally {
+      catalog.dispose();
+    }
+  });
+});

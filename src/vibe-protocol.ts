@@ -79,6 +79,17 @@ export const VIBE_ENV = Object.freeze({
    * one server name for both.
    */
   MCP_SERVERS: 'VIBE_MCP_SERVERS',
+  /**
+   * Per-process model entries (ADR-0015). Vibe's env layer dumps only the
+   * fields it was given (`layers/environment.py`, `exclude_unset=True`) and
+   * deep-merges models by alias, so one full entry overrides that model's
+   * `thinking` for this process and leaves every other field to the lower
+   * layers. The non-persisting alternative to `session/set_config_option
+   * {configId:"thinking"}`, which on 3.2.0 writes the user's
+   * `~/.vibe/config.toml` (`_write_default_model_config` in
+   * `app_server/_unified_harness_backend_adapter.py`).
+   */
+  MODELS: 'VIBE_MODELS',
 } as const);
 
 /** The `env_prefix` of Vibe's env config layer (`core/config/layers/environment.py`, research §d). */
@@ -249,6 +260,11 @@ export interface ProviderProcessEnvParams {
    * `session/new` gets `mcpServers: []`, so the process serves no Pi tools.
    */
   mcpServer?: BridgeMcpServer | undefined;
+  /**
+   * The thinking level this process runs at (ADR-0015). Ignored without a
+   * {@link modelAlias}: the override names the model it applies to.
+   */
+  thinking?: ThinkingOverride | undefined;
 }
 
 /**
@@ -268,7 +284,12 @@ export function buildProviderProcessEnv(params: ProviderProcessEnvParams): Recor
     [VIBE_ENV.DEFAULT_APPROVAL_POLICY]: APPROVAL_POLICY_ASK,
     [VIBE_ENV.ENABLE_AUTO_APPROVE]: DISABLE_AUTO_APPROVE,
   };
-  if (params.modelAlias !== undefined) env[VIBE_ENV.ACTIVE_MODEL] = params.modelAlias;
+  if (params.modelAlias !== undefined) {
+    env[VIBE_ENV.ACTIVE_MODEL] = params.modelAlias;
+    if (params.thinking !== undefined) {
+      env[VIBE_ENV.MODELS] = buildThinkingModelsEnvValue(params.modelAlias, params.thinking);
+    }
+  }
   if (params.mcpServer !== undefined) {
     env[VIBE_ENV.ENABLED_TOOLS] = buildEnabledToolsEnvValue(params.mcpServer.name);
     env[VIBE_ENV.MCP_SERVERS] = buildVibeMcpServersEnvValue(params.mcpServer);
@@ -396,6 +417,37 @@ export const UNIFIED_HARNESS_DISCOVERY_TOOL = 'search_tool_functions';
  * future Vibe version fails loudly here.
  */
 export const MODEL_CONFIG_OPTION_ID = 'model';
+
+/**
+ * `_meta` key on each `model` select option: the thinking levels that model
+ * offers, in display order (vibe-acp 3.2.0, `vibe/acp/utils.py`
+ * `build_model_config`). Vibe's standard levels are `off`, `low`, `medium`,
+ * `high`, `xhigh` and `max` (`vibe/config_values.py`). ADR-0015.
+ */
+export const MODEL_OPTION_META_THINKING_LEVELS = 'thinking_levels';
+
+/**
+ * Name of Vibe's built-in Mistral provider (`DEFAULT_PROVIDERS` in
+ * `vibe/core/config/vibe_schema.py`). A `VIBE_MODELS` entry must name a
+ * provider to validate; the catalog models Vibe offers through ACP belong to
+ * this one (ADR-0015).
+ */
+export const VIBE_DEFAULT_PROVIDER = 'mistral';
+
+/** A thinking level for one process: the model's API id and the Vibe level (ADR-0015). */
+export interface ThinkingOverride {
+  /** The stable API model id (`description` of the model option). */
+  apiId: string;
+  /** A level the model reported in {@link MODEL_OPTION_META_THINKING_LEVELS}. */
+  level: string;
+}
+
+/** Value for `VIBE_MODELS`: one entry overriding the thinking level of `alias` (ADR-0015). */
+export function buildThinkingModelsEnvValue(alias: string, thinking: ThinkingOverride): string {
+  return JSON.stringify([
+    { alias, name: thinking.apiId, provider: VIBE_DEFAULT_PROVIDER, thinking: thinking.level },
+  ]);
+}
 
 /**
  * The `session/new` `configOptions` entry id of the mode select

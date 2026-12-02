@@ -38,6 +38,8 @@ import {
   USAGE_UPDATE_COST,
   USAGE_UPDATE_META,
   VIBE_ENV,
+  VIBE_DEFAULT_PROVIDER,
+  MODEL_OPTION_META_THINKING_LEVELS,
   VIBE_EVIDENCE_FILE,
   VIBE_RATE_LIMIT_ERROR_CODE,
   VIBE_VERSION_VERIFIED,
@@ -58,6 +60,7 @@ describe('VIBE_* env key names (pinned so a Vibe rename fails loudly)', () => {
       ENABLE_AUTO_APPROVE: 'VIBE_ENABLE_AUTO_APPROVE',
       ENABLED_TOOLS: 'VIBE_ENABLED_TOOLS',
       MCP_SERVERS: 'VIBE_MCP_SERVERS',
+      MODELS: 'VIBE_MODELS',
     });
   });
 
@@ -119,7 +122,11 @@ describe('MCP server wiring', () => {
 
 describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
   it('sets exactly the five VIBE_* vars with the verified values', () => {
-    const env = buildProviderProcessEnv({ modelAlias: 'devstral-small', mcpServer: MCP_SERVER });
+    const env = buildProviderProcessEnv({
+      modelAlias: 'devstral-small',
+      mcpServer: MCP_SERVER,
+      thinking: { apiId: 'devstral-small-latest', level: 'high' },
+    });
     expect(Object.keys(env).sort()).toEqual(Object.values(VIBE_ENV).sort() as unknown as string[]);
     expect(env[VIBE_ENV.ACTIVE_MODEL]).toBe('devstral-small');
     expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
@@ -370,5 +377,37 @@ describe('AskVibe mode ids (ADR-0004; Vibe 3.1.4 approval policies)', () => {
         { id: 'thinking', category: 'x', type: 'boolean', name: 'T', currentValue: true },
       ] as unknown as acp.SessionConfigOption[])
     ).toBeUndefined();
+  });
+});
+
+describe('thinking override env (ADR-0015)', () => {
+  it('sets VIBE_MODELS to one full model entry carrying the thinking level for the active alias', () => {
+    const env = buildProviderProcessEnv({
+      modelAlias: 'zai-glm-5-3',
+      mcpServer: MCP_SERVER,
+      thinking: { apiId: 'zai-glm-5-3-api', level: 'max' },
+    });
+    expect(JSON.parse(env[VIBE_ENV.MODELS])).toEqual([
+      {
+        alias: 'zai-glm-5-3',
+        name: 'zai-glm-5-3-api',
+        provider: VIBE_DEFAULT_PROVIDER,
+        thinking: 'max',
+      },
+    ]);
+    expect(VIBE_DEFAULT_PROVIDER).toBe('mistral');
+  });
+
+  it('sets no VIBE_MODELS without a thinking override, nor without a model alias', () => {
+    expect(
+      buildProviderProcessEnv({ modelAlias: 'm', mcpServer: MCP_SERVER })[VIBE_ENV.MODELS]
+    ).toBeUndefined();
+    expect(
+      buildProviderProcessEnv({ thinking: { apiId: 'm', level: 'high' } })[VIBE_ENV.MODELS]
+    ).toBeUndefined();
+  });
+
+  it('names the model option _meta key that carries a model thinking levels', () => {
+    expect(MODEL_OPTION_META_THINKING_LEVELS).toBe('thinking_levels');
   });
 });

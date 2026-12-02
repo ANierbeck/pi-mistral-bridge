@@ -301,3 +301,34 @@ describe('SessionMap', () => {
     expect(map.size).toBe(0);
   });
 });
+
+describe('decideFlow: thinking level (ADR-0015)', () => {
+  it('rebuilds when the thinking level changed: the level is fixed per vibe-acp process', () => {
+    const state = stateAfterTurn([user('hi'), assistant()]);
+    state.thinking = 'low';
+    const decision = decideFlow(state, {
+      messages: [user('hi'), assistant(), user('again')],
+      modelAlias: 'alias-a',
+      thinking: 'high',
+      systemPrompt: PROMPT,
+    });
+    expect(decision.flow).toBe('rebuild');
+    expect(decision.flow === 'rebuild' && decision.reason).toMatch(/thinking/i);
+  });
+
+  it('keeps the delta flow when the thinking level is unchanged', () => {
+    const state = stateAfterTurn([user('hi'), assistant()]);
+    state.thinking = 'high';
+    const decision = decideFlow(state, {
+      messages: [user('hi'), assistant(), user('again')],
+      modelAlias: 'alias-a',
+      thinking: 'high',
+      systemPrompt: PROMPT,
+    });
+    expect(decision.flow).toBe('delta');
+  });
+
+  it('starts a fresh state without a thinking override', () => {
+    expect(createSessionState('alias-a').thinking).toBeNull();
+  });
+});

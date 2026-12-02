@@ -21,7 +21,7 @@
  *   `digestOfSentPrefix` and only new user message(s) follow: send just
  *   {@link renderDelta} of them (ADR-0003).
  * - `rebuild` — anything else (no session yet, dirty after abort/crash/
- *   steering, model switch, changed system prompt, edited/compacted history):
+ *   steering, model or thinking switch, changed system prompt, edited/compacted history):
  *   new ACP session, prompt = system prompt + HISTORY_PREAMBLE + transcript (ADR-0003).
  */
 import { createHash } from 'node:crypto';
@@ -35,6 +35,8 @@ export interface SessionState {
   acpSessionId: string | null;
   /** Model alias the ACP session runs (process-pool key, ADR-0007). */
   modelAlias: string;
+  /** Vibe thinking level the session's process runs at; null = Vibe's own default (ADR-0015). */
+  thinking: string | null;
   /** {@link digestMessages} of the message prefix the ACP session has seen. */
   digestOfSentPrefix: string;
   /** Length of that prefix (context messages + the assistant message emitted last turn). */
@@ -58,6 +60,8 @@ export interface DecideFlowInput {
   messages: readonly Message[];
   /** Model alias this call routes to (pool key, ADR-0007). */
   modelAlias: string;
+  /** Vibe thinking level this call asks for; absent or null = Vibe's own default (ADR-0015). */
+  thinking?: string | null | undefined;
   /** Current effective system prompt. */
   systemPrompt: string;
 }
@@ -67,6 +71,7 @@ export function createSessionState(modelAlias: string): SessionState {
   return {
     acpSessionId: null,
     modelAlias,
+    thinking: null,
     digestOfSentPrefix: '',
     sentCount: 0,
     systemPromptDigest: null,
@@ -106,6 +111,13 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
   if (state.acpSessionId === null) return rebuild('no ACP session yet');
   if (input.modelAlias !== state.modelAlias) {
     return rebuild(`model switch ${state.modelAlias} -> ${input.modelAlias} (ADR-0007)`);
+  }
+  const thinking = input.thinking ?? null;
+  if (thinking !== state.thinking) {
+    // the level is fixed per vibe-acp process (ADR-0015), so a new level is a new process
+    return rebuild(
+      `thinking switch ${state.thinking ?? 'default'} -> ${thinking ?? 'default'} (ADR-0015)`
+    );
   }
   if (state.systemPromptDigest !== hashText(input.systemPrompt)) {
     return rebuild('system prompt changed (ADR-0003)');
