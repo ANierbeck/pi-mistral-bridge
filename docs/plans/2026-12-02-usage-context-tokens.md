@@ -54,7 +54,8 @@ context reading. Pi keeps that number on the turn's last message, so a fix in
    occupancy Vibe last measured. Only a session that has never seen a reading
    falls back to the response field.
 3. `input`, `output` and `cacheRead` keep Vibe's values. `cost` stays zero
-   (ADR-0003). The split is an open decision below.
+   (ADR-0003). That left a second defect, fixed by
+   [the spend plan](2026-12-02-usage-spend-per-call.md).
 4. `src/vibe-protocol.ts` documents the wire semantics beside
    `USAGE_UPDATE_META` and gains the `lastTurnTotalTokens` key.
 
@@ -76,10 +77,9 @@ Tests, red first (AGENTS §4):
 
 ## Open decisions
 
-1. Should `input` exclude `cacheRead`? Vibe reports `cachedTokens` beside
-   `promptTokens`, and the payload does not show whether one contains the
-   other. `cost` is zero, so only a display line is at stake. A separate change
-   should decide it.
+1. Should `input` exclude `cacheRead`? Decided in
+   [the spend plan](2026-12-02-usage-spend-per-call.md): yes, and all three
+   counters are reported per call, because Pi's overflow check reads them.
 2. Should the bridge report `0` rather than the response field when a session
    has streamed no reading at all? It reports the response field today, which
    sums that prompt's model calls. Vibe sent a reading on every update logged

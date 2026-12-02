@@ -86,3 +86,35 @@ so it cannot serve as occupancy either.
 `used` is the reading, `size` the window, and `_meta.totalTokens` the session
 spend. They answer different questions, and the field Pi compacts on must carry
 the first one.
+
+## Follow-up: the other counters are session totals too
+
+Added after the context-reading fix had run in a longer session. Pi compacted
+at 109,720 tokens of a 400,000-token window. The reply before the compaction
+ended with `stop` and carried:
+
+| field | value | source |
+| --- | --- | --- |
+| `totalTokens` | 109,720 | `used`, the reading |
+| `input` | 3,624,993 | `_meta.promptTokens`, a session total |
+| `cacheRead` | 3,560,704 | `_meta.cachedTokens`, a session total |
+
+Over the 46 replies of that run, `input` grew by 27,862 to 108,953 per reply,
+each time just below that reply's reading. Each update therefore covered one
+model call, and `input + cacheRead` passed the window at the sixth reply.
+
+Pi's threshold check compares 109,720 with the window minus the reserve, and
+did not fire. Its overflow check compares `input + cacheRead` with the window
+(`pi-ai/dist/utils/overflow.js:154`, case 2, only for a `stop` reply), and did.
+That explains why no compaction happened mid-run: the replies in between ended
+with `toolUse`.
+
+Vibe counts cached tokens inside prompt tokens. `TokenUsage` says the cached
+count is "the part of `input_tokens` the provider served from its prompt
+cache" (`vibe/app_server/models.py:455`). Pi counts them apart, and its
+OpenAI-style mapping subtracts them from the prompt
+(`pi-ai/dist/api/openai-completions.js:1140`).
+
+Vibe sends an update on `TurnCompleted` and on every `StatsUpdated` event
+(`vibe/acp/agent.py:860`, `:903`). The source does not tie a stats event to a
+single model call. The earlier row pair shows an interval of two calls.

@@ -43,10 +43,14 @@ tokens for a prompt whose context reading was 70,416.
   resets, not just a misleading label.
 - The bridge may depend on ACP and documented Vibe flags only (AGENTS §16), so
   the fix must use fields that both publish.
-- A fix must not need per-session state that resume or a session rebuild
-  perturbs (ADR-0003).
-- `cost` stays zero (ADR-0003), so the counters have no billing effect and the
-  fix may leave them alone.
+- The reading must not need per-session state that resume or a session
+  rebuild perturbs (ADR-0003). The spend may: Vibe's own counters restart with
+  each ACP session, and so does the bridge's baseline.
+- `cost` stays zero (ADR-0003), so the counters have no billing effect.
+- Pi reads `input + cacheRead` as the size of one request. Its overflow check
+  compacts at once when that sum exceeds the window
+  (`pi-ai/dist/utils/overflow.js:154`), so those two fields carry occupancy
+  risk too.
 
 ## Options Considered
 
@@ -78,19 +82,35 @@ Option 3, proposed.
   kept across prompts, so a turn that streams no `usage_update` still reports
   the occupancy Vibe last measured. Only a session that has never seen a
   reading falls back to the response's `usage` field.
-- **The counters keep their meaning.** `input`, `output` and `cacheRead` stay
-  Vibe's session counters, `cacheWrite` stays 0 and `cost` stays zero
+- **The other fields carry the spend of the newest calls, not session
+  totals.** Vibe's `promptTokens`, `completionTokens` and `cachedTokens` are
+  session totals (`vibe/acp/agent.py:1935`). Kept as they were, they passed the
+  window after a few calls, and Pi's overflow check compacted a context of
+  109,720 tokens on a 400,000 window. The session keeps the last counters and
+  each update reports the change: `cacheRead` the cached tokens, `input` the
+  prompt tokens net of the cached ones (Vibe counts cached tokens as part of
+  the prompt, `vibe/app_server/models.py:455`), `output` the completion tokens.
+  `input + cacheRead` is capped at the context reading, so an interval that
+  covers several calls cannot read as an overflow. A counter missing from
+  `_meta` reports no spend. `cacheWrite` stays 0 and `cost` stays zero
   (ADR-0003).
+- **The prompt result reports the last update of that prompt.** The response's
+  `usage` sums the prompt's model calls, so it is used only when the prompt
+  streamed no update, mapped and capped the same way.
 - **The wire semantics are documented in one place.** `src/vibe-protocol.ts`
   records beside `USAGE_UPDATE_META` that the three counters are session
-  totals and that `used` is the reading.
+  totals, which the bridge reports as changes, and that `used` is the reading.
 
 ## Consequences
 
-- `totalTokens` is no longer monotonic, and it can be smaller than `input` in
-  the same object. The two describe different quantities: occupancy now, and
-  session traffic. No consumer may assume `input + output == totalTokens` for a
-  bridged model. Pi does not, because it prefers `totalTokens`.
+- `totalTokens` is no longer monotonic. It describes occupancy now, while
+  `input`, `output` and `cacheRead` describe the traffic of the newest calls.
+  No consumer may assume `input + output == totalTokens` for a bridged model.
+  Pi does not, because it prefers `totalTokens`.
+- Pi's token totals for a session undercount when one update covers several
+  calls, because of the cap, and when a Pi message spans several updates,
+  because the message keeps the last one. `cost` is zero, so only a display
+  line is affected.
 - Compaction follows the context again, and the footer percentage matches
   Vibe's own reading of the same session.
 - A Vibe version that sends neither `used` nor `lastTurnTotalTokens` degrades
@@ -105,9 +125,6 @@ Option 3, proposed.
 
 ## Open Questions
 
-- Should `input` exclude `cacheRead`? Vibe reports `cachedTokens` beside
-  `promptTokens`, and the payload does not show whether one contains the other.
-  With `cost` at zero the answer only affects a display line.
 - Should a session that has streamed no reading at all report the response
   field, as it does today, or `0`? The response sums that prompt's model calls.
   Vibe sent a reading on every update logged so far, so the path stays rare.
