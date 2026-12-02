@@ -104,7 +104,11 @@ import {
   renderDelta,
   renderTranscript,
 } from './transcript.ts';
-import { sessionMcpServerName, type BridgeMcpServer } from './vibe-protocol.ts';
+import {
+  sessionMcpServerName,
+  type BridgeMcpServer,
+  type ThinkingOverride,
+} from './vibe-protocol.ts';
 import { renderToolGuide, toolSetDigest } from './tool-guide.ts';
 
 /** Options of {@link MistralProvider}. */
@@ -163,6 +167,7 @@ interface RebuildArgs {
   key: string;
   state: SessionState;
   modelAlias: string;
+  thinking: ThinkingOverride | undefined;
   systemPrompt: string;
   tools: Tool[];
   decision: FlowDecision;
@@ -379,6 +384,23 @@ export class MistralProvider {
     return this.aliasByApiId.get(apiId) ?? this.aliasByApiId.get(model.id) ?? apiId;
   }
 
+  /**
+   * The Vibe thinking level for this call (ADR-0024): Pi's requested level
+   * (`off` when Pi sends none) looked up in the model's `thinkingLevelMap`,
+   * which the catalog built from the levels Vibe reported. A level the map
+   * marks unsupported, or a model without a map, sets no override, so Vibe
+   * keeps its own default.
+   */
+  thinkingFor(
+    model: Model<Api>,
+    options: SimpleStreamOptions | undefined
+  ): ThinkingOverride | undefined {
+    const map = model.thinkingLevelMap;
+    if (!model.reasoning || !map) return undefined;
+    const level = map[options?.reasoning ?? 'off'];
+    return typeof level === 'string' ? { apiId: this.modelApiIdFor(model), level } : undefined;
+  }
+
   // ------------------------------------------------------------ resources
 
   private bridgeServer(bridge: McpBridge): BridgeMcpServer {
@@ -548,10 +570,12 @@ export class MistralProvider {
     const tools = getCurrentTools(context.messages);
     const key = sessionKey(options, context.messages, systemPrompt);
     const modelAlias = this.modelAliasFor(model);
+    const thinking = this.thinkingFor(model, options);
     const state = this.sessions.get(key, modelAlias);
     const decision = decideFlow(state, {
       messages: context.messages,
       modelAlias,
+      thinking: thinking?.level ?? null,
       systemPrompt,
       toolsDigest: toolSetDigest(tools),
     });
@@ -563,6 +587,7 @@ export class MistralProvider {
       key,
       state,
       modelAlias,
+      thinking,
       systemPrompt,
       tools,
       decision,
@@ -581,6 +606,7 @@ export class MistralProvider {
     key: string;
     state: SessionState;
     modelAlias: string;
+    thinking: ThinkingOverride | undefined;
     systemPrompt: string;
     tools: Tool[];
     decision: FlowDecision;
@@ -717,7 +743,18 @@ export class MistralProvider {
     bridge: McpBridge,
     pool: VibeProcessPool
   ): Promise<void> {
-    const { model, context, stream, key, state, modelAlias, systemPrompt, tools, options } = args;
+    const {
+      model,
+      context,
+      stream,
+      key,
+      state,
+      modelAlias,
+      thinking,
+      systemPrompt,
+      tools,
+      options,
+    } = args;
     const existing = this.live.get(key);
     if (existing) {
       this.live.delete(key);
@@ -762,7 +799,7 @@ export class MistralProvider {
     const promptText = systemPrompt
       ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
       : `${framing}\n\n${transcript}`;
-    const proc = await pool.get(modelAlias);
+    const proc = await pool.get(modelAlias, thinking);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
     // and batch handler; the session/new entry below points Vibe at it under
     // a server name of its own (ADR-0019: Vibe keys MCP auth state by name)
@@ -788,6 +825,7 @@ export class MistralProvider {
     // the state now belongs to the NEW model alias, so later calls on the same
     // model delta/continue instead of rebuilding on every call (ADR-0007)
     state.modelAlias = modelAlias;
+    state.thinking = thinking?.level ?? null;
     state.systemPromptDigest = hashText(systemPrompt);
     state.toolsDigest = toolSetDigest(tools);
     let prompt: AcpPrompt;
