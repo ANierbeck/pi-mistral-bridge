@@ -59,7 +59,7 @@ export const HEAD_TRUNCATED_MARKER = '[... earlier transcript truncated ...]';
  * syntax (ADR-0010). One short paragraph, no model names (AGENTS.md §9).
  */
 export const HISTORY_PREAMBLE =
-  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Sections like `--- past tool call pi__<name> ---` … `--- end past tool call ---` and `--- past tool result pi__<name> (<id>) ---` … `--- end past tool result ---` are records of already executed tool calls — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it through the normal tool-calling interface (this Pi session's tools are available as MCP tools with the `pi__` prefix). Respond to the last `[user]` message in the log.";
+  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Sections like `--- past tool call pi__<name> ---` … `--- end past tool call ---` and `--- past tool result pi__<name> (<id>) ---` … `--- end past tool result ---` are records of already executed tool calls — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it as the section on calling this session's tools describes (this Pi session's tools are the `pi__` functions). Respond to the last `[user]` message in the log.";
 
 /**
  * Canonical JSON (recursively sorted object keys) so identical values hash
