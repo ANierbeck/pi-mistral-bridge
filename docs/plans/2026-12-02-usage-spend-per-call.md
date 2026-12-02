@@ -57,9 +57,12 @@ spans a long tool loop also climbs past the window.
    several model calls, the prompt side (`input + cacheRead`) is capped at the
    context reading, cached part first. One call is never capped, because its
    prompt is part of the reading.
-3. A counter missing from `_meta` reports no spend and leaves the stored
-   counter as it was. A new ACP session starts from zero, as Vibe's counters
-   do.
+3. An update that leaves the counters where they were repeats the spend of
+   the newest call. Vibe sends one such update when every prompt ends
+   (`vibe/acp/agent.py:1030`), and a Pi message keeps the last update it sees,
+   so reporting no spend there would zero the last message of every run. A
+   counter missing from `_meta` keeps its stored value. A new ACP session
+   starts from zero, as Vibe's counters do.
 4. `runPrompt` finishes with the last update streamed during the prompt. Only
    a prompt that streamed none uses the response's `usage`, mapped the same way
    and capped by the last reading.
@@ -72,8 +75,10 @@ Tests, red first (AGENTS §4):
   compaction give `input + cacheRead` at or below the context reading.
 - `test/acp-client.test.ts`: a prompt whose response sums several calls
   finishes with its last streamed update, not the sum.
-- `test/acp-client.test.ts`: an update without counters reports no spend, and
-  the next one is measured from the last counters seen.
+- `test/acp-client.test.ts`: an update without counters repeats the newest
+  call's spend, and the next one is measured from the last counters seen.
+- `test/acp-client.test.ts`: the update Vibe repeats at the end of a prompt
+  keeps the last call's spend on the prompt result.
 - Fixtures that expect `input` 80 beside `cacheRead` 5 change to 75, because
   80 includes the 5 cached tokens.
 
@@ -95,7 +100,11 @@ Tests, red first (AGENTS §4):
   tokens as part of input tokens.
 - Vibe 3.2.0: `vibe/acp/agent.py:860` and `:903` send an update on
   `TurnCompleted` and on `StatsUpdated`. That is usually once per model call,
-  but the source does not promise it.
+  but the source does not promise it. `:1030` sends one more when a prompt
+  ends, and `:687` one when a session is created.
+- A live run with three tool calls after the first version of this fix: the
+  last message of the run reported zero spend, because of the update at
+  `:1030`.
 - Pi 1.7.0 (`pi-ai`): `isContextOverflow` case 2, and the OpenAI-completions
   usage mapping cited above.
 - The session that triggered this report: compaction entry with

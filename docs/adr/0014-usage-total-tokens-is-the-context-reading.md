@@ -91,8 +91,10 @@ Option 3, proposed.
   prompt tokens net of the cached ones (Vibe counts cached tokens as part of
   the prompt, `vibe/app_server/models.py:455`), `output` the completion tokens.
   `input + cacheRead` is capped at the context reading, so an interval that
-  covers several calls cannot read as an overflow. A counter missing from
-  `_meta` reports no spend. `cacheWrite` stays 0 and `cost` stays zero
+  covers several calls cannot read as an overflow. An update that leaves the
+  counters unchanged, such as the one Vibe sends when a prompt ends
+  (`vibe/acp/agent.py:1030`), repeats the newest call's spend. A counter
+  missing from `_meta` keeps its last value. `cacheWrite` stays 0 and `cost` stays zero
   (ADR-0003).
 - **The prompt result reports the last update of that prompt.** The response's
   `usage` sums the prompt's model calls, so it is used only when the prompt
