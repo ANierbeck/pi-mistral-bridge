@@ -30,6 +30,7 @@ import { AcpClientError, QUOTA_ERROR_PREFIX, AUTH_ERROR_HINT } from '../src/acp-
 import { createMcpBridge, type CreateMcpBridgeOptions, type McpBridge } from '../src/mcp-bridge.ts';
 import { MistralProvider } from '../src/provider.ts';
 import { HISTORY_PREAMBLE, renderTranscript } from '../src/transcript.ts';
+import { renderToolGuide } from '../src/tool-guide.ts';
 import {
   PROMPT_RESPONSE_USAGE,
   TOOL_CALL_META_TOOL_NAME,
@@ -412,8 +413,10 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(text1).toContain(HISTORY_PREAMBLE);
       // (b) exactly after the system prompt and before the first [user] line
       expect(text1).toBe(
-        `${SYSTEM_PROMPT}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${SYSTEM_PROMPT}\n\n${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
+      // the tool guide sits between the system prompt and the history (ADR-0016)
+      expect(text1).toContain('`tools.mcp_pi.pi__echo({ text: string })`');
       expect(text1.indexOf(SYSTEM_PROMPT)).toBeLessThan(text1.indexOf(HISTORY_PREAMBLE));
       expect(text1.indexOf(HISTORY_PREAMBLE)).toBeLessThan(text1.indexOf('[user]\n'));
       // the transcript itself carries the delimited past-tool records — and
@@ -469,8 +472,10 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(h.prompts()).toHaveLength(1);
       const text1 = h.prompts()[0].params.prompt[0].text as string;
       // exactly the preamble + transcript: no system prompt, no leading "\n\n"
-      expect(text1).toBe(`${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`);
-      expect(text1.startsWith(HISTORY_PREAMBLE)).toBe(true);
+      expect(text1).toBe(
+        `${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+      );
+      expect(text1.startsWith(renderToolGuide(TOOLS, 'pi'))).toBe(true);
       expect(text1).not.toContain(SYSTEM_PROMPT);
     } finally {
       await h.provider.dispose();
