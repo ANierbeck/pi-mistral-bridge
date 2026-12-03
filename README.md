@@ -117,8 +117,11 @@ processes stay denied;
 Vibe's agent / subagent / self builtins are outside this gate
 ([ADR-0011](docs/adr/0011-provider-mode-read-file-builtin.md)). The bridge
 answers Vibe's permission requests itself — `allow_once` when the request maps
-to one of the bridge's own MCP tools, `reject_once` (and a logged anomaly)
-otherwise. Auto-approve is never used in provider mode.
+to one of the bridge's own MCP tools, or when it is a `read_file` builtin call
+whose locations are all under `providerAllowedReadPaths` and none under the
+fixed deny list ([ADR-0014](docs/adr/0014-provider-mode-read-path-allowlist.md),
+[ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md));
+`reject_once` (and a logged anomaly) otherwise. Auto-approve is never used in provider mode.
 
 **Per-turn time budget.** Vibe enforces a hard 60 s per-turn budget on tool
 calls and it is not configurable. The bridge therefore times Pi tools out
@@ -185,7 +188,7 @@ key by key:
 - `~/.pi/agent/mistral-bridge.json` — global (user-level)
 - `.pi/mistral-bridge.json` — project-level, relative to the project root
 
-All keys are optional. Unknown keys produce a warning on stderr and are
+All keys are optional. Unknown keys produce a warning record in the error log (ADR-0013) and are
 ignored; invalid values are a hard error that names the file and the key.
 
 | Key                     | Default       | What it does                                                                                                                                                              |
@@ -202,7 +205,7 @@ ignored; invalid values are a hard error that names the file and the key.
 | `discoveryTimeoutMs`    | `30000`       | Timeout for the short-lived discovery `vibe-acp` process that reads the model list at startup.                                                                             |
 | `startupDiscoveryTimeoutMs` | `10000`   | How long the extension factory waits for the first model discovery before Pi continues startup anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). |
 | `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is re-registered with the full new list.                                              |
-| `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"` from Vibe's `read_file` builtin only, ADR-0016; a missing or other tool name is rejected) may touch; all reported locations must be under an allowed prefix and none under a denied one. The project file replaces (does not merge) the global array; an empty array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json`, `models.json`, all of `~/.vibe` and an inherited `VIBE_HOME`) always wins. Limitations (ADR-0015): locations must be absolute; comparison is normalized-lexical (`..` / `.` segments are resolved, symlinks are not) and case-sensitive; widening the list via the project config is trusted owner input. |
+| `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"` from Vibe's `read_file` builtin only, ADR-0016; a missing or other tool name is rejected) may touch; all reported locations must be under an allowed prefix and none under a denied one. The project file replaces (does not merge) the global array; an empty array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json`, `models.json`, all of `~/.vibe` and an inherited `VIBE_HOME`) always wins. Limitations (ADR-0015): locations must be absolute; comparison is normalized-lexical (`..` / `.` segments are resolved, symlinks are not); denied prefixes are compared case-insensitively, allowed prefixes case-sensitively (ADR-0017); a relative `VIBE_HOME` is not denied (the bridge cannot resolve it reliably; use an absolute or `~`-relative `VIBE_HOME`); the allowlist limits Vibe's own `read_file` only and is not a credential boundary against the model, because Pi's own tools stay unrestricted in provider mode (ADR-0002); widening the list via the project config is trusted owner input. |
 
 Example:
 
@@ -224,9 +227,14 @@ to anything under Vibe's own directory.
   unauthorized request is answered 401. It serves only the tools of the Pi
   session it belongs to.
 - In provider mode, **auto-approve is never used**; permission requests are
-  answered immediately (`allow_once` for the bridge's own tools, `reject_once`
-  plus a logged anomaly otherwise) — a pending request would make
-  `session/cancel` hang.
+  answered immediately (`allow_once` for the bridge's own tools and for Vibe's
+  `read_file` builtin when every location is under `providerAllowedReadPaths`
+  and none under the fixed deny list, ADR-0014 / ADR-0016; `reject_once` plus a
+  logged anomaly otherwise) — a pending request would make `session/cancel`
+  hang.
+- `providerAllowedReadPaths` limits Vibe's own `read_file` builtin only. It is
+  not a credential boundary against the model: Pi's own tools stay
+  unrestricted in provider mode (ADR-0002).
 - The environment inherited by the `vibe-acp` child is sanitized: every
   `VIBE_*` variable is dropped except `VIBE_HOME` (the user's own Vibe
   installation location), so an inherited `VIBE_*` setting cannot re-enable
@@ -252,7 +260,7 @@ to anything under Vibe's own directory.
   evidence and wire traces in
   [docs/research/2026-11-24-vibe-acp-surface.md](docs/research/2026-11-24-vibe-acp-surface.md).
   Behaviour of other Vibe versions is unverified.
-- Pi 1.7.0, `@agentclientprotocol/sdk` 2.9.1, `@modelcontextprotocol/sdk`
+- Pi 1.8.0, `@agentclientprotocol/sdk` 2.9.1, `@modelcontextprotocol/sdk`
   1.32.2, Node.js >= 22.19.
 
 ## Troubleshooting

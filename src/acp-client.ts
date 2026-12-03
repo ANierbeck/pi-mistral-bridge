@@ -493,14 +493,24 @@ export interface ProviderReadAllowlist {
 
 /**
  * True when the absolute, already normalized `path` is `prefix` itself or
- * lies underneath it; `prefix` is normalized here (ADR-0015).
+ * lies underneath it. `prefix` is normalized here and its trailing slashes are
+ * ignored (a lone `/` stays), so `/x/vibe/` also matches the directory
+ * `/x/vibe` (ADR-0017). The comparison is case-sensitive.
  */
 function isUnderPathPrefix(path: string, prefix: string): boolean {
-  const normalizedPrefix = posix.normalize(prefix);
+  const normalizedPrefix = posix.normalize(prefix).replace(/(?<=.)\/+$/, '');
   if (path === normalizedPrefix) return true;
-  return path.startsWith(
-    normalizedPrefix.endsWith('/') ? normalizedPrefix : `${normalizedPrefix}/`
-  );
+  return path.startsWith(normalizedPrefix === '/' ? '/' : `${normalizedPrefix}/`);
+}
+
+/**
+ * ADR-0017: like {@link isUnderPathPrefix} but case-folded. Used only for the
+ * deny comparison, because case-insensitive filesystems (macOS APFS default)
+ * resolve case variants to the same file; on a case-sensitive filesystem it
+ * merely over-denies.
+ */
+function isUnderDeniedPathPrefix(path: string, prefix: string): boolean {
+  return isUnderPathPrefix(path.toLowerCase(), prefix.toLowerCase());
 }
 
 /** ADR-0016: true only for the builtins in {@link PROVIDER_ENABLED_BUILTIN_TOOLS}. */
@@ -521,7 +531,8 @@ function isProviderReadBuiltin(toolName: unknown): boolean {
  * `tool_call_update` payloads. A non-absolute location is rejected (fail
  * closed). Matching is normalized-lexical: location and prefixes are compared
  * after `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
- * symlinks are not resolved and the comparison is case-sensitive.
+ * symlinks are not resolved. ADR-0017: the denied comparison is case-folded,
+ * the allowed comparison stays case-sensitive (fail closed on both sides).
  */
 export function isAllowedProviderRead(
   info: ToolCallInfo | undefined,
@@ -535,7 +546,7 @@ export function isAllowedProviderRead(
     if (!posix.isAbsolute(location.path)) return false;
     const path = posix.normalize(location.path);
     return (
-      !allowlist.denied.some((prefix) => isUnderPathPrefix(path, prefix)) &&
+      !allowlist.denied.some((prefix) => isUnderDeniedPathPrefix(path, prefix)) &&
       allowlist.allowed.some((prefix) => isUnderPathPrefix(path, prefix))
     );
   });

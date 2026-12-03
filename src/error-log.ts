@@ -45,6 +45,9 @@ export type ErrorSink = (event: ErrorEvent) => void;
 /**
  * UI notification hook. Returning `false` means nothing was shown (no UI):
  * the record says `notified: false` and the category's rate-limit slot stays free.
+ * `notified` reflects the state at write time: an error held while no UI
+ * existed is shown later by the extension sink without rewriting the file
+ * record.
  */
 export type ErrorNotify = (message: string, level: ErrorSeverity) => boolean | void;
 
