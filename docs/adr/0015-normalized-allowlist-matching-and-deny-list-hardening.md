@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-03). Amends [0014](0014-provider-mode-read-path-allowlist.md).
+Accepted (2026-12-03). Amends [0014](0014-provider-mode-read-path-allowlist.md).
 
 ## Context
 
