@@ -14,6 +14,7 @@ import {
   DEFAULT_TOOL_PRE_TIMEOUT_MS,
   DEFAULT_VIBE_ACP_PATH,
   loadConfig,
+  providerDeniedReadPaths,
   VIBE_TURN_BUDGET_MS,
 } from '../src/config.ts';
 
@@ -39,7 +40,8 @@ function writeProject(cwd: string, content: string): void {
 }
 
 function load(cwd: string, home: string, warnings: string[] = []): BridgeConfig {
-  return loadConfig(cwd, { home, onWarn: (event) => warnings.push(event.message) });
+  // env: {} keeps the deny list independent of the developer's VIBE_HOME
+  return loadConfig(cwd, { home, env: {}, onWarn: (event) => warnings.push(event.message) });
 }
 
 /** Returns the thrown error message, failing the test when loadConfig does not throw. */
@@ -88,6 +90,7 @@ describe('config defaults', () => {
         join(home, '.pi', 'agent', 'mcp.json'),
         join(home, '.pi', 'agent', 'auth.json'),
         join(home, '.pi', 'agent', 'settings.json'),
+        join(home, '.pi', 'agent', 'models.json'),
         join(home, '.vibe'),
       ],
     });
@@ -331,16 +334,56 @@ describe('provider read allowlist (ADR-0014)', () => {
       join(piAgentDir, 'skills'),
       join(piAgentDir, 'npm'),
     ]);
-    // the deny list is fixed (ADR-0014): <piAgentDir>/logs, /sessions,
-    // mcp.json, auth.json, settings.json, and all of ~/.vibe
+    // the deny list is fixed (ADR-0014, ADR-0015): <piAgentDir>/logs,
+    // /sessions, mcp.json, auth.json, settings.json, models.json, and all of
+    // ~/.vibe
     expect(config.providerDeniedReadPaths).toEqual([
       join(piAgentDir, 'logs'),
       join(piAgentDir, 'sessions'),
       join(piAgentDir, 'mcp.json'),
       join(piAgentDir, 'auth.json'),
       join(piAgentDir, 'settings.json'),
+      join(piAgentDir, 'models.json'),
       join(home, '.vibe'),
     ]);
+  });
+
+  it('denies <piAgentDir>/models.json (ADR-0015)', () => {
+    const home = '/srv/fixture-home';
+    expect(providerDeniedReadPaths(home, {})).toContain(join(home, '.pi', 'agent', 'models.json'));
+  });
+
+  it('denies an absolute inherited VIBE_HOME (ADR-0015)', () => {
+    const denied = providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '/opt/vibe-home' });
+    expect(denied).toContain('/opt/vibe-home');
+    expect(denied).toContain(join('/srv/fixture-home', '.vibe'));
+  });
+
+  it('denies a ~-relative inherited VIBE_HOME expanded against home (ADR-0015)', () => {
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '~/custom-vibe' })).toContain(
+      join('/srv/fixture-home', 'custom-vibe')
+    );
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '~' })).toContain(
+      '/srv/fixture-home'
+    );
+  });
+
+  it('adds nothing for a missing, empty or relative VIBE_HOME (ADR-0015)', () => {
+    const baseline = providerDeniedReadPaths('/srv/fixture-home', {});
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '' })).toEqual(baseline);
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: undefined })).toEqual(
+      baseline
+    );
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: 'relative/vibe' })).toEqual(
+      baseline
+    );
+  });
+
+  it('wires the injected env into the loaded deny list (ADR-0015)', () => {
+    const { home, cwd } = makeSandbox();
+    const config = loadConfig(cwd, { home, env: { VIBE_HOME: '/opt/vibe-home' } });
+    expect(config.providerDeniedReadPaths).toContain('/opt/vibe-home');
+    expect(Object.isFrozen(config.providerDeniedReadPaths)).toBe(true);
   });
 
   it('resolves absolute and ~-relative providerAllowedReadPaths entries against home', () => {

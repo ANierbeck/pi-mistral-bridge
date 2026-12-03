@@ -912,6 +912,33 @@ describe('isAllowedProviderRead (ADR-0014)', () => {
     expect(isAllowedProviderRead(info('read', []), allowlist)).toBe(false);
   });
 
+  it('compares normalized paths so `..` segments cannot escape an allowed prefix (ADR-0015)', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/../secret']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/sub/../denied/file']), allowlist)).toBe(
+      false
+    );
+    expect(isAllowedProviderRead(info('read', ['/tmp/other/../allow/./file']), allowlist)).toBe(
+      true
+    );
+  });
+
+  it('normalizes the prefixes too (ADR-0015)', () => {
+    const dotted: ProviderReadAllowlist = {
+      allowed: ['/tmp/x/../allow'],
+      denied: ['/tmp/allow/./denied/'],
+    };
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), dotted)).toBe(true);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/denied/file']), dotted)).toBe(false);
+  });
+
+  it('rejects non-absolute locations even when they match a prefix lexically (ADR-0015, fail closed)', () => {
+    // config only ever yields absolute prefixes; a relative prefix here proves
+    // the absolute-location guard is load-bearing on its own
+    const relative: ProviderReadAllowlist = { allowed: ['skills'], denied: [] };
+    expect(isAllowedProviderRead(info('read', ['skills/x.md']), relative)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['allow/file']), allowlist)).toBe(false);
+  });
+
   it('never allows without an allowlist or without tool call info', () => {
     expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), undefined)).toBe(false);
     expect(isAllowedProviderRead(undefined, allowlist)).toBe(false);
@@ -1110,6 +1137,49 @@ describe('request_permission read allowlist (ADR-0014)', () => {
     } finally {
       await h.pool.dispose();
     }
+  });
+
+  describe('normalized matching (ADR-0015)', () => {
+    // mirrors the shipped shape: an allowed subdirectory next to a denied file
+    const SKILLS_ALLOWLIST: ProviderReadAllowlist = {
+      allowed: [`${READ_ROOT}/skills`],
+      denied: [`${READ_ROOT}/auth.json`],
+    };
+
+    const decide = async (location: string) => {
+      const h = makePool({
+        promptScript: readScript('effect-normalized', 'read', [{ path: location }]),
+        providerReadAllowlist: SKILLS_ALLOWLIST,
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        const { result } = await collect(session.prompt('go'));
+        expect(result.stopReason).toBe('end_turn');
+        return { decisions: decisionsOf(h), anomalies: [...h.anomalies] };
+      } finally {
+        await h.pool.dispose();
+      }
+    };
+
+    it('rejects a `..` traversal from an allowed prefix into a denied file and records the anomaly', async () => {
+      const { decisions, anomalies } = await decide(`${READ_ROOT}/skills/../auth.json`);
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE }]);
+      expect(anomalies).toHaveLength(1);
+      expect(anomalies[0]).not.toContain(READ_ROOT);
+    });
+
+    it('answers allow_once when the normalized location stays under the allowed prefix', async () => {
+      const { decisions, anomalies } = await decide(`${READ_ROOT}/other/../skills/./x.md`);
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE }]);
+      expect(anomalies).toHaveLength(0);
+    });
+
+    it('rejects a non-absolute location and records the anomaly', async () => {
+      const { decisions, anomalies } = await decide('skills/x.md');
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE }]);
+      expect(anomalies).toHaveLength(1);
+    });
   });
 
   it('rejects reads when no allowlist is configured (ADR-0006 gate unchanged)', async () => {

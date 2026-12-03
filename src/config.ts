@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultErrorSink, type ErrorSink } from './error-log.ts';
+import { VIBE_HOME_ENV_KEY } from './vibe-protocol.ts';
 
 /** Path parts of Pi's agent config dir, relative to the home directory. */
 const PI_AGENT_DIR_PARTS = ['.pi', 'agent'] as const;
@@ -109,6 +110,8 @@ export interface LoadConfigOptions {
   home?: string;
   /** Test injection: sink for unknown-key warnings. Defaults to the error log (ADR-0013). */
   onWarn?: ErrorSink;
+  /** Test injection: environment for the deny list (`VIBE_HOME`). Defaults to `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -172,6 +175,17 @@ function requirePositiveMs(path: string, key: string, value: unknown): number {
 }
 
 /**
+ * Expands `~` / `~/...` against `home` and passes absolute paths through;
+ * returns `undefined` for anything else (relative paths).
+ */
+function expandHomePath(entry: string, home: string): string | undefined {
+  if (entry === '~') return home;
+  if (entry.startsWith('~/')) return join(home, entry.slice(2));
+  if (entry.startsWith('/')) return entry;
+  return undefined;
+}
+
+/**
  * Resolves one `providerAllowedReadPaths` entry (ADR-0014): `~` / `~/...`
  * expands against the home directory, absolute paths pass through; anything
  * else is a config error naming file and key.
@@ -182,9 +196,8 @@ function resolveAllowedReadPath(entry: unknown, path: string, key: string, home:
       `mistral-bridge.json at ${path}: "${key}" entries must be non-empty strings, got ${typeName(entry)}`
     );
   }
-  if (entry === '~') return home;
-  if (entry.startsWith('~/')) return join(home, entry.slice(2));
-  if (entry.startsWith('/')) return entry;
+  const expanded = expandHomePath(entry, home);
+  if (expanded !== undefined) return expanded;
   throw new Error(
     `mistral-bridge.json at ${path}: "${key}" entries must be absolute or ~-relative paths, got ${JSON.stringify(entry)}`
   );
@@ -193,17 +206,29 @@ function resolveAllowedReadPath(entry: unknown, path: string, key: string, home:
 /**
  * ADR-0014 fixed deny list resolved from `home`: never allowed for
  * provider-mode reads, even when `providerAllowedReadPaths` also lists them.
+ * ADR-0015 adds Pi's `models.json` and the inherited `VIBE_HOME` (the user's
+ * relocated Vibe installation, passed to the child unchanged) when it is set
+ * and absolute or `~`-relative; `~/.vibe` stays denied either way.
  */
-function providerDeniedReadPaths(home: string): string[] {
+export function providerDeniedReadPaths(
+  home: string,
+  env: Readonly<Record<string, string | undefined>>
+): string[] {
   const piAgentDir = join(home, ...PI_AGENT_DIR_PARTS);
-  return [
+  const denied = [
     join(piAgentDir, 'logs'),
     join(piAgentDir, 'sessions'),
     join(piAgentDir, 'mcp.json'),
     join(piAgentDir, 'auth.json'),
     join(piAgentDir, 'settings.json'),
+    join(piAgentDir, 'models.json'),
     join(home, '.vibe'),
   ];
+  const vibeHome = env[VIBE_HOME_ENV_KEY];
+  const expandedVibeHome =
+    vibeHome === undefined || vibeHome.length === 0 ? undefined : expandHomePath(vibeHome, home);
+  if (expandedVibeHome !== undefined) denied.push(expandedVibeHome);
+  return denied;
 }
 
 /** ADR-0014 default allowed read prefixes: Pi's skills and npm agent dirs. */
@@ -375,7 +400,7 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
     modelRefreshIntervalMs: draft.modelRefreshIntervalMs ?? DEFAULT_MODEL_REFRESH_INTERVAL_MS,
     providerAllowedReadPaths:
       draft.providerAllowedReadPaths ?? defaultProviderAllowedReadPaths(home),
-    providerDeniedReadPaths: providerDeniedReadPaths(home),
+    providerDeniedReadPaths: providerDeniedReadPaths(home, options.env ?? process.env),
   };
   return deepFreeze(config);
 }

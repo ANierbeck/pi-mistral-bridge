@@ -1,6 +1,6 @@
 # Plan: Provider read allowlist — review fixes (ADR-0015)
 
-**Status:** in progress 2026-12-03
+**Status:** done 2026-12-03
 **Problem:** The code review of the ADR-0014 implementation (subagent
 review run `5b6b8dd7`, 2026-12-03, verdict "Ready to merge — with fixes")
 found two Important defects: the prefix comparison in
@@ -28,25 +28,25 @@ verified `src/acp-client.ts:494-521` and `src/config.ts:197-207` at commit
 
 ## Tasks
 
-- [ ] Red-first tests in `test/acp-client.test.ts`: location
+- [x] Red-first tests in `test/acp-client.test.ts`: location
   `…/skills/../auth.json` → `reject_once` + anomaly; `…/skills/./x.md`
   (normalized equivalent under the allowlist) → `allow_once`;
   non-absolute location → `reject_once` + anomaly. Observed RED first.
-- [ ] `isAllowedProviderRead`/`isUnderPathPrefix` (`src/acp-client.ts`):
+- [x] `isAllowedProviderRead`/`isUnderPathPrefix` (`src/acp-client.ts`):
   require `path.posix.isAbsolute(location.path)`, normalize both the
   location and the prefixes with `path.posix.normalize` before comparing.
-- [ ] Red-first tests in `test/config.test.ts`: `models.json` appears in the
+- [x] Red-first tests in `test/config.test.ts`: `models.json` appears in the
   deny list; a fake env `VIBE_HOME` (absolute and `~`-relative) is expanded
   and denied; the deny-list builder is exported and env-parameterized so
   tests do not mutate `process.env`. Observed RED first.
-- [ ] `providerDeniedReadPaths` (`src/config.ts`): add
+- [x] `providerDeniedReadPaths` (`src/config.ts`): add
   `<piAgentDir>/models.json`; add the expanded `VIBE_HOME` when it is set
   and absolute or `~`-relative.
-- [ ] Docs: the README `providerAllowedReadPaths` row gains the limitation
+- [x] Docs: the README `providerAllowedReadPaths` row gains the limitation
   note (normalized-lexical comparison, symlinks not resolved,
   case-sensitive; project config is trusted owner input); the
   `isAllowedProviderRead` JSDoc states the same.
-- [ ] Gates: `npx tsc --noEmit`, `npm run typecheck`, `npm run lint`,
+- [x] Gates: `npx tsc --noEmit`, `npm run typecheck`, `npm run lint`,
   `npm run format:check`, `npx vitest run`, `npm run test:coverage`
   (floors unchanged), `npm run build`.
-- [ ] Report: red evidence, diff summary, gate output.
+- [x] Report: red evidence, diff summary, gate output.

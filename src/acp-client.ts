@@ -27,7 +27,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Usage } from '@earendil-works/pi-ai';
@@ -490,10 +490,16 @@ export interface ProviderReadAllowlist {
   denied: readonly string[];
 }
 
-/** True when `path` is `prefix` itself or lies underneath it. */
+/**
+ * True when the absolute, already normalized `path` is `prefix` itself or
+ * lies underneath it; `prefix` is normalized here (ADR-0015).
+ */
 function isUnderPathPrefix(path: string, prefix: string): boolean {
-  if (path === prefix) return true;
-  return path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`);
+  const normalizedPrefix = posix.normalize(prefix);
+  if (path === normalizedPrefix) return true;
+  return path.startsWith(
+    normalizedPrefix.endsWith('/') ? normalizedPrefix : `${normalizedPrefix}/`
+  );
 }
 
 /**
@@ -503,6 +509,12 @@ function isUnderPathPrefix(path: string, prefix: string): boolean {
  * and are not allowed. The caller still answers `allow_once` — never
  * `allow_always` / `allow_always_permanent` — and never leaves the
  * request pending (ADR-0006).
+ *
+ * ADR-0015: locations are taken from Vibe's tracked `tool_call` /
+ * `tool_call_update` payloads. A non-absolute location is rejected (fail
+ * closed). Matching is normalized-lexical: location and prefixes are compared
+ * after `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
+ * symlinks are not resolved and the comparison is case-sensitive.
  */
 export function isAllowedProviderRead(
   info: ToolCallInfo | undefined,
@@ -511,11 +523,14 @@ export function isAllowedProviderRead(
   if (allowlist === undefined || info?.kind !== 'read') return false;
   const locations = info.locations ?? [];
   if (locations.length === 0) return false;
-  return locations.every(
-    (location) =>
-      !allowlist.denied.some((prefix) => isUnderPathPrefix(location.path, prefix)) &&
-      allowlist.allowed.some((prefix) => isUnderPathPrefix(location.path, prefix))
-  );
+  return locations.every((location) => {
+    if (!posix.isAbsolute(location.path)) return false;
+    const path = posix.normalize(location.path);
+    return (
+      !allowlist.denied.some((prefix) => isUnderPathPrefix(path, prefix)) &&
+      allowlist.allowed.some((prefix) => isUnderPathPrefix(path, prefix))
+    );
+  });
 }
 
 /** One ACP session inside a {@link VibeAcpProcess}. */
