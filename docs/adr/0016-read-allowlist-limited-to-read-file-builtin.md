@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-03). Amends [0014](0014-provider-mode-read-path-allowlist.md)
+Accepted (2026-12-03). Amends [0014](0014-provider-mode-read-path-allowlist.md)
 and narrows a limitation documented in
 [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md).
 

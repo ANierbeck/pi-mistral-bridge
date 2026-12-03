@@ -31,6 +31,9 @@ Semantic Versioning.
   (ADR-0015). The fixed deny list also covers `<piAgentDir>/models.json` and an
   inherited `VIBE_HOME` when it is set. Known limits, documented in the README:
   symlinks are not resolved, and the comparison is case-sensitive.
+- The provider read allowlist applies only to Vibe's `read_file` builtin: a
+  read-kind tool call with a missing or different tool name is rejected
+  (ADR-0016).
 
 ### Changed
 
