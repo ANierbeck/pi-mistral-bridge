@@ -6,14 +6,31 @@ Semantic Versioning.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-03
+
 ### Added
 
+- Provider mode can read files through a path-scoped allowlist. Vibe's
+  `read_file` builtin is answered `allow_once` when every reported location
+  lies under an allowed prefix and none under the fixed deny list; every
+  other request keeps today's rejection (ADR-0014). Config key
+  `providerAllowedReadPaths` takes absolute or `~`-relative paths; the default
+  is `<piAgentDir>/skills` and `<piAgentDir>/npm`, and `[]` disables the
+  exception. AskVibe mode and model discovery are unchanged.
 - Error log file `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl`,
   always written regardless of `debug`: one JSON line per bridge error or
   warning with a fixed category and a sanitised message, no content
   (ADR-0013).
 - Bridge errors are shown in Pi's UI via `ctx.ui.notify` (level `error`, at
   most once per category per minute) when a UI is present.
+
+### Security
+
+- The provider read allowlist matches normalised paths: `..` and `.` segments
+  are resolved before the comparison, and non-absolute locations are rejected
+  (ADR-0015). The fixed deny list also covers `<piAgentDir>/models.json` and an
+  inherited `VIBE_HOME` when it is set. Known limits, documented in the README:
+  symlinks are not resolved, and the comparison is case-sensitive.
 
 ### Changed
 
