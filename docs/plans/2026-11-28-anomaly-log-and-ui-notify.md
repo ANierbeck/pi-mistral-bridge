@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed (2026-11-28). Owner decided: error records are always on, in their
+Accepted for implementation (2026-11-28). Owner decided: error records are always on, in their
 own file, separate from debug logs; default level `error`. Recorded in
-ADR-0013 (Proposed, pending acceptance).
+ADR-0013 (Accepted 2026-11-28). Implementation: this branch.
 
 ## Problem
 

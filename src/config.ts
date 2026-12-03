@@ -12,6 +12,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultErrorSink, type ErrorSink } from './error-log.ts';
 
 /** Path parts of the global config, relative to the home directory. */
 export const GLOBAL_CONFIG_PATH_PARTS = ['.pi', 'agent', 'mistral-bridge.json'] as const;
@@ -93,8 +94,8 @@ export interface BridgeConfig {
 export interface LoadConfigOptions {
   /** Test injection: home directory. Defaults to `os.homedir()`. */
   home?: string;
-  /** Test injection: sink for unknown-key warnings. Defaults to stderr. */
-  onWarn?: (message: string) => void;
+  /** Test injection: sink for unknown-key warnings. Defaults to the error log (ADR-0013). */
+  onWarn?: ErrorSink;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -165,7 +166,7 @@ function applyLayer(
   draft: ConfigDraft,
   raw: Record<string, unknown>,
   path: string,
-  warn: (message: string) => void
+  warn: ErrorSink
 ): void {
   for (const [key, value] of Object.entries(raw)) {
     switch (key) {
@@ -239,20 +240,32 @@ function applyLayer(
               break;
             }
             default:
-              warn(`mistral-bridge.json at ${path}: unknown key "askVibe.${subKey}" (ignored)`);
+              warnUnknownKey(warn, `askVibe.${subKey}`);
           }
         }
         break;
       }
       default:
-        warn(`mistral-bridge.json at ${path}: unknown key "${key}" (ignored)`);
+        warnUnknownKey(warn, key);
     }
   }
 }
 
-function defaultWarn(message: string): void {
-  // src/ must not use console (eslint no-console); warnings go to stderr.
-  process.stderr.write(`pi-mistral-bridge: ${message}\n`);
+/** Longest unknown-key name an error record carries (ADR-0013: content-free). */
+const MAX_REPORTED_KEY_LENGTH = 40;
+
+/**
+ * Unknown keys are reported content-free (ADR-0013): the key reduced to
+ * `[A-Za-z0-9._-]` and at most {@link MAX_REPORTED_KEY_LENGTH} characters,
+ * and no file path (a path names the user's workspace).
+ */
+function warnUnknownKey(warn: ErrorSink, key: string): void {
+  const reported = key.replace(/[^A-Za-z0-9._-]/g, '').slice(0, MAX_REPORTED_KEY_LENGTH);
+  warn({
+    severity: 'warning',
+    category: 'config-unknown-key',
+    message: `mistral-bridge.json: unknown key "${reported}" (ignored)`,
+  });
 }
 
 function deepFreeze<T>(value: T): T {
@@ -270,7 +283,7 @@ function deepFreeze<T>(value: T): T {
  */
 export function loadConfig(cwd: string, options: LoadConfigOptions = {}): BridgeConfig {
   const home = options.home ?? homedir();
-  const warn = options.onWarn ?? defaultWarn;
+  const warn = options.onWarn ?? defaultErrorSink;
   const draft: ConfigDraft = {};
 
   const globalPath = join(home, ...GLOBAL_CONFIG_PATH_PARTS);

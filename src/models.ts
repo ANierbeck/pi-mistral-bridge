@@ -50,6 +50,7 @@ import {
   type SpawnChildFn,
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
+import { errorNameOf, resolveErrorSink, type ErrorSink } from './error-log.ts';
 
 /** Pi's builtin provider name that the bridge must never register or shadow (AGENTS.md §6). */
 export const PI_BUILTIN_MISTRAL_PROVIDER = 'mistral';
@@ -96,7 +97,7 @@ export interface DiscoverModelsOptions {
   config: BridgeConfig;
   cwd: string;
   spawnChild?: SpawnChildFn | undefined;
-  onAnomaly?: ((message: string) => void) | undefined;
+  onAnomaly?: ErrorSink | undefined;
   logDir?: string | undefined;
   /**
    * Abort hook owned by the caller (the catalog): when it fires, the
@@ -227,8 +228,8 @@ export interface ModelCatalogOptions {
   cwd: string;
   /** Test injection: child spawn. */
   spawnChild?: SpawnChildFn | undefined;
-  /** Anomaly sink (refresh failures etc.). */
-  onAnomaly?: ((message: string) => void) | undefined;
+  /** Error sink (refresh failures etc., ADR-0013); defaults to the error log in `logDir`. */
+  onAnomaly?: ErrorSink | undefined;
   /** Debug log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
   logDir?: string | undefined;
   /**
@@ -254,7 +255,7 @@ export interface ModelCatalogOptions {
  */
 export class ModelCatalog {
   private readonly options: ModelCatalogOptions;
-  private readonly onAnomaly: ((message: string) => void) | undefined;
+  private readonly onAnomaly: ErrorSink;
   private readonly onModels: ModelCatalogOptions['onModels'];
   private readonly abortController = new AbortController();
   private entries: DiscoveredModel[] = [];
@@ -269,7 +270,7 @@ export class ModelCatalog {
 
   constructor(options: ModelCatalogOptions) {
     this.options = options;
-    this.onAnomaly = options.onAnomaly;
+    this.onAnomaly = resolveErrorSink(options.onAnomaly, options.logDir);
     this.onModels = options.onModels;
   }
 
@@ -324,9 +325,11 @@ export class ModelCatalog {
       this.applyDiscovered(discovered);
     } catch (error) {
       if (!this.disposed) {
-        this.onAnomaly?.(
-          `model refresh failed — keeping the previous model list (${String(error)})`
-        );
+        this.onAnomaly({
+          severity: 'warning',
+          category: 'model-catalog',
+          message: `model refresh failed — keeping the previous model list (${errorNameOf(error)})`,
+        });
       }
     }
   }

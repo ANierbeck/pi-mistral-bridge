@@ -66,7 +66,7 @@ function makeCatalog(
     cwd: CWD,
     spawnChild: fake.spawnChild,
     logDir: LOG_DIR,
-    onAnomaly: (message) => anomalies.push(message),
+    onAnomaly: (event) => anomalies.push(event.message),
     onModels: (models, aliasByApiId) => events.push({ models: [...models], aliasByApiId }),
     ...extra,
   });
@@ -543,7 +543,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
         spawnChild: fake.spawnChild,
         logDir: LOG_DIR,
         onWarn: () => {},
-        onAnomaly: (m) => anomalies.push(m),
+        onAnomaly: (event) => anomalies.push(event.message),
       }
     );
     try {
