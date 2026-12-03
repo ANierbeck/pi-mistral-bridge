@@ -202,6 +202,7 @@ ignored; invalid values are a hard error that names the file and the key.
 | `discoveryTimeoutMs`    | `30000`       | Timeout for the short-lived discovery `vibe-acp` process that reads the model list at startup.                                                                             |
 | `startupDiscoveryTimeoutMs` | `10000`   | How long the extension factory waits for the first model discovery before Pi continues startup anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). |
 | `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is re-registered with the full new list.                                              |
+| `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"`, e.g. Vibe's `read_file` builtin) may touch; all reported locations must be under an allowed prefix and none under a denied one. The project file replaces (does not merge) the global array; an empty array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json` and all of `~/.vibe`) always wins. |
 
 Example:
 

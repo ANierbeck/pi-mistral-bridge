@@ -464,10 +464,58 @@ export interface NewSessionParams {
   mapAllToolCalls?: boolean | undefined;
 }
 
-interface ToolCallInfo {
+export interface ToolCallInfo {
   title: string;
   toolName: unknown;
   rawInput: unknown;
+  /**
+   * Accumulated `kind` of the tool call, captured from `tool_call` /
+   * `tool_call_update` (ACP patch semantics); `undefined` when unknown.
+   */
+  kind?: acp.ToolKind | undefined;
+  /**
+   * Accumulated reported locations (absolute file paths) of the tool call,
+   * captured like {@link kind}; `undefined` when the agent reported none.
+   */
+  locations?: acp.ToolCallLocation[] | undefined;
+}
+
+/**
+ * ADR-0014 provider-mode read allowlist: resolved absolute path prefixes
+ * (from src/config.ts). `denied` always wins over `allowed`, even when
+ * a path is under both.
+ */
+export interface ProviderReadAllowlist {
+  allowed: readonly string[];
+  denied: readonly string[];
+}
+
+/** True when `path` is `prefix` itself or lies underneath it. */
+function isUnderPathPrefix(path: string, prefix: string): boolean {
+  if (path === prefix) return true;
+  return path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`);
+}
+
+/**
+ * ADR-0014: true only for a `kind === "read"` tool call whose reported
+ * locations are ALL under an allowed prefix and NONE under a denied prefix
+ * (denied always wins). Reads without a reported location cannot be verified
+ * and are not allowed. The caller still answers `allow_once` — never
+ * `allow_always` / `allow_always_permanent` — and never leaves the
+ * request pending (ADR-0006).
+ */
+export function isAllowedProviderRead(
+  info: ToolCallInfo | undefined,
+  allowlist: ProviderReadAllowlist | undefined
+): boolean {
+  if (allowlist === undefined || info?.kind !== 'read') return false;
+  const locations = info.locations ?? [];
+  if (locations.length === 0) return false;
+  return locations.every(
+    (location) =>
+      !allowlist.denied.some((prefix) => isUnderPathPrefix(location.path, prefix)) &&
+      allowlist.allowed.some((prefix) => isUnderPathPrefix(location.path, prefix))
+  );
 }
 
 /** One ACP session inside a {@link VibeAcpProcess}. */
@@ -641,6 +689,8 @@ export class AcpSession {
         title: update.title ?? '',
         toolName: readToolName(update._meta),
         rawInput: update.rawInput,
+        kind: update.kind ?? undefined,
+        locations: update.locations ?? undefined,
       };
       const existing = this.toolCalls.get(update.toolCallId);
       this.toolCalls.set(
@@ -742,6 +792,8 @@ function definedOnly(info: ToolCallInfo): Partial<ToolCallInfo> {
   if (info.title !== '') result.title = info.title;
   if (info.toolName !== undefined) result.toolName = info.toolName;
   if (info.rawInput !== undefined) result.rawInput = info.rawInput;
+  if (info.kind !== undefined) result.kind = info.kind;
+  if (info.locations !== undefined) result.locations = info.locations;
   return result;
 }
 
@@ -760,6 +812,14 @@ export interface VibeAcpProcessOptions {
    * Omit for a discovery-only process: no Pi tools are served.
    */
   mcpServer?: BridgeMcpServer | undefined;
+  /**
+   * ADR-0014 provider-mode read allowlist (resolved absolute prefixes from
+   * src/config.ts): a non-bridge `kind === "read"` tool call whose
+   * locations are all allowed (none denied) is answered `allow_once`.
+   * Without it the ADR-0006 gate applies unchanged. Omit for AskVibe and
+   * discovery-only processes.
+   */
+  providerReadAllowlist?: ProviderReadAllowlist | undefined;
   abortWatchdogMs: number;
   debug: boolean;
   logDir: string;
@@ -816,6 +876,7 @@ export class VibeAcpProcess {
   private readonly debugLog: AcpDebugLog | null;
   private readonly onAnomaly: ErrorSink;
   private readonly permissionHandler: VibeAcpProcessOptions['permissionHandler'];
+  private readonly providerReadAllowlist: ProviderReadAllowlist | undefined;
   private exitInfo: { code: number | null; signal: string | null } | null = null;
 
   private constructor(
@@ -833,6 +894,7 @@ export class VibeAcpProcess {
     this.abortWatchdogMs = options.abortWatchdogMs;
     this.onAnomaly = resolveErrorSink(options.onAnomaly, options.logDir);
     this.permissionHandler = options.permissionHandler;
+    this.providerReadAllowlist = options.providerReadAllowlist;
   }
 
   /** Spawns the child, wires the ACP client and performs the `initialize` handshake. */
@@ -1022,8 +1084,10 @@ export class VibeAcpProcess {
 
   /**
    * ADR-0006 permission bridge: resolve the `toolCallId` to the preceding
-   * `tool_call`; `allow_once` only for the bridge's own MCP tools, otherwise
-   * `reject_once` + anomaly log. Never `allow_always` / `allow_always_permanent`.
+   * `tool_call`; `allow_once` for the bridge's own MCP tools and for
+   * ADR-0014 read-kind tool calls whose reported locations are all under an
+   * allowed prefix (none denied), otherwise `reject_once` + anomaly log.
+   * Never `allow_always` / `allow_always_permanent`.
    */
   private providerPermissionRequest(
     params: acp.RequestPermissionRequest
@@ -1031,12 +1095,15 @@ export class VibeAcpProcess {
     const session = this.sessions.get(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
     const bridge = info !== undefined && isBridgeToolName(info.toolName, this.mcpServerName);
-    const wantedId = bridge ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE;
-    const wantedKind: acp.PermissionOptionKind = bridge ? 'allow_once' : 'reject_once';
+    // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
+    const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
+    const allowed = bridge || readAllowed;
+    const wantedId = allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE;
+    const wantedKind: acp.PermissionOptionKind = allowed ? 'allow_once' : 'reject_once';
     const option =
       params.options.find((o) => o.optionId === wantedId) ??
       params.options.find((o) => o.kind === wantedKind);
-    if (!bridge) {
+    if (!allowed) {
       // constant text (ADR-0013): neither the Vibe-supplied title nor ids/tool names
       this.onAnomaly({
         severity: 'error',
@@ -1048,6 +1115,7 @@ export class VibeAcpProcess {
       permission_decision: {
         toolCallId: params.toolCall.toolCallId,
         bridge,
+        readAllowed,
         optionId: option?.optionId ?? null,
       },
     });
@@ -1132,6 +1200,8 @@ export interface VibeProcessPoolOptions {
   onAnomaly?: ErrorSink | undefined;
   /** Passed to every spawned process; AskVibe pools install the ADR-0004 handler here. */
   permissionHandler?: VibeAcpProcessOptions['permissionHandler'];
+  /** ADR-0014 read allowlist for provider-mode pools; omit for AskVibe pools. */
+  providerReadAllowlist?: ProviderReadAllowlist | undefined;
 }
 
 interface PoolEntry {
@@ -1229,6 +1299,7 @@ export class VibeProcessPool {
       spawnChild: this.options.spawnChild,
       onAnomaly: this.options.onAnomaly,
       permissionHandler: this.options.permissionHandler,
+      providerReadAllowlist: this.options.providerReadAllowlist,
       logFileBase: `vibe-acp-${sanitizeFileBase(key)}`,
       logFileSequence: ++this.spawnCounter,
     });

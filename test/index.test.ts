@@ -50,6 +50,8 @@ const CONFIG: BridgeConfig = {
   discoveryTimeoutMs: 30_000,
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
+  providerAllowedReadPaths: [],
+  providerDeniedReadPaths: [],
 };
 
 const MODEL: Model<Api> = {

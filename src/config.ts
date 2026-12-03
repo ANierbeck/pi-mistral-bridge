@@ -14,6 +14,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultErrorSink, type ErrorSink } from './error-log.ts';
 
+/** Path parts of Pi's agent config dir, relative to the home directory. */
+const PI_AGENT_DIR_PARTS = ['.pi', 'agent'] as const;
 /** Path parts of the global config, relative to the home directory. */
 export const GLOBAL_CONFIG_PATH_PARTS = ['.pi', 'agent', 'mistral-bridge.json'] as const;
 /** Path parts of the project override, relative to the project cwd. */
@@ -89,6 +91,17 @@ export interface BridgeConfig {
   discoveryTimeoutMs: number;
   startupDiscoveryTimeoutMs: number;
   modelRefreshIntervalMs: number;
+  /**
+   * ADR-0014: absolute path prefixes a provider-mode read (`kind === "read"`
+   * tool call, e.g. the `read_file` builtin) may touch. Replaced, not merged,
+   * by the project override; an empty array disables the read exception.
+   */
+  providerAllowedReadPaths: readonly string[];
+  /**
+   * ADR-0014 fixed deny list (not user-configurable): these prefixes are
+   * never allowed, even when `providerAllowedReadPaths` also lists them.
+   */
+  providerDeniedReadPaths: readonly string[];
 }
 
 export interface LoadConfigOptions {
@@ -141,6 +154,7 @@ interface ConfigDraft {
   discoveryTimeoutMs?: number;
   startupDiscoveryTimeoutMs?: number;
   modelRefreshIntervalMs?: number;
+  providerAllowedReadPaths?: string[];
   askVibe?: Partial<AskVibeConfig>;
 }
 
@@ -158,6 +172,47 @@ function requirePositiveMs(path: string, key: string, value: unknown): number {
 }
 
 /**
+ * Resolves one `providerAllowedReadPaths` entry (ADR-0014): `~` / `~/...`
+ * expands against the home directory, absolute paths pass through; anything
+ * else is a config error naming file and key.
+ */
+function resolveAllowedReadPath(entry: unknown, path: string, key: string, home: string): string {
+  if (typeof entry !== 'string' || entry.length === 0) {
+    throw new Error(
+      `mistral-bridge.json at ${path}: "${key}" entries must be non-empty strings, got ${typeName(entry)}`
+    );
+  }
+  if (entry === '~') return home;
+  if (entry.startsWith('~/')) return join(home, entry.slice(2));
+  if (entry.startsWith('/')) return entry;
+  throw new Error(
+    `mistral-bridge.json at ${path}: "${key}" entries must be absolute or ~-relative paths, got ${JSON.stringify(entry)}`
+  );
+}
+
+/**
+ * ADR-0014 fixed deny list resolved from `home`: never allowed for
+ * provider-mode reads, even when `providerAllowedReadPaths` also lists them.
+ */
+function providerDeniedReadPaths(home: string): string[] {
+  const piAgentDir = join(home, ...PI_AGENT_DIR_PARTS);
+  return [
+    join(piAgentDir, 'logs'),
+    join(piAgentDir, 'sessions'),
+    join(piAgentDir, 'mcp.json'),
+    join(piAgentDir, 'auth.json'),
+    join(piAgentDir, 'settings.json'),
+    join(home, '.vibe'),
+  ];
+}
+
+/** ADR-0014 default allowed read prefixes: Pi's skills and npm agent dirs. */
+function defaultProviderAllowedReadPaths(home: string): string[] {
+  const piAgentDir = join(home, ...PI_AGENT_DIR_PARTS);
+  return [join(piAgentDir, 'skills'), join(piAgentDir, 'npm')];
+}
+
+/**
  * Validates one parsed config file onto the draft. Wrong types and invalid
  * values throw a clear error naming file, key and expectation; unknown keys
  * only warn (forward compatibility) and are ignored.
@@ -166,7 +221,8 @@ function applyLayer(
   draft: ConfigDraft,
   raw: Record<string, unknown>,
   path: string,
-  warn: ErrorSink
+  warn: ErrorSink,
+  home: string
 ): void {
   for (const [key, value] of Object.entries(raw)) {
     switch (key) {
@@ -214,6 +270,13 @@ function applyLayer(
           );
         }
         draft.toolPreTimeoutMs = ms;
+        break;
+      }
+      case 'providerAllowedReadPaths': {
+        if (!Array.isArray(value)) fail(path, key, 'an array of path strings', value);
+        draft.providerAllowedReadPaths = (value as unknown[]).map((entry) =>
+          resolveAllowedReadPath(entry, path, key, home)
+        );
         break;
       }
       case 'askVibe': {
@@ -288,11 +351,11 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
 
   const globalPath = join(home, ...GLOBAL_CONFIG_PATH_PARTS);
   const globalRaw = readConfigFile(globalPath);
-  if (globalRaw !== undefined) applyLayer(draft, globalRaw, globalPath, warn);
+  if (globalRaw !== undefined) applyLayer(draft, globalRaw, globalPath, warn, home);
 
   const projectPath = join(cwd, ...PROJECT_CONFIG_PATH_PARTS);
   const projectRaw = readConfigFile(projectPath);
-  if (projectRaw !== undefined) applyLayer(draft, projectRaw, projectPath, warn);
+  if (projectRaw !== undefined) applyLayer(draft, projectRaw, projectPath, warn, home);
 
   const config: BridgeConfig = {
     vibeAcpPath: draft.vibeAcpPath ?? DEFAULT_VIBE_ACP_PATH,
@@ -310,6 +373,9 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
     startupDiscoveryTimeoutMs:
       draft.startupDiscoveryTimeoutMs ?? DEFAULT_STARTUP_DISCOVERY_TIMEOUT_MS,
     modelRefreshIntervalMs: draft.modelRefreshIntervalMs ?? DEFAULT_MODEL_REFRESH_INTERVAL_MS,
+    providerAllowedReadPaths:
+      draft.providerAllowedReadPaths ?? defaultProviderAllowedReadPaths(home),
+    providerDeniedReadPaths: providerDeniedReadPaths(home),
   };
   return deepFreeze(config);
 }

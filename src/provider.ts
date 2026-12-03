@@ -387,6 +387,11 @@ export class MistralProvider {
       abortWatchdogMs: config.abortWatchdogMs,
       debug: config.debug,
       mcpServer: this.bridgeServer(),
+      // ADR-0014: provider-mode read allowlist from the merged config
+      providerReadAllowlist: {
+        allowed: config.providerAllowedReadPaths,
+        denied: config.providerDeniedReadPaths,
+      },
       cwd: this.options.cwd,
       logDir,
       spawnChild: this.options.spawnChild,
