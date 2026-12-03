@@ -14,6 +14,7 @@ import {
   DEFAULT_TOOL_PRE_TIMEOUT_MS,
   DEFAULT_VIBE_ACP_PATH,
   loadConfig,
+  providerDeniedReadPaths,
   VIBE_TURN_BUDGET_MS,
 } from '../src/config.ts';
 
@@ -39,7 +40,8 @@ function writeProject(cwd: string, content: string): void {
 }
 
 function load(cwd: string, home: string, warnings: string[] = []): BridgeConfig {
-  return loadConfig(cwd, { home, onWarn: (event) => warnings.push(event.message) });
+  // env: {} keeps the deny list independent of the developer's VIBE_HOME
+  return loadConfig(cwd, { home, env: {}, onWarn: (event) => warnings.push(event.message) });
 }
 
 /** Returns the thrown error message, failing the test when loadConfig does not throw. */
@@ -78,6 +80,19 @@ describe('config defaults', () => {
       discoveryTimeoutMs: 30_000,
       startupDiscoveryTimeoutMs: 10_000,
       modelRefreshIntervalMs: 1_800_000,
+      providerAllowedReadPaths: [
+        join(home, '.pi', 'agent', 'skills'),
+        join(home, '.pi', 'agent', 'npm'),
+      ],
+      providerDeniedReadPaths: [
+        join(home, '.pi', 'agent', 'logs'),
+        join(home, '.pi', 'agent', 'sessions'),
+        join(home, '.pi', 'agent', 'mcp.json'),
+        join(home, '.pi', 'agent', 'auth.json'),
+        join(home, '.pi', 'agent', 'settings.json'),
+        join(home, '.pi', 'agent', 'models.json'),
+        join(home, '.vibe'),
+      ],
     });
   });
 
@@ -307,5 +322,127 @@ describe('config validation', () => {
       expect(event.message).toContain('mistral-bridge.json');
       expect(event.message).not.toContain(home);
     }
+  });
+});
+
+describe('provider read allowlist (ADR-0014)', () => {
+  it('defaults to <piAgentDir>/skills and <piAgentDir>/npm with the fixed deny list', () => {
+    const { home, cwd } = makeSandbox();
+    const config = load(cwd, home);
+    const piAgentDir = join(home, '.pi', 'agent');
+    expect(config.providerAllowedReadPaths).toEqual([
+      join(piAgentDir, 'skills'),
+      join(piAgentDir, 'npm'),
+    ]);
+    // the deny list is fixed (ADR-0014, ADR-0015): <piAgentDir>/logs,
+    // /sessions, mcp.json, auth.json, settings.json, models.json, and all of
+    // ~/.vibe
+    expect(config.providerDeniedReadPaths).toEqual([
+      join(piAgentDir, 'logs'),
+      join(piAgentDir, 'sessions'),
+      join(piAgentDir, 'mcp.json'),
+      join(piAgentDir, 'auth.json'),
+      join(piAgentDir, 'settings.json'),
+      join(piAgentDir, 'models.json'),
+      join(home, '.vibe'),
+    ]);
+  });
+
+  it('denies <piAgentDir>/models.json (ADR-0015)', () => {
+    const home = '/srv/fixture-home';
+    expect(providerDeniedReadPaths(home, {})).toContain(join(home, '.pi', 'agent', 'models.json'));
+  });
+
+  it('denies an absolute inherited VIBE_HOME (ADR-0015)', () => {
+    const denied = providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '/opt/vibe-home' });
+    expect(denied).toContain('/opt/vibe-home');
+    expect(denied).toContain(join('/srv/fixture-home', '.vibe'));
+  });
+
+  it('denies a ~-relative inherited VIBE_HOME expanded against home (ADR-0015)', () => {
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '~/custom-vibe' })).toContain(
+      join('/srv/fixture-home', 'custom-vibe')
+    );
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '~' })).toContain(
+      '/srv/fixture-home'
+    );
+  });
+
+  it('adds nothing for a missing, empty or relative VIBE_HOME (ADR-0015)', () => {
+    const baseline = providerDeniedReadPaths('/srv/fixture-home', {});
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '' })).toEqual(baseline);
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: undefined })).toEqual(
+      baseline
+    );
+    expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: 'relative/vibe' })).toEqual(
+      baseline
+    );
+  });
+
+  it('wires the injected env into the loaded deny list (ADR-0015)', () => {
+    const { home, cwd } = makeSandbox();
+    const config = loadConfig(cwd, { home, env: { VIBE_HOME: '/opt/vibe-home' } });
+    expect(config.providerDeniedReadPaths).toContain('/opt/vibe-home');
+    expect(Object.isFrozen(config.providerDeniedReadPaths)).toBe(true);
+  });
+
+  it('resolves absolute and ~-relative providerAllowedReadPaths entries against home', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(
+      home,
+      JSON.stringify({ providerAllowedReadPaths: ['~', '~/skills-extra', '/abs/path'] })
+    );
+    expect(load(cwd, home).providerAllowedReadPaths).toEqual([
+      home,
+      join(home, 'skills-extra'),
+      '/abs/path',
+    ]);
+  });
+
+  it('replaces (does not merge) the global array with the project file', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ providerAllowedReadPaths: ['~/global-a'] }));
+    writeProject(cwd, JSON.stringify({ providerAllowedReadPaths: ['~/project-a'] }));
+    expect(load(cwd, home).providerAllowedReadPaths).toEqual([join(home, 'project-a')]);
+  });
+
+  it('accepts an empty array (disables the read exception entirely)', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ providerAllowedReadPaths: [] }));
+    expect(load(cwd, home).providerAllowedReadPaths).toEqual([]);
+  });
+
+  it('rejects a non-array providerAllowedReadPaths, naming file and key', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ providerAllowedReadPaths: '~/skills' }));
+    const message = loadError(cwd, home);
+    expect(message).toContain('providerAllowedReadPaths');
+    expect(message).toContain('array');
+  });
+
+  it('rejects entries that are neither absolute nor ~-relative', () => {
+    const { home, cwd } = makeSandbox();
+    writeProject(cwd, JSON.stringify({ providerAllowedReadPaths: ['relative/path'] }));
+    const message = loadError(cwd, home);
+    expect(message).toContain('providerAllowedReadPaths');
+    expect(message).toContain('absolute');
+    expect(message).toContain('~');
+  });
+
+  it('rejects non-string and empty-string entries', () => {
+    const nonString = makeSandbox();
+    writeProject(nonString.cwd, JSON.stringify({ providerAllowedReadPaths: ['/abs', 42] }));
+    expect(loadError(nonString.cwd, nonString.home)).toContain('providerAllowedReadPaths');
+
+    const emptyString = makeSandbox();
+    writeProject(emptyString.cwd, JSON.stringify({ providerAllowedReadPaths: [''] }));
+    expect(loadError(emptyString.cwd, emptyString.home)).toContain('providerAllowedReadPaths');
+  });
+
+  it('freezes the allowlist arrays', () => {
+    const { home, cwd } = makeSandbox();
+    const config = load(cwd, home);
+    expect(Object.isFrozen(config.providerAllowedReadPaths)).toBe(true);
+    expect(Object.isFrozen(config.providerDeniedReadPaths)).toBe(true);
   });
 });

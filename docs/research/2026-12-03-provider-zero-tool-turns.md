@@ -109,3 +109,35 @@ diagnagnosable — exactly this case.
 - Not checked: the router's re-dispatch code path for tool forwarding (see
   open question); actual usability of the agent/subagent/self builtins in a
   zero-tool turn.
+
+## Addendum 2026-12-03 (20:4x UTC): zero-tools turns follow tool-result dispatches
+
+New bridge debug-log evidence (counts and timestamps only, no content),
+after the router session reported a zero-tools dispatch surviving a manual
+re-dispatch:
+
+- Router session bridge, original run 19:14-20:37 UTC, 14 turns: tools=0
+  on turns 1, 2, 4, 6, 8, 9, 11, 14; tools=32 on turns 3, 5, 7, 10, 12, 13.
+  Turns 8+9 (20:02:53 / 20:03:12 UTC) are two consecutive zero-tools
+  dispatches. Every zero-tools turn except the two session-start turns (1, 2)
+  directly follows a turn whose MCP tool batch resolved.
+- The bridge was closed 20:37:24 and restarted 20:37:50 UTC (extension
+  reload). In the restarted run every turn had the full set (32) — until
+  20:39:41 UTC, a fresh zero-tools turn immediately after a resolved bash
+  batch, i.e. after the router session had already reported the full tool
+  set. The pattern survives the reload.
+- A second bridge process with an 8-tool context (20:30-20:39 UTC, 51 turns)
+  shows the same micro-pattern ten times: resolved tool batch, then the next
+  turn registers 0 tools, then 5-25 s later another turn re-registers the
+  full set and releases parked calls.
+- Conclusion unchanged and sharpened: the bridge registers exactly what the
+  calling context pushes per turn (ADR-0002, per-turn setTools); the loss
+  happens in the dispatch layer. The correlation is with post-tool-result
+  follow-up dispatches, not with automatic retries only — a manual
+  re-dispatch after tool activity arrives without tools too. The open
+  question for the model-router repo stands: whether the retry and
+  follow-up dispatch paths in stream-orchestrator.ts forward options.tools
+  the way the primary path does.
+
+Verified against: mcp-bridge debug logs of 2026-12-03 (three runs), read
+with a content-free analysis script (event names, counts, timestamps only).

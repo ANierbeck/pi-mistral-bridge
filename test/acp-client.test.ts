@@ -18,10 +18,13 @@ import {
   classifyAcpError,
   debugLogFileName,
   extractModelOptions,
+  isAllowedProviderRead,
   isBridgeToolName,
   type AcpPrompt,
   type AcpSessionEvent,
   type PromptResult,
+  type ProviderReadAllowlist,
+  type ToolCallInfo,
 } from '../src/acp-client.ts';
 import {
   ACP_CLIENT_NAME,
@@ -80,6 +83,7 @@ function makePool(
     failInitialize?: boolean;
     onInitialize?: () => Promise<void>;
     logDir?: string;
+    providerReadAllowlist?: ProviderReadAllowlist;
   } = {}
 ): Harness {
   const anomalies: string[] = [];
@@ -97,6 +101,7 @@ function makePool(
     abortWatchdogMs: opts.abortWatchdogMs ?? 5_000,
     debug: opts.debug ?? false,
     mcpServer: MCP_SERVER,
+    providerReadAllowlist: opts.providerReadAllowlist,
     logDir,
     spawnChild: fake.spawnChild,
     onAnomaly: (event) => {
@@ -856,6 +861,340 @@ describe('request_permission bridge (ADR-0006)', () => {
       expect(h.anomalies[0]).not.toContain('effect-read');
       expect(h.anomalies[1]).not.toContain('effect-fs-read');
       expect(h.anomalies[1]).toBe(h.anomalies[0]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+describe('isAllowedProviderRead (ADR-0014)', () => {
+  const allowlist: ProviderReadAllowlist = {
+    allowed: ['/tmp/allow', '/tmp/allow-with-slash/'],
+    denied: ['/tmp/allow/denied'],
+  };
+
+  const info = (kind: acp.ToolKind | undefined, locations: string[] | undefined): ToolCallInfo => ({
+    title: 'read_file',
+    toolName: 'read_file',
+    rawInput: {},
+    kind,
+    locations: locations?.map((path) => ({ path })),
+  });
+
+  it('allows a read whose locations are all under an allowed prefix (exact match counts as under)', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), allowlist)).toBe(true);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow-with-slash/file']), allowlist)).toBe(
+      true
+    );
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow']), allowlist)).toBe(true);
+  });
+
+  it('rejects sibling paths that only share a string prefix', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow-extra/file']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allowx/file']), allowlist)).toBe(false);
+  });
+
+  it('lets the denied prefixes win even when an allowed prefix also covers the path', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/denied/file']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/denied']), allowlist)).toBe(false);
+  });
+
+  it('requires every reported location to be allowed', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/a', '/tmp/other/b']), allowlist)).toBe(
+      false
+    );
+  });
+
+  it('allows only kind === "read" and requires at least one location', () => {
+    expect(isAllowedProviderRead(info('edit', ['/tmp/allow/file']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info(undefined, ['/tmp/allow/file']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', undefined), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', []), allowlist)).toBe(false);
+  });
+
+  it('compares normalized paths so `..` segments cannot escape an allowed prefix (ADR-0015)', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/../secret']), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/sub/../denied/file']), allowlist)).toBe(
+      false
+    );
+    expect(isAllowedProviderRead(info('read', ['/tmp/other/../allow/./file']), allowlist)).toBe(
+      true
+    );
+  });
+
+  it('normalizes the prefixes too (ADR-0015)', () => {
+    const dotted: ProviderReadAllowlist = {
+      allowed: ['/tmp/x/../allow'],
+      denied: ['/tmp/allow/./denied/'],
+    };
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), dotted)).toBe(true);
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/denied/file']), dotted)).toBe(false);
+  });
+
+  it('rejects non-absolute locations even when they match a prefix lexically (ADR-0015, fail closed)', () => {
+    // config only ever yields absolute prefixes; a relative prefix here proves
+    // the absolute-location guard is load-bearing on its own
+    const relative: ProviderReadAllowlist = { allowed: ['skills'], denied: [] };
+    expect(isAllowedProviderRead(info('read', ['skills/x.md']), relative)).toBe(false);
+    expect(isAllowedProviderRead(info('read', ['allow/file']), allowlist)).toBe(false);
+  });
+
+  it('never allows without an allowlist or without tool call info', () => {
+    expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), undefined)).toBe(false);
+    expect(isAllowedProviderRead(undefined, allowlist)).toBe(false);
+    expect(isAllowedProviderRead(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('request_permission read allowlist (ADR-0014)', () => {
+  const READ_ROOT = '/tmp/pi-mistral-bridge-read-allowlist';
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [READ_ROOT],
+    denied: [`${READ_ROOT}/denied`],
+  };
+
+  // A provider-mode permission request for a read-kind tool call; every
+  // location under the allowed prefix and none under a denied one → allow_once.
+  const readScript =
+    (
+      toolCallId: string,
+      kind: acp.ToolKind | undefined,
+      locations: acp.ToolCallLocation[] | undefined
+    ): PromptScript =>
+    async (params, agent, fake) => {
+      const sessionId = params.sessionId;
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { path: locations?.[0]?.path ?? 'skill.md' },
+        // exactOptionalPropertyTypes: pass kind/locations only when defined
+        ...(kind !== undefined ? { kind } : {}),
+        ...(locations !== undefined ? { locations } : {}),
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+      });
+      await requestPermission(fake, sessionId, toolCallId);
+      return { stopReason: 'end_turn' };
+    };
+
+  const decisionsOf = (h: Harness) =>
+    h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
+
+  it('answers allow_once for a read-kind tool call whose locations are all under an allowed prefix', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-read', 'read', [{ path: `${READ_ROOT}/skill.md` }]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      // allow_once only — never allow_always / allow_always_permanent (ADR-0014)
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      ]);
+      // allowed reads are debug-log-only: no anomaly, no error record
+      expect(h.anomalies).toHaveLength(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('accumulates kind and locations from tool_call_update into the gate (patch merge)', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      const sessionId = params.sessionId;
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'effect-read-late',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { path: `${READ_ROOT}/nested/skill.md` },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+      });
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'effect-read-late',
+        kind: 'read',
+        locations: [{ path: `${READ_ROOT}/nested/skill.md` }],
+      });
+      await requestPermission(fake, sessionId, 'effect-read-late');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makePool({ promptScript: script, providerReadAllowlist: READ_ALLOWLIST });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('still rejects a read under a denied prefix even when an allowed prefix also covers it', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-denied', 'read', [
+        { path: `${READ_ROOT}/denied/secret.txt` },
+      ]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+      // constant text (ADR-0013): no path from the reported locations
+      expect(h.anomalies[0]).not.toContain(READ_ROOT);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a read outside the allowed prefixes', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-outside', 'read', [{ path: '/tmp/elsewhere/file.txt' }]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a non-read kind even under an allowed prefix', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-edit', 'edit', [{ path: `${READ_ROOT}/file.ts` }]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a read without reported locations (unverifiable, conservative)', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-no-loc', 'read', undefined),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a read with mixed allowed and outside locations', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-mixed', 'read', [
+        { path: `${READ_ROOT}/a.md` },
+        { path: '/tmp/elsewhere/b.md' },
+      ]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  describe('normalized matching (ADR-0015)', () => {
+    // mirrors the shipped shape: an allowed subdirectory next to a denied file
+    const SKILLS_ALLOWLIST: ProviderReadAllowlist = {
+      allowed: [`${READ_ROOT}/skills`],
+      denied: [`${READ_ROOT}/auth.json`],
+    };
+
+    const decide = async (location: string) => {
+      const h = makePool({
+        promptScript: readScript('effect-normalized', 'read', [{ path: location }]),
+        providerReadAllowlist: SKILLS_ALLOWLIST,
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        const { result } = await collect(session.prompt('go'));
+        expect(result.stopReason).toBe('end_turn');
+        return { decisions: decisionsOf(h), anomalies: [...h.anomalies] };
+      } finally {
+        await h.pool.dispose();
+      }
+    };
+
+    it('rejects a `..` traversal from an allowed prefix into a denied file and records the anomaly', async () => {
+      const { decisions, anomalies } = await decide(`${READ_ROOT}/skills/../auth.json`);
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE }]);
+      expect(anomalies).toHaveLength(1);
+      expect(anomalies[0]).not.toContain(READ_ROOT);
+    });
+
+    it('answers allow_once when the normalized location stays under the allowed prefix', async () => {
+      const { decisions, anomalies } = await decide(`${READ_ROOT}/other/../skills/./x.md`);
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE }]);
+      expect(anomalies).toHaveLength(0);
+    });
+
+    it('rejects a non-absolute location and records the anomaly', async () => {
+      const { decisions, anomalies } = await decide('skills/x.md');
+      expect(decisions).toEqual([{ outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE }]);
+      expect(anomalies).toHaveLength(1);
+    });
+  });
+
+  it('rejects reads when no allowlist is configured (ADR-0006 gate unchanged)', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-no-allowlist', 'read', [{ path: `${READ_ROOT}/skill.md` }]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
     } finally {
       await h.pool.dispose();
     }
