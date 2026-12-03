@@ -912,6 +912,22 @@ describe('isAllowedProviderRead (ADR-0014)', () => {
     expect(isAllowedProviderRead(info('read', []), allowlist)).toBe(false);
   });
 
+  it('requires the read_file builtin as the tool name (ADR-0016)', () => {
+    const locations = [{ path: '/tmp/allow/file' }];
+    const named = (toolName: unknown): ToolCallInfo => ({
+      title: 'read_file',
+      toolName,
+      rawInput: {},
+      kind: 'read',
+      locations,
+    });
+    expect(isAllowedProviderRead(named('read_file'), allowlist)).toBe(true);
+    expect(isAllowedProviderRead(named('some_foreign_tool'), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(named('read_file_extra'), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(named(undefined), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(named(42), allowlist)).toBe(false);
+  });
+
   it('compares normalized paths so `..` segments cannot escape an allowed prefix (ADR-0015)', () => {
     expect(isAllowedProviderRead(info('read', ['/tmp/allow/../secret']), allowlist)).toBe(false);
     expect(isAllowedProviderRead(info('read', ['/tmp/allow/sub/../denied/file']), allowlist)).toBe(
@@ -959,7 +975,8 @@ describe('request_permission read allowlist (ADR-0014)', () => {
     (
       toolCallId: string,
       kind: acp.ToolKind | undefined,
-      locations: acp.ToolCallLocation[] | undefined
+      locations: acp.ToolCallLocation[] | undefined,
+      toolMeta: Record<string, string> = { [TOOL_CALL_META_TOOL_NAME]: 'read_file' }
     ): PromptScript =>
     async (params, agent, fake) => {
       const sessionId = params.sessionId;
@@ -972,7 +989,7 @@ describe('request_permission read allowlist (ADR-0014)', () => {
         // exactOptionalPropertyTypes: pass kind/locations only when defined
         ...(kind !== undefined ? { kind } : {}),
         ...(locations !== undefined ? { locations } : {}),
-        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+        _meta: toolMeta,
       });
       await requestPermission(fake, sessionId, toolCallId);
       return { stopReason: 'end_turn' };
@@ -997,6 +1014,49 @@ describe('request_permission read allowlist (ADR-0014)', () => {
       ]);
       // allowed reads are debug-log-only: no anomaly, no error record
       expect(h.anomalies).toHaveLength(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a read-kind tool call from a non-builtin tool even under an allowed prefix (ADR-0016)', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-foreign', 'read', [{ path: `${READ_ROOT}/skill.md` }], {
+        [TOOL_CALL_META_TOOL_NAME]: 'some_foreign_tool',
+      }),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
+      // constant text (ADR-0013): neither the tool name nor the location
+      expect(h.anomalies[0]).not.toContain('some_foreign_tool');
+      expect(h.anomalies[0]).not.toContain(READ_ROOT);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a read-kind tool call that reports no tool name (ADR-0016, fail closed)', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-nameless', 'read', [{ path: `${READ_ROOT}/skill.md` }], {}),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
     } finally {
       await h.pool.dispose();
     }

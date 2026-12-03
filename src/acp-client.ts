@@ -46,6 +46,7 @@ import {
   buildAcpMcpServerEntry,
   buildProviderProcessEnv,
   NEVER_SET_ENV_KEYS,
+  PROVIDER_ENABLED_BUILTIN_TOOLS,
   sanitizeInheritedEnv,
   type BridgeMcpServer,
 } from './vibe-protocol.ts';
@@ -502,8 +503,14 @@ function isUnderPathPrefix(path: string, prefix: string): boolean {
   );
 }
 
+/** ADR-0016: true only for the builtins in {@link PROVIDER_ENABLED_BUILTIN_TOOLS}. */
+function isProviderReadBuiltin(toolName: unknown): boolean {
+  return PROVIDER_ENABLED_BUILTIN_TOOLS.some((builtin) => builtin === toolName);
+}
+
 /**
- * ADR-0014: true only for a `kind === "read"` tool call whose reported
+ * ADR-0014: true only for a `kind === "read"` tool call of the `read_file`
+ * builtin (ADR-0016; a missing or foreign tool name fails closed) whose reported
  * locations are ALL under an allowed prefix and NONE under a denied prefix
  * (denied always wins). Reads without a reported location cannot be verified
  * and are not allowed. The caller still answers `allow_once` — never
@@ -521,6 +528,7 @@ export function isAllowedProviderRead(
   allowlist: ProviderReadAllowlist | undefined
 ): boolean {
   if (allowlist === undefined || info?.kind !== 'read') return false;
+  if (!isProviderReadBuiltin(info.toolName)) return false;
   const locations = info.locations ?? [];
   if (locations.length === 0) return false;
   return locations.every((location) => {
@@ -1100,8 +1108,9 @@ export class VibeAcpProcess {
   /**
    * ADR-0006 permission bridge: resolve the `toolCallId` to the preceding
    * `tool_call`; `allow_once` for the bridge's own MCP tools and for
-   * ADR-0014 read-kind tool calls whose reported locations are all under an
-   * allowed prefix (none denied), otherwise `reject_once` + anomaly log.
+   * ADR-0014 read-kind tool calls of the `read_file` builtin (ADR-0016) whose
+   * reported locations are all under an allowed prefix (none denied),
+   * otherwise `reject_once` + anomaly log.
    * Never `allow_always` / `allow_always_permanent`.
    */
   private providerPermissionRequest(
