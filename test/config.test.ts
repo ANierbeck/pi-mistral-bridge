@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BridgeConfig } from '../src/config.ts';
+import type { ErrorEvent } from '../src/error-log.ts';
 import {
   DEFAULT_ABORT_WATCHDOG_MS,
   DEFAULT_DISCOVERY_TIMEOUT_MS,
@@ -38,7 +39,7 @@ function writeProject(cwd: string, content: string): void {
 }
 
 function load(cwd: string, home: string, warnings: string[] = []): BridgeConfig {
-  return loadConfig(cwd, { home, onWarn: (message) => warnings.push(message) });
+  return loadConfig(cwd, { home, onWarn: (event) => warnings.push(event.message) });
 }
 
 /** Returns the thrown error message, failing the test when loadConfig does not throw. */
@@ -108,7 +109,9 @@ describe('config defaults', () => {
     try {
       writeGlobal(root, JSON.stringify({ providerName: 'from-home-env' }));
       const warnings: string[] = [];
-      const config = loadConfig(join(root, 'project'), { onWarn: (m) => warnings.push(m) });
+      const config = loadConfig(join(root, 'project'), {
+        onWarn: (event) => warnings.push(event.message),
+      });
       expect(config.providerName).toBe('from-home-env');
       expect(warnings).toEqual([]);
     } finally {
@@ -285,5 +288,24 @@ describe('config validation', () => {
     expect(config.askVibe.enabled).toBe(false);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('askVibe.futureSub');
+  });
+
+  it('reports unknown keys as content-free warnings: key reduced to [A-Za-z0-9._-] (max 40), no file path (ADR-0013)', () => {
+    const { home, cwd } = makeSandbox();
+    const longKey = 'k'.repeat(60);
+    writeGlobal(home, JSON.stringify({ '../evil\u001b key\n/x': 1, [longKey]: 2 }));
+    const events: ErrorEvent[] = [];
+    loadConfig(cwd, { home, onWarn: (event) => events.push(event) });
+    expect(events.map((e) => [e.severity, e.category])).toEqual([
+      ['warning', 'config-unknown-key'],
+      ['warning', 'config-unknown-key'],
+    ]);
+    expect(events[0].message).toContain('"..evilkeyx"');
+    expect(events[1].message).toContain(`"${'k'.repeat(40)}"`);
+    expect(events[1].message).not.toContain('k'.repeat(41));
+    for (const event of events) {
+      expect(event.message).toContain('mistral-bridge.json');
+      expect(event.message).not.toContain(home);
+    }
   });
 });

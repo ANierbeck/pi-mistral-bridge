@@ -70,6 +70,7 @@ import {
   type SpawnChildFn,
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
+import { errorNameOf, resolveErrorSink, type ErrorEvent, type ErrorSink } from './error-log.ts';
 import {
   createMcpBridge,
   type BridgeTool,
@@ -108,8 +109,8 @@ export interface MistralProviderOptions {
   aliasByApiId?: ReadonlyMap<string, string> | undefined;
   /** Test injection: child spawn. Defaults to `node:child_process.spawn`. */
   spawnChild?: SpawnChildFn | undefined;
-  /** Anomaly sink (permission anomalies etc.); defaults to stderr. */
-  onAnomaly?: ((message: string) => void) | undefined;
+  /** Error sink (permission anomalies etc., ADR-0013); defaults to the error log in `logDir`. */
+  onAnomaly?: ErrorSink | undefined;
   /** Debug log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
   logDir?: string | undefined;
   /** Test injection: the loopback MCP bridge factory. Defaults to {@link createMcpBridge}. */
@@ -268,6 +269,7 @@ export class MistralProvider {
   private readonly options: MistralProviderOptions;
   private readonly sessions = new SessionMap();
   private aliasByApiId: ReadonlyMap<string, string>;
+  private readonly errorSink: ErrorSink;
   private bridge: McpBridge | null = null;
   private pool: VibeProcessPool | null = null;
   /**
@@ -283,6 +285,7 @@ export class MistralProvider {
   constructor(options: MistralProviderOptions) {
     this.options = options;
     this.aliasByApiId = options.aliasByApiId ?? new Map();
+    this.errorSink = resolveErrorSink(options.onAnomaly, options.logDir);
   }
 
   /** True once dispose() ran; the extension entry checks this before registering. */
@@ -387,7 +390,7 @@ export class MistralProvider {
       cwd: this.options.cwd,
       logDir,
       spawnChild: this.options.spawnChild,
-      onAnomaly: this.options.onAnomaly,
+      onAnomaly: this.errorSink,
     });
   }
 
@@ -663,7 +666,11 @@ export class MistralProvider {
         turn.stream.end();
         turn.ended = true;
       }
-      this.anomaly(`consumeLoop failed: ${String(error)}`);
+      this.anomaly({
+        severity: 'error',
+        category: 'consume-failed',
+        message: `consumeLoop failed: ${errorNameOf(error)}`,
+      });
     });
   }
 
@@ -873,7 +880,12 @@ export class MistralProvider {
     // with several parked prompts). The calls stay parked in the bridge and
     // are answered by the pre-emptive tool timeout (toolPreTimeoutMs, ~55 s
     // against Vibe's 60 s per-turn budget, ADR-0006) — never left hanging.
-    this.anomaly(`MCP batch of ${calls.length} call(s) with no running ACP prompt — dropped`);
+    this.anomaly({
+      severity: 'warning',
+      category: 'batch-dropped',
+      message: `MCP batch of ${calls.length} call(s) with no running ACP prompt — dropped`,
+      counters: { calls: calls.length },
+    });
   }
 
   /**
@@ -884,7 +896,11 @@ export class MistralProvider {
   private emitBatch(live: LiveTurn, calls: readonly ParkedCall[]): void {
     const turn = live.current;
     if (turn.ended) {
-      this.anomaly('emitBatch on an ended stream — dropped');
+      this.anomaly({
+        severity: 'warning',
+        category: 'stream-ended',
+        message: 'emitBatch on an ended stream — dropped',
+      });
       return;
     }
     this.closeText(live);
@@ -1129,17 +1145,17 @@ export class MistralProvider {
       });
       await Promise.race([pending, timeout]);
     } catch (callbackError) {
-      this.anomaly(
-        `onResponse callback failed: ${callbackError instanceof Error ? callbackError.name : typeof callbackError}`
-      );
+      this.anomaly({
+        severity: 'warning',
+        category: 'response-callback-failed',
+        message: `onResponse callback failed: ${errorNameOf(callbackError)}`,
+      });
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private anomaly(message: string): void {
-    const sink = this.options.onAnomaly;
-    if (sink) sink(message);
-    else process.stderr.write(`pi-mistral-bridge: ${message}\n`);
+  private anomaly(event: ErrorEvent): void {
+    this.errorSink(event);
   }
 }

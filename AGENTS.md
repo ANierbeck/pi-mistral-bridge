@@ -296,6 +296,11 @@ The bridge must stay on exactly that path:
   an explicit opt-in config flag and is never the default (ADR-0004).
 - Debug logs redact authorization headers and tokens and are written only
   when `debug` is enabled, under `~/.pi/agent/logs/mistral-bridge/`.
+- Error records (`errors-<pid>.jsonl`, same directory) are always written,
+  regardless of `debug`. They carry a fixed category and a sanitised message
+  only: no prompts, tool arguments, tool results or payloads (ADR-0013).
+  Errors are also shown via `ctx.ui.notify`; nothing is written to stderr on
+  the runtime path.
 - Child processes are always cleaned up: on Pi session shutdown, on abort,
   and on extension reload. No orphaned `vibe-acp` processes.
 

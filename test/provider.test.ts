@@ -192,7 +192,7 @@ function makeProvider(
     cwd: CWD,
     aliasByApiId: ALIAS_BY_API_ID,
     spawnChild: fake.spawnChild,
-    onAnomaly: (message) => anomalies.push(message),
+    onAnomaly: (event) => anomalies.push(event.message),
     logDir: LOG_DIR,
     createBridge: async (options: CreateMcpBridgeOptions) => {
       bridgeCount += 1;
