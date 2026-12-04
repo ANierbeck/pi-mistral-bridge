@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-03). Amends
+Accepted (2026-12-04). Amends
 [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md).
 
 ## Context
