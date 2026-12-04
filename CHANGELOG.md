@@ -6,7 +6,7 @@ Semantic Versioning.
 
 ## Unreleased
 
-## 0.2.0 - 2026-12-03
+## 0.2.0 - 2026-12-04
 
 ### Added
 
@@ -30,7 +30,9 @@ Semantic Versioning.
   are resolved before the comparison, and non-absolute locations are rejected
   (ADR-0015). The fixed deny list also covers `<piAgentDir>/models.json` and an
   inherited `VIBE_HOME` when it is set. Known limits, documented in the README:
-  symlinks are not resolved, and allowed prefixes are compared case-sensitively.
+  symlinks are not resolved, Unicode-normalization variants (NFC/NFD, which
+  APFS treats as the same name) are not folded by the deny comparison, and
+  allowed prefixes are compared case-sensitively.
 - The provider read allowlist applies only to Vibe's `read_file` builtin: a
   read-kind tool call with a missing or different tool name is rejected
   (ADR-0016).
