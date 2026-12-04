@@ -93,8 +93,8 @@ export interface BridgeConfig {
   startupDiscoveryTimeoutMs: number;
   modelRefreshIntervalMs: number;
   /**
-   * ADR-0014: absolute path prefixes a provider-mode read (`kind === "read"`
-   * tool call, e.g. the `read_file` builtin) may touch. Replaced, not merged,
+   * ADR-0014: absolute path prefixes a provider-mode read (a `read_file`
+   * builtin call, ADR-0016) may touch. Replaced, not merged,
    * by the project override; an empty array disables the read exception.
    */
   providerAllowedReadPaths: readonly string[];

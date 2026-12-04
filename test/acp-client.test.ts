@@ -1020,6 +1020,24 @@ describe('isAllowedProviderRead deny matching (ADR-0017)', () => {
     expect(isAllowedProviderRead(read('/x/skills/a.md'), slashed)).toBe(true);
     expect(isAllowedProviderRead(read('/x/skills-other/a.md'), slashed)).toBe(false);
   });
+
+  it('treats a lone "/" prefix as the root: allowed covers everything, denied blocks everything', () => {
+    const rootAllowed: ProviderReadAllowlist = {
+      allowed: ['/'],
+      denied: [`${FIXTURE_HOME}/.vibe`],
+    };
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/ok.md`), rootAllowed)).toBe(true);
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.vibe/x`), rootAllowed)).toBe(false);
+    const rootDenied: ProviderReadAllowlist = { allowed: [FIXTURE_HOME], denied: ['/'] };
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/ok.md`), rootDenied)).toBe(false);
+    expect(isAllowedProviderRead(read('/anywhere/else.md'), rootDenied)).toBe(false);
+  });
+
+  it('ignores a doubled trailing slash on a denied prefix', () => {
+    const doubled: ProviderReadAllowlist = { allowed: ['/x'], denied: ['/x/vibe//'] };
+    expect(isAllowedProviderRead(read('/x/vibe'), doubled)).toBe(false);
+    expect(isAllowedProviderRead(read('/x/vibe/y'), doubled)).toBe(false);
+  });
 });
 
 describe('request_permission read allowlist (ADR-0014)', () => {
@@ -1194,6 +1212,9 @@ describe('request_permission read allowlist (ADR-0014)', () => {
         { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
       ]);
       expect(h.anomalies).toHaveLength(1);
+      // constant text (ADR-0013): neither the reported path segment nor its casing
+      expect(h.anomalies[0]).not.toContain('Denied');
+      expect(h.anomalies[0]).not.toContain(READ_ROOT);
     } finally {
       await h.pool.dispose();
     }
