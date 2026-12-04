@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultErrorSink, type ErrorSink } from './error-log.ts';
-import { VIBE_HOME_ENV_KEY } from './vibe-protocol.ts';
+import { VIBE_HOME_ENV_KEY, VIBE_VERSION_VERIFIED } from './vibe-protocol.ts';
 
 /** Path parts of Pi's agent config dir, relative to the home directory. */
 const PI_AGENT_DIR_PARTS = ['.pi', 'agent'] as const;
@@ -290,7 +290,7 @@ function applyLayer(
         if (ms > VIBE_TURN_BUDGET_MS) {
           throw new Error(
             `mistral-bridge.json at ${path}: "toolPreTimeoutMs" must not exceed ` +
-              `${VIBE_TURN_BUDGET_MS} ms — Vibe ${'3.1.4'} enforces a hard 60 s per-turn budget ` +
+              `${VIBE_TURN_BUDGET_MS} ms — Vibe ${VIBE_VERSION_VERIFIED} enforces a hard 60 s per-turn budget ` +
               `(ADR-0006), got ${ms}`
           );
         }

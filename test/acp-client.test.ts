@@ -962,6 +962,66 @@ describe('isAllowedProviderRead (ADR-0014)', () => {
   });
 });
 
+describe('isAllowedProviderRead deny matching (ADR-0017)', () => {
+  const FIXTURE_HOME = '/srv/fixture-home';
+  const allowlist: ProviderReadAllowlist = {
+    allowed: [`${FIXTURE_HOME}/.pi/agent`],
+    denied: [`${FIXTURE_HOME}/.pi/agent/models.json`, `${FIXTURE_HOME}/.vibe`],
+  };
+
+  const read = (path: string): ToolCallInfo => ({
+    title: 'read_file',
+    toolName: 'read_file',
+    rawInput: {},
+    kind: 'read',
+    locations: [{ path }],
+  });
+
+  it('denies a case variant of a denied file (case-insensitive filesystems)', () => {
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.pi/agent/Models.json`), allowlist)).toBe(
+      false
+    );
+  });
+
+  it('denies a case variant of a denied directory and its children', () => {
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.VIBE/x`), allowlist)).toBe(false);
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.Vibe`), allowlist)).toBe(false);
+    // allowed prefix covers the home itself, so only the deny comparison decides
+    const wide: ProviderReadAllowlist = {
+      allowed: [FIXTURE_HOME],
+      denied: [`${FIXTURE_HOME}/.vibe`],
+    };
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.VIBE/x`), wide)).toBe(false);
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.vibe-other/x`), wide)).toBe(true);
+  });
+
+  it('still allows an unrelated path under the allowed prefix', () => {
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.pi/agent/skills/ok.md`), allowlist)).toBe(
+      true
+    );
+  });
+
+  it('keeps the allowed comparison case-sensitive (fail closed)', () => {
+    expect(isAllowedProviderRead(read(`${FIXTURE_HOME}/.PI/agent/skills/ok.md`), allowlist)).toBe(
+      false
+    );
+  });
+
+  it('treats a denied prefix with a trailing slash as the directory itself too', () => {
+    const slashed: ProviderReadAllowlist = { allowed: ['/x'], denied: ['/x/vibe/'] };
+    expect(isAllowedProviderRead(read('/x/vibe'), slashed)).toBe(false);
+    expect(isAllowedProviderRead(read('/x/vibe/f'), slashed)).toBe(false);
+    expect(isAllowedProviderRead(read('/x/vibex'), slashed)).toBe(true);
+  });
+
+  it('matches an allowed prefix with a trailing slash against its directory and children', () => {
+    const slashed: ProviderReadAllowlist = { allowed: ['/x/skills/'], denied: [] };
+    expect(isAllowedProviderRead(read('/x/skills'), slashed)).toBe(true);
+    expect(isAllowedProviderRead(read('/x/skills/a.md'), slashed)).toBe(true);
+    expect(isAllowedProviderRead(read('/x/skills-other/a.md'), slashed)).toBe(false);
+  });
+});
+
 describe('request_permission read allowlist (ADR-0014)', () => {
   const READ_ROOT = '/tmp/pi-mistral-bridge-read-allowlist';
   const READ_ALLOWLIST: ProviderReadAllowlist = {
@@ -1115,6 +1175,25 @@ describe('request_permission read allowlist (ADR-0014)', () => {
       expect(h.anomalies).toHaveLength(1);
       // constant text (ADR-0013): no path from the reported locations
       expect(h.anomalies[0]).not.toContain(READ_ROOT);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('rejects a case variant of a denied path and records the anomaly (ADR-0017)', async () => {
+    const h = makePool({
+      promptScript: readScript('effect-case-variant', 'read', [{ path: `${READ_ROOT}/Denied/x` }]),
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      expect(decisionsOf(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(1);
     } finally {
       await h.pool.dispose();
     }

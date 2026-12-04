@@ -28,8 +28,9 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0012](0012-dead-turn-detector-recognises-transcript-markers.md) | Dead-turn detector also recognises fabricated transcript markers (extends ADR-0010) | Accepted | — |
 | [0013](0013-bridge-anomalies-to-content-free-log-and-ui.md) | Bridge anomalies go to a content-free log and Pi's UI, not stderr | Accepted | — |
 | [0014](0014-provider-mode-read-path-allowlist.md) | Provider mode: path-scoped read allowlist for the `read_file` builtin (amends ADR-0006/0011) | Accepted | Partially amended by [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md) (normalized path matching, deny-list hardening) and [0016](0016-read-allowlist-limited-to-read-file-builtin.md) (tool name must be `read_file`) |
-| [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md) | Normalized matching and deny-list hardening for the provider read allowlist (amends ADR-0014) | Accepted | Partially amended by [0016](0016-read-allowlist-limited-to-read-file-builtin.md) (the "any `kind === read` tool" limitation is removed) |
+| [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md) | Normalized matching and deny-list hardening for the provider read allowlist (amends ADR-0014) | Accepted | Partially amended by [0016](0016-read-allowlist-limited-to-read-file-builtin.md) (the "any `kind === read` tool" limitation is removed); partially amended by [0017](0017-case-insensitive-deny-matching.md) (denied prefixes compared case-insensitively) |
 | [0016](0016-read-allowlist-limited-to-read-file-builtin.md) | Provider read allowlist limited to the `read_file` builtin (amends ADR-0014, narrows ADR-0015) | Accepted | — |
+| [0017](0017-case-insensitive-deny-matching.md) | Case-insensitive deny matching for the provider read allowlist (amends ADR-0015) | Accepted | — |
 
 ## Template
 
