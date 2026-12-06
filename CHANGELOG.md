@@ -20,7 +20,7 @@ Semantic Versioning.
 
 ### Fixed
 
-- Provider-mode ACP sessions get unique MCP server names (`<server>-<n>`):
+- Provider-mode ACP sessions get unique MCP server names (`<server>_<n>`):
   Vibe keeps MCP auth state per name, so a second session with the same
   name made the first session's tool calls fail silently (ADR-0019).
 - Provider mode scopes the bridge MCP server per ACP session: each

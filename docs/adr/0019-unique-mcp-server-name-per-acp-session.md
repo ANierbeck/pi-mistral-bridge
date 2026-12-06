@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — 2026-12-06. Not yet agreed by the owner; edits allowed until accepted (AGENTS.md §12).
+Accepted — 2026-12-06. Owner-approved; verified end-to-end by the owner-approved real run 7 (PASS; docs/research/2026-12-06-two-concurrent-sessions-spike.md).
 
 ## Context
 
@@ -24,15 +24,28 @@ session its own entry. Tool names published by Vibe are `<server>_<tool>`
 Analysis and evidence: `docs/plans/2026-12-06-mcp-server-name-collision.md`
 and `docs/research/2026-12-06-two-concurrent-sessions-spike.md`.
 
+### Update 2026-12-06: Vibe normalizes server names
+
+Real runs 4 and 6 (hyphenated names `pi-1` / `pi-2`) showed zero tool calls:
+Vibe builds a tool's display name as
+`_normalize_identifier(f"{server.name}_{remote_name}")`
+(`mistralai_vibe_local_harness/vibe/_mcp_naming.py::_display_names`, Vibe
+3.1.4), which maps every character outside `[A-Za-z0-9_$]` to `_`. Server
+`pi-1` therefore publishes `pi_1_pi__echo_a`, and `VIBE_ENABLED_TOOLS`
+(`_mcp_models.py::MCPToolFilter.allows`) matches that normalized name, so the
+hyphenated glob could never match. The group name is normalized the same way
+(`mcp_pi_1`). Server names built from `[A-Za-z0-9_$]` only are unchanged by
+normalization, hence the underscore below.
+
 ## Decision
 
-1. **Each ACP session's MCP server is named `<family>-<scope label>`**
+1. **Each ACP session's MCP server is named `<family>_<scope label>`**
    (`sessionMcpServerName` in `src/vibe-protocol.ts`). The family is the
    bridge's server name (`pi`, `DEFAULT_MCP_SERVER_NAME`); the scope label is the
    per-bridge sequence number of the session's ADR-0018 scope, so a rebuild
    gets a new name.
 2. **The spawn-time family drives the `VIBE_ENABLED_TOOLS` glob**
-   `<family>-[0-9]*_pi__*` (then `read_file`, ADR-0011). Only the bridge's
+   `<family>_[0-9]*_pi__*` (then `read_file`, ADR-0011). Only the bridge's
    own `pi__` tools of family servers match (ADR-0006 gating intent).
 3. **Tool-call and permission mapping use the session's own name**: a
    `tool_call` maps to a Pi tool, and a `session/request_permission` is
@@ -48,13 +61,13 @@ per-session name).
 
 - Concurrent and sequential sessions on one process no longer overwrite each
   other's MCP auth state, provided Vibe keeps that state strictly per name
-  (to be confirmed by one owner-approved real run, see the plan).
-- A user-configured Vibe MCP server whose name is `<family>-<digits…>`
-  (`pi-1`, `pi-2`, …) would match the glob and could collide with a
+  (confirmed by the owner-approved real run 7, PASS; see docs/research/2026-12-06-two-concurrent-sessions-spike.md).
+- A user-configured Vibe MCP server whose name is `<family>_<digits…>`
+  (`pi_1`, `pi_2`, …) would match the glob and could collide with a
   bridge session name. Documented risk; the family is not user-configurable
   today.
 - fnmatch cannot express "digits only": the glob admits any name whose
-  character after the family dash is a digit.
+  character after the family underscore is a digit.
 - The debug event `session_scope` carries the session's server name
   (content-free).
 

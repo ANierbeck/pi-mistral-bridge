@@ -566,7 +566,7 @@ export class AcpSession {
   readonly modes: acp.SessionModeState | null | undefined;
   readonly configOptions: acp.SessionConfigOption[] | null | undefined;
   /**
-   * This session's own bridge MCP server name (`<family>-<label>`, ADR-0019);
+   * This session's own bridge MCP server name (`<family>_<label>`, ADR-0019);
    * undefined without a bridge server (discovery / AskVibe) — then no tool
    * maps to a bridge tool.
    */
@@ -916,7 +916,7 @@ export class VibeAcpProcess {
   /**
    * Spawn-time bridge MCP server name, if any: the server FAMILY behind the
    * `VIBE_ENABLED_TOOLS` glob. Tool-call and permission mapping use each
-   * session's own `<family>-<label>` name ({@link AcpSession.mcpServerName},
+   * session's own `<family>_<label>` name ({@link AcpSession.mcpServerName},
    * ADR-0019), never this one.
    */
   readonly mcpServerName: string | undefined;

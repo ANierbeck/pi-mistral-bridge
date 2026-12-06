@@ -79,19 +79,36 @@ describe('allowlist glob builder (VIBE_ENABLED_TOOLS)', () => {
     expect(PROVIDER_ENABLED_BUILTIN_TOOLS).toEqual(['read_file']);
   });
 
-  it('builds ["<family>-[0-9]*_pi__*", "read_file"] from the MCP server family: digits-only session suffix (ADR-0011, ADR-0019)', () => {
-    expect(buildEnabledToolsGlobs('pi')).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
-    expect(buildEnabledToolsGlobs('bridge')).toEqual(['bridge-[0-9]*_pi__*', 'read_file']);
+  it('builds ["<family>_[0-9]*_pi__*", "read_file"] from the MCP server family: digits-only session suffix (ADR-0011, ADR-0019)', () => {
+    expect(buildEnabledToolsGlobs('pi')).toEqual(['pi_[0-9]*_pi__*', 'read_file']);
+    expect(buildEnabledToolsGlobs('bridge')).toEqual(['bridge_[0-9]*_pi__*', 'read_file']);
   });
 
-  it('names each ACP session server <family>-<scope label> (ADR-0019)', () => {
-    expect(sessionMcpServerName('pi', 3)).toBe('pi-3');
-    expect(sessionMcpServerName('bridge', 12)).toBe('bridge-12');
+  it('names each ACP session server <family>_<scope label> (ADR-0019)', () => {
+    expect(sessionMcpServerName('pi', 3)).toBe('pi_3');
+    expect(sessionMcpServerName('bridge', 12)).toBe('bridge_12');
+  });
+
+  it('survives Vibe display-name normalization: the glob matches the normalized tool name and the server name is unchanged (ADR-0019)', () => {
+    // Mirrors vibe 3.1.4 `_mcp_naming.py::_normalize_identifier`: every char
+    // outside [A-Za-z0-9_$] becomes `_`. Display names are normalize(`<server>_<tool>`).
+    const normalize = (value: string): string => value.replace(/[^A-Za-z0-9_$]/g, '_');
+    // minimal fnmatch: `*` = any run, `[0-9]` = a digit; everything else literal
+    const fnmatch = (glob: string, name: string): boolean =>
+      new RegExp(`^${glob.replace(/[.+?^${}()|\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(name);
+    const [piToolGlob] = buildEnabledToolsGlobs('pi');
+    for (const label of [1, 7, 42]) {
+      const serverName = sessionMcpServerName('pi', label);
+      expect(normalize(serverName)).toBe(serverName);
+      expect(fnmatch(piToolGlob, normalize(`${serverName}_pi__echo`))).toBe(true);
+    }
+    // a user server that merely starts with the family does not match
+    expect(fnmatch(piToolGlob, normalize('pi_notes_pi__echo'))).toBe(false);
   });
 
   it('serializes the globs as a JSON array env value', () => {
-    expect(buildEnabledToolsEnvValue('pi')).toBe('["pi-[0-9]*_pi__*","read_file"]');
-    expect(JSON.parse(buildEnabledToolsEnvValue('pi'))).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
+    expect(buildEnabledToolsEnvValue('pi')).toBe('["pi_[0-9]*_pi__*","read_file"]');
+    expect(JSON.parse(buildEnabledToolsEnvValue('pi'))).toEqual(['pi_[0-9]*_pi__*', 'read_file']);
   });
 });
 
@@ -115,7 +132,7 @@ describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
     expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe(APPROVAL_POLICY_ASK);
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe(DISABLE_AUTO_APPROVE);
-    expect(env[VIBE_ENV.ENABLED_TOOLS]).toBe('["pi-[0-9]*_pi__*","read_file"]');
+    expect(env[VIBE_ENV.ENABLED_TOOLS]).toBe('["pi_[0-9]*_pi__*","read_file"]');
     // no spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured servers
     // override same-named ACP mcpServers entries whole, so the entry would
     // replace every per-session scope with the default (empty) one

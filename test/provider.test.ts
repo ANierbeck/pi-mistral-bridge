@@ -2061,7 +2061,7 @@ describe('MistralProvider: session_scope debug event', () => {
         ev: 'session_scope',
         acpSessionId: 'sess-1',
         scope: 1,
-        mcpServer: 'pi-1',
+        mcpServer: 'pi_1',
       });
       expect(text).not.toContain('SECRET-PROMPT-TEXT');
     } finally {
@@ -3299,7 +3299,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
     }
   });
 
-  it('each session/new carries its own MCP server name pi-<scope label>; a rebuild gets a new one (ADR-0019)', async () => {
+  it('each session/new carries its own MCP server name pi_<scope label>; a rebuild gets a new one (ADR-0019)', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
     try {
       const first = await collectStream(
@@ -3320,7 +3320,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
         .filter((r) => r.method === 'session/new')
         .map((r) => String(r.params?.mcpServers?.[0]?.name));
       expect(names).toHaveLength(3);
-      for (const name of names) expect(name).toMatch(/^pi-[0-9]+$/);
+      for (const name of names) expect(name).toMatch(/^pi_[0-9]+$/);
       expect(new Set(names).size).toBe(3);
     } finally {
       await h.provider.dispose();

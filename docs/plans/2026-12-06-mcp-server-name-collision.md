@@ -2,10 +2,11 @@
 
 ## Status
 
-in progress — 2026-12-06. Fix "unique server name per session" implemented
-on `feat/listener-per-scope` (Work item D, Proposed ADR-0019); the real-run
-verification (Solution step 5) is open. Blocks a release of `main` after
-PR #38 (see Problem, "Release impact").
+done — 2026-12-06. Fix "unique server name per session" implemented on
+`feat/listener-per-scope` (Work item D, ADR-0019 Accepted); the owner-approved
+real run 7 verified it end-to-end (PASS: both scopes called only their own
+tool, `unauthorizedRequests=0`; docs/research/2026-12-06-two-concurrent-sessions-spike.md).
+Blocks a release of `main` after PR #38 (see Problem, "Release impact").
 Related: ADR-0018 (accepted), plan `2026-12-06-per-session-mcp-scope.md`,
 research `docs/research/2026-12-06-two-concurrent-sessions-spike.md`.
 
@@ -82,9 +83,15 @@ Work in order; every step ends with a stop-and-decide gate.
 
 Implements Open decision 1, first option (Solution steps 3 and 4).
 
-- [x] `sessionMcpServerName(family, label)` → `<family>-<label>`
+> Note 2026-12-06: the first version used hyphenated names (`pi-1`). Vibe
+> normalizes server names in tool display names (`[^A-Za-z0-9_$]` → `_`), so
+> `pi-1` is published as `pi_1_pi__*` and the hyphenated glob never matched
+> (real runs 4 and 6: zero tool calls). Names are now `<family>_<label>`;
+> see ADR-0019 "Update 2026-12-06" and the research doc, "Run 6".
+
+- [x] `sessionMcpServerName(family, label)` → `<family>_<label>`
   (`src/vibe-protocol.ts`); `buildEnabledToolsGlobs(family)` now yields
-  `["<family>-[0-9]*_pi__*", "read_file"]`. The spawn-time server name stays
+  `["<family>_[0-9]*_pi__*", "read_file"]`. The spawn-time server name stays
   the family `pi`.
 - [x] `AcpSession.mcpServerName` holds the session's own name; tool-call
   mapping and the provider-mode permission bridge use it instead of the
@@ -93,19 +100,19 @@ Implements Open decision 1, first option (Solution steps 3 and 4).
   `sessionMcpServerName(bridge.serverName, scope.label)`; the `session_scope`
   debug event carries `mcpServer` (`src/provider.ts`).
 - [x] Red-first unit tests: `test/vibe-protocol.test.ts` (name and glob),
-  `test/acp-client.test.ts` (two sessions `pi-1` / `pi-2` on one process:
+  `test/acp-client.test.ts` (two sessions `pi_1` / `pi_2` on one process:
   mapping and `allow_once` / `reject_once` per session),
-  `test/provider.test.ts` (distinct `pi-<n>` per `session/new`, new name on
+  `test/provider.test.ts` (distinct `pi_<n>` per `session/new`, new name on
   rebuild; `session_scope.mcpServer`).
-- [x] Proposed ADR-0019; `spikes/verify-two-sessions.ts` uses `pi-1` / `pi-2`
+- [x] Proposed ADR-0019; `spikes/verify-two-sessions.ts` uses `pi_1` / `pi_2`
   with spawn family `pi` (not run).
-- [ ] One owner-approved real run (Solution step 5): two sessions `pi-1` /
-  `pi-2` in one process. Budget not yet approved (Open decision 3).
+- [x] One owner-approved real run (Solution step 5): two sessions `pi_1` /
+  `pi_2` in one process — run 7, PASS (2 prompts; research doc, "Run 7").
 
 ## Open decisions
 
 1. **Fix strategy.** Options, recommendation first:
-   - **Unique server name per ACP session** (e.g. `pi-<n>`), gating glob
+   - **Unique server name per ACP session** (e.g. `pi_<n>`), gating glob
      covering all of them. Smallest change, keeps the shared process. Depends
      on Vibe keeping state strictly per name, and run 3 is unexplained, so it
      needs step 1/2 evidence first. The glob must stay as strict as today

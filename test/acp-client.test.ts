@@ -195,7 +195,7 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
       expect(env[VIBE_ENV.ACTIVE_MODEL]).toBe('devstral-small');
       expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
       expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
-      expect(JSON.parse(env[VIBE_ENV.ENABLED_TOOLS])).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
+      expect(JSON.parse(env[VIBE_ENV.ENABLED_TOOLS])).toEqual(['pi_[0-9]*_pi__*', 'read_file']);
       // never a spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured
       // servers override same-named ACP mcpServers entries whole, so
       // the entry would replace every per-session scope with the
@@ -725,17 +725,17 @@ describe('isBridgeToolName (server-scoped, ADR-0006)', () => {
 
 describe('per-session MCP server names on one process (ADR-0019)', () => {
   it('maps and allows a bridge tool only on the session whose own server name it carries', async () => {
-    // both sessions report the SAME tool of server `pi-2`: it is session 2's
-    // bridge tool, but for session 1 (server `pi-1`) a foreign server's tool
+    // both sessions report the SAME tool of server `pi_2`: it is session 2's
+    // bridge tool, but for session 1 (server `pi_1`) a foreign server's tool
     const script: PromptScript = async (params, agent, fake) => {
       const sessionId = params.sessionId;
       await sendUpdate(agent, sessionId, {
         sessionUpdate: 'tool_call',
         toolCallId: `effect-${sessionId}`,
-        title: 'mcp_pi-2.pi__echo',
+        title: 'mcp_pi_2.pi__echo',
         status: 'in_progress',
         rawInput: { text: 'hi' },
-        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_pi-2.pi__echo' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_pi_2.pi__echo' },
       });
       await requestPermission(fake, sessionId, `effect-${sessionId}`);
       await sendUpdate(agent, sessionId, {
@@ -750,11 +750,11 @@ describe('per-session MCP server names on one process (ADR-0019)', () => {
       const proc = await h.pool.get('devstral-small');
       const session1 = await proc.newSession({
         cwd: CWD,
-        mcpServer: { ...MCP_SERVER, name: 'pi-1' },
+        mcpServer: { ...MCP_SERVER, name: 'pi_1' },
       });
       const session2 = await proc.newSession({
         cwd: CWD,
-        mcpServer: { ...MCP_SERVER, name: 'pi-2', url: 'http://127.0.0.1:4712/mcp' },
+        mcpServer: { ...MCP_SERVER, name: 'pi_2', url: 'http://127.0.0.1:4712/mcp' },
       });
       expect(h.spawns).toHaveLength(1); // one process, two sessions
 

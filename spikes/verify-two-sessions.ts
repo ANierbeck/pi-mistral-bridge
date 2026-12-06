@@ -4,8 +4,8 @@
  * 2 prompts on Vibe's default model, no retries).
  *
  * Variant (ADR-0019): unique MCP server name per session, as
- * `sessionMcpServerName('pi', label)` yields them (pi-1 / pi-2), and the
- * shipped gating glob `pi-[0-9]*_pi__*` (start() name = family 'pi');
+ * `sessionMcpServerName('pi', label)` yields them (pi_1 / pi_2), and the
+ * shipped gating glob `pi_[0-9]*_pi__*` (start() name = family 'pi');
  * hypothesis: Vibe keys MCP auth state by server name, so identical names
  * collapse onto one session's server.
  *
@@ -140,12 +140,12 @@ async function main(): Promise<void> {
 
     const sessionA = await proc.newSession({
       cwd,
-      mcpServer: { name: 'pi-1', url: scopeA.url, token: scopeA.token },
+      mcpServer: { name: 'pi_1', url: scopeA.url, token: scopeA.token },
     });
     sessions.push(sessionA);
     const sessionB = await proc.newSession({
       cwd,
-      mcpServer: { name: 'pi-2', url: scopeB.url, token: scopeB.token },
+      mcpServer: { name: 'pi_2', url: scopeB.url, token: scopeB.token },
     });
     sessions.push(sessionB);
 

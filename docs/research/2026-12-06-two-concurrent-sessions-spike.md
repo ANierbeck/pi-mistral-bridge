@@ -93,7 +93,7 @@ and tool names only):
   The MCP groups of the session were **absent from the model's tool catalog**
   for the whole turn.
 
-Hypothesis (from Vibe source, not yet proven): the session opens with
+**REFUTED by run 6 (see "Run 6 and the normalization finding" below).** Earlier hypothesis (from Vibe source, not proven): the session opens with
 `cached_only` MCP discovery. A server without fresh cached descriptors is
 `unavailable` with `mcp_discovery_pending`; discovery runs in the background and,
 per the docstring of `_start_mcp_discovery`, "what is found reaches Core at the
@@ -107,3 +107,62 @@ Files: `vibe/app_server/_unified_harness_backend_adapter.py`
 `mistralai_vibe_local_harness/vibe/_mcp_runtime.py` (`MCP_DISCOVERY_PENDING`,
 `cached_only`). Next test (2 prompts): one session, turn 1 trivial, turn 2 asks
 for the tool — if turn 2 emits a `tool_call`, the hypothesis holds.
+
+## Run 6 and the normalization finding
+
+Run 6 (warmup spike, 2 prompts, 76,267 tokens, one session, turn 1 trivial,
+turn 2 asking for the tool) failed with zero tool calls in **both** turns,
+although `tools_listed` happened before turn 1. The "discovery pending /
+cold cache" hypothesis in the previous section is therefore **refuted**.
+
+Cause (Vibe 3.1.4 source): a tool's display name is
+`_normalize_identifier(f"{server.name}_{remote_name}")`
+(`mistralai_vibe_local_harness/vibe/_mcp_naming.py::_display_names`), mapping
+every character outside `[A-Za-z0-9_$]` to `_`; `VIBE_ENABLED_TOOLS` is
+matched against that normalized name
+(`_mcp_models.py::MCPToolFilter.allows`). Server `pi-1` publishes
+`pi_1_pi__echo_a`; the glob `pi-[0-9]*_pi__*` can never match it, so Vibe
+never offered the session's tools to the model. Fix: name servers
+`<family>_<label>` (underscore survives normalization), ADR-0019.
+
+Still open:
+
+- Run 3 (names `pi1` / `pi2`, glob `pi*_pi__*`) should have matched under
+  this theory and is still unexplained.
+- Run 5 (ungated) is not yet re-verified as truly gate-free.
+
+## Run 7: the underscore fix verified (PASS)
+
+Run 7 (two-session spike with underscore names `pi_1` / `pi_2`, 2 prompts,
+64,887 tokens total, gated via `VIBE_ENABLED_TOOLS`) **passed**:
+`[summary] A received=["echo_a"] B received=["echo_b"]` — each session
+saw and called only its own tool — and `[summary] unauthorizedRequests=0`.
+`[setup] scope ports distinct: true`; both scopes listed their tools
+(`tools_listed count=1`); the bridge saw the per-session
+`mcp_request name=pi__echo_a` / `name=pi__echo_b` calls parked, batched
+and resolved in the right scope (`stopReason=end_turn` in both).
+
+The normalization cause (run 6) and the same-name collision cause
+(runs 1-2, ADR-0018) are now jointly verified end-to-end against real
+vibe-acp 3.1.4: per-session scopes deliver per-session tool calls with
+no cross-scope leakage.
+
+Remaining open questions (documentation-level, no longer blocking):
+
+- Run 3 (`pi1`, broad glob) remains unexplained; superseded by the fix.
+- Run 5 was never re-verified as truly gate-free; irrelevant now that
+  the gated path passes.
+
+## Live-session corroboration (same day, before the fix was committed)
+
+The controller session itself ran against the old build (0.2.0, hyphenated
+server names) and reproduced the symptom end to end: the session's `pi__`
+tools never reached the model, the model fell back to Vibe builtins, and
+the bridge answered those permission requests with `reject_once` as
+designed. The `errors-<pid>.jsonl` anomaly log recorded
+`permission-anomaly` entries (`rejected session/request_permission for
+a non-Pi tool call — ADR-0006 anomaly`) at the exact timestamps of the
+denied calls (2026-12-06 20:02-21:02, five entries). The reject is correct
+behavior (ADR-0006); asking for non-Pi tools at all is only possible
+because the session's MCP tools were never published — the normalization
+bug this branch fixes.
