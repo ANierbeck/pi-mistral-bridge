@@ -1,7 +1,7 @@
 // ADR-0013: bridge errors and warnings go to an always-on, content-free error
 // log file (`errors-<pid>.jsonl`) and errors to Pi's UI — never to stderr.
 
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -264,5 +264,20 @@ describe('static guard: no stderr, stdout or console on the runtime path', () =>
       readFileSync(join(srcDir, file), 'utf8').includes(needle)
     );
     expect(offenders).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('error log file permissions (F6)', () => {
+  it('creates a new log directory 0700 and errors-<pid>.jsonl 0600 even under a permissive umask', () => {
+    const previousUmask = process.umask(0o022);
+    try {
+      const dir = join(tmpDir('perms'), 'logs', 'mistral-bridge');
+      const sink = createFileErrorSink({ dir, pid: PID });
+      sink({ severity: 'warning', category: 'config-unknown-key', message: 'synthetic' });
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dir, errorLogFileName(PID))).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previousUmask);
+    }
   });
 });

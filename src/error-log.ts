@@ -13,6 +13,25 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+/**
+ * Permissions of the bridge's log files and of a log directory the bridge
+ * creates: debug logs hold full prompts and tool I/O (AGENTS.md §15), so
+ * they are owner-only. The mode applies on creation only; a directory or
+ * file that already exists is never chmod-ed (it is not the bridge's).
+ */
+export const LOG_FILE_MODE = 0o600;
+export const LOG_DIR_MODE = 0o700;
+
+/** Creates the log directory (and missing parents) owner-only; an existing one is left untouched. */
+export function ensureLogDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: LOG_DIR_MODE });
+}
+
+/** Appends one line to a log file, creating it owner-only (0600). */
+export function appendLogLine(path: string, line: string): void {
+  appendFileSync(path, `${line}\n`, { mode: LOG_FILE_MODE });
+}
+
 /** Bridge log dir under the home dir, shared by the debug logs and the error log. */
 export const BRIDGE_LOG_DIR_PARTS = ['.pi', 'agent', 'logs', 'mistral-bridge'] as const;
 
@@ -136,8 +155,8 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
         ...(event.counters ? { counters: event.counters } : {}),
         notified,
       };
-      mkdirSync(dir, { recursive: true });
-      appendFileSync(join(dir, errorLogFileName(options.pid)), `${JSON.stringify(record)}\n`);
+      ensureLogDir(dir);
+      appendLogLine(join(dir, errorLogFileName(options.pid)), JSON.stringify(record));
     } catch {
       writeFailures += 1;
     }

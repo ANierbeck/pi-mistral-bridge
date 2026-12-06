@@ -20,6 +20,24 @@ Semantic Versioning.
 
 ### Fixed
 
+- MCP bridge debug log and error answer no longer echo untruncated
+  client-supplied text: a tool name is cut to 100 characters in the log and
+  in the "unknown tool" answer, and `unauthorized` / `authorized` events log
+  only the request path (bounded, no query string) instead of the raw URL.
+- An MCP request body over 4 MiB is still answered `413` without buffering,
+  but a client that keeps sending afterwards is cut off after a one-second
+  grace instead of being drained until Node's request timeout.
+- A crash of the provider's turn loop no longer shows the raw error text to
+  the user: the message names only the error class (content-free,
+  ADR-0013).
+- Debug log files (`mcp-bridge-<pid>.jsonl`, `vibe-acp-*.jsonl`) and
+  `errors-<pid>.jsonl` are created with mode `0600`, and a log directory the
+  bridge creates with `0700` (they can hold full prompts and tool I/O). Files
+  and directories that already exist keep their mode.
+- Provider mode closes the idle default-scope listener right after the
+  bridge starts: that scope is never handed to Vibe (only its name feeds the
+  tool allowlist), so one loopback port less stays open per provider
+  (ADR-0018 decision 5 unchanged).
 - Provider-mode ACP sessions get unique MCP server names (`<server>_<n>`):
   Vibe keeps MCP auth state per name, so a second session with the same
   name made the first session's tool calls fail silently (ADR-0019).
@@ -41,6 +59,13 @@ Semantic Versioning.
   an empty Pi tool list in a session that had tools is recorded
   content-free as a warning in the error log (no UI notification)
   (ADR-0013).
+
+### Security notes
+
+- The `callId` in the bridge debug log is a plain SHA-256 over turn, tool
+  name and tool arguments. It is **not a secret**: for low-entropy arguments
+  a guess can be confirmed offline. Hashing is unchanged; the debug log is
+  owner-only (see above) and documented as sensitive.
 
 ## 0.2.0 - 2026-12-04
 

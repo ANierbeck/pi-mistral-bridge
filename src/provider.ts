@@ -37,7 +37,6 @@
  * - A quota failure is reported to Pi through the `onResponse` stream option
  *   (status 429, empty headers, bounded wait) before the terminal error event.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import {
@@ -72,7 +71,14 @@ import {
   type SpawnChildFn,
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
-import { errorNameOf, resolveErrorSink, type ErrorEvent, type ErrorSink } from './error-log.ts';
+import {
+  appendLogLine,
+  ensureLogDir,
+  errorNameOf,
+  resolveErrorSink,
+  type ErrorEvent,
+  type ErrorSink,
+} from './error-log.ts';
 import {
   createMcpBridge,
   type BridgeScope,
@@ -411,8 +417,9 @@ export class MistralProvider {
     const logDir = this.options.logDir ?? defaultDebugLogDir();
     const logger = config.debug
       ? (line: string): void => {
-          mkdirSync(logDir, { recursive: true });
-          appendFileSync(join(logDir, debugLogFileName('mcp-bridge')), `${line}\n`);
+          // owner-only: the bridge debug log is as sensitive as the ACP log
+          ensureLogDir(logDir);
+          appendLogLine(join(logDir, debugLogFileName('mcp-bridge')), line);
         }
       : undefined;
     this.debugLogger = logger;
@@ -422,6 +429,10 @@ export class MistralProvider {
       ...this.options.bridgeOptions,
       logger,
     });
+    // The default scope is never handed to Vibe in provider mode (only its
+    // name and token are used below, for the allowlist glob and log
+    // redaction): close its idle listener right away (ADR-0018).
+    await this.bridge.closeDefaultScope();
     // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
       vibeAcpPath: config.vibeAcpPath,
@@ -809,7 +820,9 @@ export class MistralProvider {
       const turn = live.current;
       if (!turn.ended) {
         turn.message.stopReason = 'error';
-        turn.message.errorMessage = String(error);
+        // content-free: never the raw error text (ADR-0013); the detail
+        // stays out of every user-visible surface
+        turn.message.errorMessage = `Mistral bridge internal error (${errorNameOf(error)}) — see the error log`;
         turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
         turn.stream.end();
         turn.ended = true;
