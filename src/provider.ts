@@ -37,7 +37,6 @@
  * - A quota failure is reported to Pi through the `onResponse` stream option
  *   (status 429, empty headers, bounded wait) before the terminal error event.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import {
@@ -72,7 +71,14 @@ import {
   type SpawnChildFn,
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
-import { errorNameOf, resolveErrorSink, type ErrorEvent, type ErrorSink } from './error-log.ts';
+import {
+  appendLogLine,
+  ensureLogDir,
+  errorNameOf,
+  resolveErrorSink,
+  type ErrorEvent,
+  type ErrorSink,
+} from './error-log.ts';
 import {
   createMcpBridge,
   type BridgeScope,
@@ -306,6 +312,8 @@ export class MistralProvider {
    * so a racing second `ensureResources` can never leak a second bridge/pool.
    */
   private resourcesPromise: Promise<void> | null = null;
+  /** Bumped by every disposeResources(): a creation in flight compares it to detect that it went stale. */
+  private resourcesGeneration = 0;
   private readonly live = new Map<string, LiveTurn>();
   /**
    * ACP session id → that session's MCP scope (ADR-0018). A scope is closed
@@ -371,9 +379,7 @@ export class MistralProvider {
 
   // ------------------------------------------------------------ resources
 
-  private bridgeServer(): BridgeMcpServer {
-    const bridge = this.bridge;
-    if (!bridge) throw new Error('internal error: bridge not created');
+  private bridgeServer(bridge: McpBridge): BridgeMcpServer {
     return { name: bridge.serverName, url: bridge.url, token: bridge.token };
   }
 
@@ -411,17 +417,44 @@ export class MistralProvider {
     const logDir = this.options.logDir ?? defaultDebugLogDir();
     const logger = config.debug
       ? (line: string): void => {
-          mkdirSync(logDir, { recursive: true });
-          appendFileSync(join(logDir, debugLogFileName('mcp-bridge')), `${line}\n`);
+          // owner-only: the bridge debug log is as sensitive as the ACP log
+          ensureLogDir(logDir);
+          appendLogLine(join(logDir, debugLogFileName('mcp-bridge')), line);
         }
       : undefined;
     this.debugLogger = logger;
     const createBridge = this.options.createBridge ?? createMcpBridge;
-    this.bridge = await createBridge({
+    // openSession()/dispose() may reset the resources while this creation
+    // awaits: the bridge stays in a local until the creation is known to be
+    // current, and a stale run closes it instead of installing anything
+    const generation = this.resourcesGeneration;
+    const failIfStale = async (bridge: McpBridge): Promise<void> => {
+      if (generation === this.resourcesGeneration) return;
+      await bridge.close().catch(() => {});
+      throw new AcpClientError(
+        'protocol',
+        this.disposed
+          ? 'MistralProvider is disposed'
+          : 'MistralProvider resources were reset during startup'
+      );
+    };
+    const bridge = await createBridge({
       toolPreTimeoutMs: config.toolPreTimeoutMs,
       ...this.options.bridgeOptions,
       logger,
     });
+    await failIfStale(bridge);
+    // The default scope is never handed to Vibe in provider mode (only its
+    // name and token are used below, for the allowlist glob and log
+    // redaction): close its idle listener right away (ADR-0018).
+    try {
+      await bridge.closeDefaultScope();
+    } catch (error) {
+      await bridge.close().catch(() => {});
+      throw error;
+    }
+    await failIfStale(bridge);
+    this.bridge = bridge;
     // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
       vibeAcpPath: config.vibeAcpPath,
@@ -431,7 +464,7 @@ export class MistralProvider {
       // only the server NAME is used here (VIBE_ENABLED_TOOLS allowlist,
       // ADR-0007); the server itself travels only through each
       // session/new's own scope (ADR-0018), never through the child env
-      mcpServer: this.bridgeServer(),
+      mcpServer: this.bridgeServer(bridge),
       // ADR-0014: provider-mode read allowlist from the merged config
       providerReadAllowlist: {
         allowed: config.providerAllowedReadPaths,
@@ -457,6 +490,7 @@ export class MistralProvider {
     this.pool = null;
     this.bridge = null;
     this.resourcesPromise = null;
+    this.resourcesGeneration += 1;
     // bridge.close() answers every scope's parked calls (ADR-0018)
     this.scopes.clear();
     if (pool) await pool.dispose().catch(() => {});
@@ -809,7 +843,9 @@ export class MistralProvider {
       const turn = live.current;
       if (!turn.ended) {
         turn.message.stopReason = 'error';
-        turn.message.errorMessage = String(error);
+        // content-free: never the raw error text (ADR-0013); the detail
+        // stays out of every user-visible surface
+        turn.message.errorMessage = `Mistral bridge internal error (${errorNameOf(error)}) — see the error log`;
         turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
         turn.stream.end();
         turn.ended = true;

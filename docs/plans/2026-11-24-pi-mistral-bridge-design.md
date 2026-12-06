@@ -92,7 +92,7 @@ calls are parked → abort open prompt, mark dirty.
 | `askVibe.enabled` | `true` | register the AskVibe tool |
 | `askVibe.defaultMode` | `ask` | `ask` / `plan` / `edit` |
 | `askVibe.autoApprove` | `false` | approve Vibe permissions without UI |
-| `debug` | `false` | JSON-RPC log under `~/.pi/agent/logs/mistral-bridge/` |
+| `debug` | `false` | JSON-RPC log under `~/.pi/agent/logs/mistral-bridge/` (files `0600`, new directories `0700`) |
 
 Update (2026-12-06, extended 2026-12-07): the project file cannot set
 security-sensitive keys (`vibeAcpPath`, `providerAllowedReadPaths`,

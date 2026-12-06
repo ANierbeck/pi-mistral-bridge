@@ -64,7 +64,8 @@ export const DEFAULT_MCP_SERVER_NAME = 'pi';
 /**
  * Hard cap on the HTTP request body (4 MiB). Authorization is checked before
  * the body is read, and a body over the cap is answered 413 while the rest is
- * drained and discarded, never buffered (AGENTS.md §15).
+ * drained and discarded, never buffered, for at most
+ * {@link OVERSIZE_DRAIN_GRACE_MS} (AGENTS.md §15).
  */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 /**
@@ -72,6 +73,12 @@ export const MAX_BODY_BYTES = 4 * 1024 * 1024;
  * remaining connections are destroyed (AGENTS.md §15).
  */
 export const SCOPE_CLOSE_GRACE_MS = 1_000;
+/**
+ * After an oversized request was answered 413, a client that keeps sending
+ * gets this long to finish the body; then the request (and its connection)
+ * is destroyed instead of being drained until Node's `requestTimeout`.
+ */
+export const OVERSIZE_DRAIN_GRACE_MS = 1_000;
 /** Interval at which a closing listener drops connections that became idle. */
 const IDLE_SWEEP_MS = 25;
 
@@ -189,6 +196,16 @@ export interface McpBridge {
    */
   openScope(): Promise<BridgeScope>;
   /**
+   * Closes only the default scope (its listener, parked calls and token),
+   * keeping every other scope and the bridge serving. Provider mode never
+   * hands the default scope to Vibe (sessions get their own scopes,
+   * ADR-0018; only the server name feeds the tool allowlist), so its
+   * listener would sit idle for the provider's lifetime. Resolves when the
+   * listener is closed; idempotent; never rejects. `url` / `token` stay
+   * readable (the token stays redacted from logs).
+   */
+  closeDefaultScope(): Promise<void>;
+  /**
    * Answers all parked calls of every scope (default included) with an error
    * result and closes every listener, including shutdowns that earlier
    * `scope.close()` calls started. Idempotent.
@@ -265,6 +282,31 @@ function loggedName(value: unknown): string | null {
 }
 
 /**
+ * The request target as it may appear in a log line: the path only and
+ * bounded, because the client chooses it. A query string could carry a
+ * secret, and an absolute-form target (`http://user:pw@host/path`) carries an
+ * authority with possible userinfo: that is parsed away, never logged. A
+ * target that is neither origin-form nor a parsable http(s) URL logs null.
+ */
+function loggedPath(url: string | undefined): string | null {
+  if (url === undefined) return null;
+  let path: string;
+  if (url.startsWith('/')) {
+    const query = url.indexOf('?');
+    path = query === -1 ? url : url.slice(0, query);
+  } else {
+    try {
+      const parsed = new URL(url, 'http://placeholder');
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      path = parsed.pathname;
+    } catch {
+      return null;
+    }
+  }
+  return path.slice(0, MAX_LOGGED_NAME_LENGTH);
+}
+
+/**
  * Content-free summary of a parsed JSON-RPC body for the debug log: the method
  * (an array for a batch, null when not parsable) and, for a single
  * `tools/call`, the tool name. Never arguments, ids or results.
@@ -282,7 +324,14 @@ function describeRpc(body: unknown): { rpc: string | (string | null)[] | null; n
   return { rpc };
 }
 
-/** Deterministic de-dup id: per-turn scope + tool name + canonical args (ADR-0006). */
+/**
+ * Deterministic de-dup id: per-turn scope + tool name + canonical args
+ * (ADR-0006). The id is logged (`parked`, `batch`, ...) and is a plain SHA-256
+ * of the arguments, NOT a keyed hash and NOT a secret: for low-entropy
+ * arguments anyone holding the debug log could confirm a guess offline. It is
+ * content-free only in the sense that it does not reveal the arguments
+ * directly (ADR-0013); the debug log stays owner-only (0600) for that reason.
+ */
 function computeCallId(turn: number, piToolName: string, args: unknown): string {
   const payload = `v1|turn=${turn}|tool=${piToolName}|args=${canonicalJson(args)}`;
   return createHash('sha256').update(payload, 'utf8').digest('hex');
@@ -407,6 +456,8 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     args: unknown
   ): Promise<CallToolResult> {
     const toolName = typeof name === 'string' ? name : '';
+    // client-supplied: bounded wherever it is logged or echoed back
+    const boundedName = toolName.slice(0, MAX_LOGGED_NAME_LENGTH);
     const piToolName = toolName.startsWith(PI_TOOL_PREFIX)
       ? toolName.slice(PI_TOOL_PREFIX.length)
       : '';
@@ -415,24 +466,26 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       // instead of parking it forever (closeScopeState only releases calls
       // parked before the close; the batch timer drops closed-scope batches
       // without answering — Sourcery #3)
-      log('call_on_closed_scope', { scope: state.label, name: toolName || null });
+      log('call_on_closed_scope', { scope: state.label, name: boundedName || null });
       return Promise.resolve(textResult(CLOSED_SCOPE_MESSAGE, true));
     }
     if (!piToolName || !state.tools.some((tool) => tool.name === piToolName)) {
-      log('unknown_tool', { scope: state.label, name: toolName || null });
+      log('unknown_tool', { scope: state.label, name: boundedName || null });
       return Promise.resolve(
         textResult(
-          `Unknown tool ${JSON.stringify(toolName)} — not among the Pi session's current tools`,
+          `Unknown tool ${JSON.stringify(boundedName)} — not among the Pi session's current tools`,
           true
         )
       );
     }
     const callId = computeCallId(state.turn, piToolName, args);
+    // a registered Pi tool name is unbounded too: bounded wherever it is logged
+    const loggedPiToolName = loggedName(piToolName);
 
     const existing = state.pending.get(callId);
     if (existing) {
       // identical repeat while parked: joins the same parked call (ADR-0006)
-      log('duplicate_joined', { scope: state.label, callId, piToolName });
+      log('duplicate_joined', { scope: state.label, callId, piToolName: loggedPiToolName });
       return new Promise<CallToolResult>((resolve) => {
         existing.resolvers.push(resolve);
       });
@@ -440,11 +493,11 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     const cached = state.resolvedCache.get(callId);
     if (cached) {
       // identical repeat after resolution within the same turn: cached result
-      log('cached_result', { scope: state.label, callId, piToolName });
+      log('cached_result', { scope: state.label, callId, piToolName: loggedPiToolName });
       return Promise.resolve(cached);
     }
 
-    log('parked', { scope: state.label, callId, piToolName, turn: state.turn });
+    log('parked', { scope: state.label, callId, piToolName: loggedPiToolName, turn: state.turn });
     return new Promise<CallToolResult>((resolve) => {
       const call: PendingCall = {
         callId,
@@ -455,7 +508,12 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         timer: setTimeout(() => {
           // pre-emptive timeout: Vibe enforces a hard 60 s per-turn budget, so
           // the bridge answers itself at toolPreTimeoutMs (ADR-0006)
-          log('timeout', { scope: state.label, callId, piToolName, toolPreTimeoutMs });
+          log('timeout', {
+            scope: state.label,
+            callId,
+            piToolName: loggedPiToolName,
+            toolPreTimeoutMs,
+          });
           finishCall(
             state,
             call,
@@ -476,7 +534,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       log('released_parked', {
         scope: state.label,
         callId: call.callId,
-        piToolName: call.piToolName,
+        piToolName: loggedName(call.piToolName),
         reason,
       });
       finishCall(state, call, textResult(reason, true));
@@ -505,7 +563,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       log('closed_with_parked_call', {
         scope: state.label,
         callId: call.callId,
-        piToolName: call.piToolName,
+        piToolName: loggedName(call.piToolName),
       });
       finishCall(state, call, textResult(CLOSED_WITH_PARKED_MESSAGE, true));
     }
@@ -578,7 +636,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
           log('resolved', {
             scope: state.label,
             callId: call.callId,
-            piToolName: call.piToolName,
+            piToolName: loggedName(call.piToolName),
             isError: result.isError ?? false,
           });
           finishCall(state, call, {
@@ -727,7 +785,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         scope: scope.label,
         reason,
         method: req.method,
-        url: req.url,
+        url: loggedPath(req.url),
         count: stats.unauthorizedRequests,
       });
       res.writeHead(401, { 'content-type': 'application/json' });
@@ -737,7 +795,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     // Content-free observable signal that auth passed, logged BEFORE the
     // body is read (ADR-0013: no prompts, tool args or payloads here) so the
     // close-race tests can wait for it instead of sleeping a fixed time.
-    log('authorized', { scope: scope.label, method: req.method, url: req.url });
+    log('authorized', { scope: scope.label, method: req.method, url: loggedPath(req.url) });
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST' });
       res.end();
@@ -745,25 +803,37 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     }
 
     // Body read under a hard cap: past MAX_BODY_BYTES the request is answered
-    // 413 and the remaining chunks are drained without buffering.
+    // 413 and the remaining chunks are drained without buffering, but only
+    // for OVERSIZE_DRAIN_GRACE_MS: a client that keeps sending is then cut
+    // off instead of being drained until Node's requestTimeout. The grace
+    // lets a fast client finish its body and read the 413 reliably.
     const chunks: Buffer[] = [];
     let size = 0;
     let tooLarge = false;
-    for await (const chunk of req) {
-      if (tooLarge) continue; // drain and discard, never buffer
-      size += (chunk as Buffer).length;
-      if (size > MAX_BODY_BYTES) {
-        tooLarge = true;
-        chunks.length = 0;
-        log('body_too_large', { scope: scope.label, size, max: MAX_BODY_BYTES });
-        // no connection:close — the client may still be writing the body;
-        // the remaining chunks are drained below and the response is read
-        // reliably once the request completes
-        res.writeHead(413, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: `request body exceeds ${MAX_BODY_BYTES} bytes` }));
-        continue;
+    let drainTimer: NodeJS.Timeout | undefined;
+    try {
+      for await (const chunk of req) {
+        if (tooLarge) continue; // drain and discard, never buffer
+        size += (chunk as Buffer).length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          chunks.length = 0;
+          log('body_too_large', { scope: scope.label, size, max: MAX_BODY_BYTES });
+          // no `Connection: close`: Node would then drop the socket at once and
+          // a client that is still writing could lose the 413 to a reset
+          // (measured: flaky EPIPE); the grace timer bounds the drain instead
+          res.writeHead(413, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: `request body exceeds ${MAX_BODY_BYTES} bytes` }));
+          drainTimer = setTimeout(() => req.destroy(), OVERSIZE_DRAIN_GRACE_MS);
+          continue;
+        }
+        chunks.push(chunk as Buffer);
       }
-      chunks.push(chunk as Buffer);
+    } catch (error) {
+      // the grace timer destroyed the request while it was still draining
+      if (!tooLarge) throw error;
+    } finally {
+      clearTimeout(drainTimer);
     }
     if (tooLarge) return;
     const raw = Buffer.concat(chunks).toString('utf8');
@@ -818,6 +888,9 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     },
     openScope(): Promise<BridgeScope> {
       return openScopeTracked([]);
+    },
+    closeDefaultScope(): Promise<void> {
+      return defaultScope.close();
     },
     releaseParked(reason: string): void {
       defaultScope.releaseParked(reason);

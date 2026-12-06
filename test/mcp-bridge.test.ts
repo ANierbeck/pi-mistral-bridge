@@ -214,36 +214,34 @@ describe('createMcpBridge', () => {
     expect(lines.some((l) => l.includes('unauthorized'))).toBe(true);
   });
 
-  it('checks Authorization BEFORE reading the body: an unauthorized oversized body gets 401 without being consumed', async () => {
+  it('checks Authorization BEFORE reading the body: an unauthorized request is answered 401 while its body is still incomplete', async () => {
     const lines: string[] = [];
     const bridge = await makeBridge({}, lines);
-    const total = 5 * 1024 * 1024; // over the 4 MiB cap
-    let pulled = 0;
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        const n = Math.min(64 * 1024, total - pulled);
-        pulled += n;
-        controller.enqueue(new Uint8Array(n));
-        if (pulled >= total) controller.close();
-      },
+    // Raw socket: the headers announce a body, but NOT ONE body byte is sent
+    // until the answer arrived. A server that read the body (even only a first
+    // chunk) before checking the token could never answer, so the wait below
+    // times out; the test depends on the ordering, not on socket buffering.
+    const socket = netConnect(Number(new URL(bridge.url).port), '127.0.0.1');
+    socket.on('error', () => {});
+    let received = '';
+    socket.on('data', (chunk: Buffer) => {
+      received += chunk.toString('latin1');
     });
-    const res = await fetch(bridge.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        authorization: 'Bearer wrong-token',
-      },
-      body,
-      duplex: 'half',
-    } as unknown as RequestInit);
-    expect(res.status).toBe(401); // not 413: the cap is only reached after auth
-    await res.text();
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    const bodyText = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+    socket.write(
+      'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong-token\r\n' +
+        'Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n' +
+        `Content-Length: ${bodyText.length}\r\n\r\n`
+    );
+    await vi.waitFor(() => expect(received).toContain('401'), { timeout: 2_000 }); // body still unsent
+    socket.end(bodyText); // only now does the body source release its bytes
+    socket.destroy();
     expect(bridge.stats.unauthorizedRequests).toBe(1);
     expect(lines.some((l) => l.includes('"ev":"unauthorized"'))).toBe(true);
-    // the server answered before consuming the body (auth checked first):
-    // the stream was pulled far less than the full 5 MiB
-    expect(pulled).toBeLessThan(total);
+    // the body was never handed to the MCP layer (no request event, no 413)
+    expect(lines.some((l) => l.includes('"ev":"mcp_request"'))).toBe(false);
+    expect(lines.some((l) => l.includes('"ev":"body_too_large"'))).toBe(false);
   });
 
   it('answers 413 for an authorized body over 4 MiB without buffering it, and accepts one just under the cap', async () => {
@@ -286,6 +284,147 @@ describe('createMcpBridge', () => {
     const text = await res.text();
     expect(text).toContain('did not finish within'); // pre-timeout answered the parked call
   }, 15_000);
+
+  it('cuts off an authorized client that keeps sending past the cap: 413, then the socket is destroyed after the grace instead of draining forever (F4)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const socket = netConnect(Number(new URL(bridge.url).port), '127.0.0.1');
+    socket.on('error', () => {}); // the bridge destroys the socket while we are still writing
+    let received = '';
+    socket.on('data', (chunk: Buffer) => {
+      received += chunk.toString('latin1');
+    });
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    // promises 100 MiB, sends only a little over the cap and then stalls: the
+    // body never completes, so only the bridge can end this exchange
+    socket.write(
+      'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n' +
+        `Authorization: Bearer ${bridge.token}\r\n` +
+        'Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n' +
+        `Content-Length: ${100 * 1024 * 1024}\r\n\r\n`
+    );
+    socket.write(Buffer.alloc(MAX_BODY_BYTES + 1024 * 1024));
+    await vi.waitFor(() => expect(received).toContain('413'), { timeout: 3_000 });
+    // far below Node's requestTimeout (5 min); the bridge's own grace is
+    // OVERSIZE_DRAIN_GRACE_MS (1 s), measured from the 413
+    const outcome = await Promise.race([
+      closed.then(() => 'closed'),
+      sleep(4_000).then(() => 'still open'),
+    ]);
+    socket.destroy();
+    expect(outcome).toBe('closed');
+    expect(lines.some((l) => l.includes('"ev":"body_too_large"'))).toBe(true);
+  }, 15_000);
+
+  it('bounds a client-supplied tool name in the debug log and in the error answer (F2)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const longName = `pi__${'n'.repeat(5_000)}`;
+    const res = await rawPost(
+      bridge.url,
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: longName, arguments: {} },
+      },
+      { authorization: `Bearer ${bridge.token}` }
+    );
+    const answer = await res.text();
+    expect(answer).toContain('Unknown tool');
+    // exactly the 100-char prefix is echoed (JSON-quoted), never anything longer
+    const dataLine = answer.split('\n').find((line) => line.startsWith('data: '));
+    const echoed = (
+      JSON.parse(String(dataLine).slice('data: '.length)) as {
+        result: { content: { text: string }[] };
+      }
+    ).result.content[0].text;
+    expect(echoed).toContain(`Unknown tool ${JSON.stringify(longName.slice(0, 100))} `);
+    expect(echoed).not.toContain('n'.repeat(97));
+    const entries = eventsOf(lines, 'unknown_tool');
+    expect(entries).toHaveLength(1);
+    expect(String(entries[0].name).length).toBeLessThanOrEqual(100);
+    for (const line of lines) expect(line.length).toBeLessThan(2_000);
+  });
+
+  it('logs only a bounded, query-free request path for unauthorized and authorized requests (F2)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const hostile = `${bridge.url}/${'p'.repeat(5_000)}?secret=hunter2`;
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    await (await rawPost(hostile, ping)).text(); // 401
+    await (await rawPost(hostile, ping, { authorization: `Bearer ${bridge.token}` })).text();
+    const urls = [...eventsOf(lines, 'unauthorized'), ...eventsOf(lines, 'authorized')].map(
+      (entry) => String(entry.url)
+    );
+    expect(urls).toHaveLength(2);
+    for (const url of urls) {
+      expect(url.length).toBeLessThanOrEqual(100);
+      expect(url.startsWith('/mcp/')).toBe(true);
+    }
+    for (const line of lines) expect(line).not.toContain('hunter2');
+  });
+
+  it('logs no userinfo or host of an absolute-form request target, only a bounded path (S2)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const port = Number(new URL(bridge.url).port);
+    const sendRaw = (target: string, authorized: boolean): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const socket = netConnect(port, '127.0.0.1');
+        let received = '';
+        socket.on('data', (chunk: Buffer) => {
+          received += chunk.toString('latin1');
+        });
+        socket.once('error', reject);
+        socket.once('close', () => resolve(received));
+        socket.once('connect', () => {
+          socket.write(
+            `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n` +
+              (authorized ? `Authorization: Bearer ${bridge.token}\r\n` : '') +
+              '\r\n'
+          );
+        });
+      });
+    const absolute = 'http://user:pw-s3cret@host.invalid:81/mcp/deep?x=hunter2#frag';
+    expect(await sendRaw(absolute, false)).toContain('401');
+    await sendRaw(absolute, true);
+    const urls = [...eventsOf(lines, 'unauthorized'), ...eventsOf(lines, 'authorized')];
+    expect(urls).toHaveLength(2);
+    for (const entry of urls) {
+      expect(entry.url).toBe('/mcp/deep');
+    }
+    for (const line of lines) {
+      expect(line).not.toContain('pw-s3cret');
+      expect(line).not.toContain('user');
+      expect(line).not.toContain('host.invalid');
+      expect(line).not.toContain('hunter2');
+    }
+  });
+
+  it('bounds the Pi tool name in accepted-call events (S4)', async () => {
+    const lines: string[] = [];
+    const longTool = 'q'.repeat(150);
+    const bridge = await makeBridge(
+      {
+        tools: [{ name: longTool, description: 'long name', parameters: { type: 'object' } }],
+      },
+      lines
+    );
+    const batches = recordBatches(bridge);
+    const client = await connect(bridge);
+    const pending = client.callTool({ name: `pi__${longTool}`, arguments: {} });
+    await waitFor(() => batches.length === 1, 'batch');
+    bridge.deliverResults([
+      { callId: batches[0][0].callId, content: [{ type: 'text', text: 'ok' }] },
+    ]);
+    await pending;
+    const parked = eventsOf(lines, 'parked');
+    expect(parked).toHaveLength(1);
+    expect(String(parked[0].piToolName)).toBe(longTool.slice(0, 100));
+    for (const line of lines) expect(line).not.toContain('q'.repeat(101));
+  });
 
   it('lists the current Pi tools as pi__<name> with their JSON schemas and mirrors setTools', async () => {
     const bridge = await makeBridge();
@@ -724,7 +863,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     expect(textOf(await pending)).toBe('right scope');
   });
 
-  it("answers 401 for an unknown token and for another scope's token, and a closed scope's port refuses connections, while other scopes keep working", async () => {
+  it("answers 401 for an unknown token on a scope's listener, and a closed scope's port refuses connections, while other scopes keep working (cross-scope tokens: next test)", async () => {
     const bridge = await makeBridge();
     const scopeA = await bridge.openScope();
     const scopeB = await bridge.openScope();
@@ -783,6 +922,20 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     await expectConnectionRefused(scopeA.url);
     expect((await (await connect(scopeB)).listTools()).tools).toHaveLength(2);
     expect((await (await connect(bridge)).listTools()).tools).toHaveLength(2);
+  });
+
+  it('closeDefaultScope() closes only the default listener: its port refuses connections, other scopes keep serving, close() still resolves (F8)', async () => {
+    const bridge = await makeBridge();
+    const scope = await bridge.openScope();
+    scope.setTools(TOOLS);
+
+    await bridge.closeDefaultScope();
+    await bridge.closeDefaultScope(); // idempotent
+    await expectConnectionRefused(bridge.url);
+
+    expect((await (await connect(scope)).listTools()).tools).toHaveLength(2);
+    await bridge.close();
+    await expectConnectionRefused(scope.url);
   });
 
   it('refuses connections on every port after bridge.close(), default scope included', async () => {
@@ -1053,16 +1206,31 @@ describe('content-free MCP request logging per scope', () => {
     const { connect: netConnect } = await import('node:net');
     const socket = netConnect(port, '127.0.0.1');
     await new Promise<void>((resolve) => socket.once('connect', resolve));
-    socket.write(
-      `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${scope.token}\r\n`
+    await new Promise<void>((resolve) =>
+      socket.write(
+        `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${scope.token}\r\n`,
+        () => resolve()
+      )
     );
-    await sleep(30);
+    // Barrier: a complete authorized request on ANOTHER connection is
+    // answered only after the server handled the bytes that arrived before
+    // it, so the partial request above is registered as in flight. Observed
+    // through the response and the authorized event, not a fixed sleep.
+    const probe = await rawPost(
+      scope.url,
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { authorization: `Bearer ${scope.token}` }
+    );
+    await probe.text();
+    expect(eventsOf(lines, 'authorized')).toHaveLength(1);
+
     const closing = scope.close();
-    await sleep(30);
+    await vi.waitFor(() => expect(eventsOf(lines, 'scope_closed')).toHaveLength(1));
     socket.write('Content-Length: 0\r\n\r\n');
-    await sleep(50);
+    await vi.waitFor(() =>
+      expect(eventsOf(lines, 'unauthorized').map((entry) => entry.reason)).toEqual(['closed'])
+    );
     socket.destroy();
     await closing;
-    expect(eventsOf(lines, 'unauthorized').map((entry) => entry.reason)).toEqual(['closed']);
   });
 });
