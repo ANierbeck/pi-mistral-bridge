@@ -46,12 +46,16 @@ Semantic Versioning.
 
 - The project config file (`.pi/mistral-bridge.json`) can no longer set
   security-sensitive keys: `vibeAcpPath` (spawned as a program),
-  `providerAllowedReadPaths` (widens provider-mode file reads) and
-  `askVibe.autoApprove` (auto-approves Vibe permission requests) are
+  `providerAllowedReadPaths` (widens provider-mode file reads),
+  `askVibe.autoApprove` (auto-approves Vibe permission requests) and `debug`
+  (persists full prompts and tool I/O under the home directory) are
   honoured only from the global config file. A sensitive key in the project
-  file is ignored and recorded as a warning in the error log (new category
-  `config-project-key-ignored`), naming the key and the project file path,
-  never the value (ADR-0020).
+  file is ignored and recorded as a warning in the error log only (new
+  category `config-project-key-ignored`, not shown in the UI), naming the
+  key and the project file path, never the value. The message puts the key
+  first so the 200-character log limit cannot cut it off (ADR-0020,
+  ADR-0021). Users who set `debug` per project must move it to the global
+  file.
 
 ## 0.2.0 - 2026-12-04
 

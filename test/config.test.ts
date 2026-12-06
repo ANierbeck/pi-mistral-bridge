@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BridgeConfig } from '../src/config.ts';
 import type { ErrorEvent } from '../src/error-log.ts';
+import { MAX_ERROR_MESSAGE_LENGTH, sanitiseMessage } from '../src/error-log.ts';
 import {
   DEFAULT_ABORT_WATCHDOG_MS,
   DEFAULT_DISCOVERY_TIMEOUT_MS,
@@ -569,14 +570,80 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
     expect(warnings[0]).not.toContain('/tmp/fixture-project-vibe-acp');
   });
 
+  it('ignores debug from the project file (it persists prompts and tool I/O under the home dir): default stays, warning names key and file path', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ debug: true }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"debug"');
+    expect(warnings[0]).toContain(projectPath);
+  });
+
+  it('ignores a wrong-typed debug in the project file before validation (warning, no throw)', () => {
+    const { home, cwd } = makeSandbox();
+    writeProject(cwd, JSON.stringify({ debug: 'yes' }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('yes');
+  });
+
+  it('keeps debug: true from the global file when the project file sets debug: false', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ debug: true }));
+    writeProject(cwd, JSON.stringify({ debug: false }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"debug"');
+  });
+
+  it('puts the key first and the project file path last in the warning message', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ vibeAcpPath: '/tmp/fixture-vibe-acp' }));
+    const warnings: string[] = [];
+    load(cwd, home, warnings);
+    expect(warnings).toEqual([
+      `project config key "vibeAcpPath" ignored (global-only, ADR-0020): ${projectPath}`,
+    ]);
+  });
+
+  it('keeps the key in the recorded (sanitised) message when the project path is 150 characters long', () => {
+    // Guaranteed: the key and the fixed prefix always survive the 200-character
+    // limit; the path is kept as far as the limit allows (a prefix of it).
+    const { root, home } = makeSandbox();
+    const longDir = 'p'.repeat(150);
+    const cwd = join(root, longDir);
+    mkdirSync(cwd, { recursive: true });
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    expect(projectPath.length).toBeGreaterThan(150);
+    writeProject(cwd, JSON.stringify({ askVibe: { autoApprove: true } }));
+    const events: ErrorEvent[] = [];
+    loadConfig(cwd, { home, env: {}, onWarn: (event) => events.push(event) });
+    expect(events).toHaveLength(1);
+    const recorded = sanitiseMessage(events[0].message);
+    expect(recorded.length).toBeLessThanOrEqual(MAX_ERROR_MESSAGE_LENGTH);
+    expect(recorded).toContain('"askVibe.autoApprove"');
+    const prefix = 'project config key "askVibe.autoApprove" ignored (global-only, ADR-0020): ';
+    expect(recorded.startsWith(prefix)).toBe(true);
+    const keptPath = recorded.slice(prefix.length);
+    expect(keptPath.length).toBeGreaterThan(0);
+    expect(projectPath.startsWith(keptPath)).toBe(true);
+  });
+
   it('still lets non-sensitive keys in the project file override the global file', () => {
     const { home, cwd } = makeSandbox();
-    writeGlobal(home, JSON.stringify({ providerName: 'global-name', debug: false }));
+    writeGlobal(home, JSON.stringify({ providerName: 'global-name' }));
     writeProject(
       cwd,
       JSON.stringify({
         providerName: 'project-name',
-        debug: true,
         toolPreTimeoutMs: 30_000,
         askVibe: { enabled: false, defaultMode: 'plan' },
       })
@@ -584,7 +651,6 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
     const warnings: string[] = [];
     const config = load(cwd, home, warnings);
     expect(config.providerName).toBe('project-name');
-    expect(config.debug).toBe(true);
     expect(config.toolPreTimeoutMs).toBe(30_000);
     expect(config.askVibe.enabled).toBe(false);
     expect(config.askVibe.defaultMode).toBe('plan');

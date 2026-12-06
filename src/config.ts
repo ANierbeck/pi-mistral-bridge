@@ -358,25 +358,30 @@ const MAX_REPORTED_KEY_LENGTH = 40;
 type ConfigLayer = 'global' | 'project';
 
 /**
- * ADR-0020: security-sensitive keys, honoured only from the global config
- * file. Each can execute code (`vibeAcpPath` is spawned), widen provider-mode
- * file reads (`providerAllowedReadPaths`), or relax permission gating
- * (`askVibe.autoApprove`).
+ * ADR-0020 / ADR-0021: security-sensitive keys, honoured only from the global
+ * config file. Each can execute code (`vibeAcpPath` is spawned), widen
+ * provider-mode file reads (`providerAllowedReadPaths`), persist prompts and
+ * tool I/O under the user's home (`debug`), or relax permission gating
+ * (`askVibe.autoApprove`, handled as a subkey in {@link applyLayer}).
  */
 const PROJECT_SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   'vibeAcpPath',
   'providerAllowedReadPaths',
+  'debug',
 ]);
 
 /**
  * Warns that a security-sensitive key in the project file is ignored
- * (ADR-0020): the key and the project file path, never the value.
+ * (ADR-0020): the key and the project file path, never the value. The key
+ * comes first and the path last because the error log truncates messages
+ * (`MAX_ERROR_MESSAGE_LENGTH`): a long project path must cut the path, not
+ * the key.
  */
 function warnProjectKeyIgnored(warn: ErrorSink, path: string, key: string): void {
   warn({
     severity: 'warning',
     category: 'config-project-key-ignored',
-    message: `mistral-bridge.json at ${path}: key "${key}" is ignored in the project config; security-sensitive keys are honoured only in the global config (ADR-0020)`,
+    message: `project config key "${key}" ignored (global-only, ADR-0020): ${path}`,
   });
 }
 
