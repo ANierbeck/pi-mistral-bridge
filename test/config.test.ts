@@ -584,12 +584,12 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
 
   it('ignores a wrong-typed debug in the project file before validation (warning, no throw)', () => {
     const { home, cwd } = makeSandbox();
-    writeProject(cwd, JSON.stringify({ debug: 'yes' }));
+    writeProject(cwd, JSON.stringify({ debug: 'sentinel-debug-value' }));
     const warnings: string[] = [];
     const config = load(cwd, home, warnings);
     expect(config.debug).toBe(false);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).not.toContain('yes');
+    expect(warnings[0]).not.toContain('sentinel-debug-value');
   });
 
   it('keeps debug: true from the global file when the project file sets debug: false', () => {

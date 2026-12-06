@@ -422,7 +422,6 @@ export class MistralProvider {
           appendLogLine(join(logDir, debugLogFileName('mcp-bridge')), line);
         }
       : undefined;
-    this.debugLogger = logger;
     const createBridge = this.options.createBridge ?? createMcpBridge;
     // openSession()/dispose() may reset the resources while this creation
     // awaits: the bridge stays in a local until the creation is known to be
@@ -454,6 +453,8 @@ export class MistralProvider {
       throw error;
     }
     await failIfStale(bridge);
+    // only a current creation may log: a stale run must not leave its (closed) bridge's logger set
+    this.debugLogger = logger;
     this.bridge = bridge;
     // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
@@ -490,6 +491,7 @@ export class MistralProvider {
     this.pool = null;
     this.bridge = null;
     this.resourcesPromise = null;
+    this.debugLogger = undefined;
     this.resourcesGeneration += 1;
     // bridge.close() answers every scope's parked calls (ADR-0018)
     this.scopes.clear();

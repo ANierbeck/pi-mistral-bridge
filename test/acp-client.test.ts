@@ -3,7 +3,15 @@
 // vibe-acp, no network). The fake agent lives in test/helpers/fake-acp-agent.ts
 // and is built with the SDK's own agent-side app, connected to the fake child's
 // stdio through ndJsonStream — the same wire shape the real vibe-acp speaks.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1860,10 +1868,11 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
     const previousUmask = process.umask(0o022);
     try {
       const dir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-log-existing-'));
-      const before = statSync(dir).mode & 0o777;
+      // mkdtemp already creates 0700: widen it so that a chmod to 0700 would be visible
+      chmodSync(dir, 0o755);
       const log = new AcpDebugLog(dir, 'vibe-acp-test.jsonl', new Set());
       log.write('system', { note: 'synthetic' });
-      expect(statSync(dir).mode & 0o777).toBe(before);
+      expect(statSync(dir).mode & 0o777).toBe(0o755);
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);

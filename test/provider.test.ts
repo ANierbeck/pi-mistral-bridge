@@ -2220,6 +2220,73 @@ describe.skipIf(process.platform === 'win32')(
   }
 );
 
+describe('MistralProvider: debug logger lifetime', () => {
+  function makeDebugProvider(
+    logDir: string,
+    gateCreateBridge?: { reached: () => void; gate: Promise<void> }
+  ): MistralProvider {
+    return new MistralProvider({
+      config: { ...CONFIG, debug: true },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: makeFakeSpawn({ promptScript: textTurnScript }).spawnChild,
+      onAnomaly: () => {},
+      logDir,
+      createBridge: async (options: CreateMcpBridgeOptions) => {
+        if (gateCreateBridge) {
+          gateCreateBridge.reached();
+          await gateCreateBridge.gate;
+        }
+        const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+        bridges.push(bridge);
+        return bridge;
+      },
+    });
+  }
+
+  it('a stale resource creation leaves no debug logger behind', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-stale-logger-'));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached!: () => void;
+    const reachedGate = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const provider = makeDebugProvider(logDir, { reached, gate });
+    const state = provider as unknown as { debugLogger: unknown };
+    try {
+      const stale = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      await reachedGate; // the creation is parked inside createBridge
+      await provider.openSession(); // the resources are reset meanwhile
+      release();
+      const result = await collectStream(stale);
+      expect(result.message.errorMessage).toContain('resources were reset during startup');
+      expect(state.debugLogger).toBeUndefined();
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('openSession() and dispose() drop the debug logger of the discarded bridge', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-dropped-logger-'));
+    const provider = makeDebugProvider(logDir);
+    const state = provider as unknown as { debugLogger: unknown };
+    try {
+      await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(state.debugLogger).toBeTypeOf('function');
+      await provider.openSession();
+      expect(state.debugLogger).toBeUndefined();
+    } finally {
+      await provider.dispose();
+    }
+    expect(state.debugLogger).toBeUndefined();
+  });
+});
+
 describe('MistralProvider: session_scope debug event', () => {
   it('links the ACP session id to the scope label in the bridge debug log, content-free', async () => {
     const fake = makeFakeSpawn({ promptScript: textTurnScript });
@@ -3625,20 +3692,16 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       const streamB = h.provider.streamSimple(MODEL, contextOf([user('b')]), {
         sessionId: 'pi-1',
       });
-      // Unfixed: the second rebuild's session/new arrives while the first
-      // is held (the loop exits early); fixed: it cannot arrive before the
-      // gate opens, so fall through after the bounded wait.
+      // Positive wait: the first rebuild is held inside its session/new.
+      await vi.waitFor(() => expect(newsSeen).toBe(1));
+      // Negative wait, bounded to 200 ms and documented as such: absence has
+      // no event to wait for. Unfixed, the second rebuild's session/new
+      // arrives while the first is held and this wait resolves, failing the
+      // assertion; fixed, it cannot arrive before the gate opens.
+      await expect(
+        vi.waitFor(() => expect(newsSeen).toBe(2), { timeout: 200, interval: 10 })
+      ).rejects.toThrow();
       const recordedOf = () => h.fake.agents.flatMap((a) => a.recorded);
-      for (
-        let i = 0;
-        i < 30 && recordedOf().filter((r) => r.method === 'session/new').length < 2;
-        i += 1
-      ) {
-        await sleep(10);
-      }
-      // Unfixed: let the un-serialized second turn finish while the first
-      // is still held; fixed: this is just a bounded wait.
-      await sleep(200);
       releaseFirstNew();
       const second = await Promise.race([collectStream(streamB), sleep(2_000).then(() => null)]);
       expect(second).not.toBeNull();

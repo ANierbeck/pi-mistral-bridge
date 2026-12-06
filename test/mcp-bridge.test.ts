@@ -1092,6 +1092,38 @@ function eventsOf(lines: readonly string[], ev: string): Record<string, unknown>
     .filter((entry) => entry.ev === ev);
 }
 
+describe('token redaction set of closed scopes', () => {
+  it('retains only the newest 256 closed-scope tokens for redaction; open scopes keep theirs', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const probe = await bridge.openScope();
+    const closedTokens: string[] = [];
+    for (let i = 0; i < 300; i += 1) {
+      const scope = await bridge.openScope();
+      closedTokens.push(scope.token);
+      await scope.close();
+    }
+    // A request to the still-open probe scope whose method name IS a token
+    // makes the bridge log that string: the log shows whether it is redacted.
+    const echoed = async (token: string): Promise<unknown> => {
+      lines.length = 0;
+      await (
+        await rawPost(
+          probe.url,
+          { jsonrpc: '2.0', id: 1, method: token },
+          { authorization: `Bearer ${probe.token}` }
+        )
+      ).text();
+      return eventsOf(lines, 'mcp_request')[0].rpc;
+    };
+    expect(await echoed(closedTokens[299])).toBe('<redacted>'); // newest closed
+    expect(await echoed(closedTokens[44])).toBe('<redacted>'); // oldest of the newest 256
+    expect(await echoed(closedTokens[43])).toBe(closedTokens[43]); // evicted
+    expect(await echoed(closedTokens[0])).toBe(closedTokens[0]); // evicted
+    expect(await echoed(probe.token)).toBe('<redacted>'); // open scope: never dropped
+  });
+});
+
 describe('content-free MCP request logging per scope', () => {
   it('labels scopes with a per-bridge sequence number: default 0, then 1, 2', async () => {
     const lines: string[] = [];
@@ -1181,6 +1213,34 @@ describe('content-free MCP request logging per scope', () => {
     expect(rpcs).toEqual([['ping', 'ping'], null]);
   });
 
+  it('bounds the logged method list of a huge JSON-RPC batch to 20 entries and logs the true count', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const batch = Array.from({ length: 1_000 }, (_, id) => ({
+      jsonrpc: '2.0',
+      id,
+      method: 'ping',
+    }));
+    await (await rawPost(bridge.url, batch, { authorization: `Bearer ${bridge.token}` })).text();
+    const [entry] = eventsOf(lines, 'mcp_request');
+    expect(entry.rpc).toEqual(Array.from({ length: 20 }, () => 'ping'));
+    expect(entry.rpcCount).toBe(1_000);
+  });
+
+  it('cuts a JSON-RPC method name in the mcp_request log line to 100 characters', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    await (
+      await rawPost(
+        bridge.url,
+        { jsonrpc: '2.0', id: 1, method: 'm'.repeat(150) },
+        { authorization: `Bearer ${bridge.token}` }
+      )
+    ).text();
+    const [entry] = eventsOf(lines, 'mcp_request');
+    expect(entry.rpc).toBe('m'.repeat(100));
+  });
+
   it('logs the unauthorized reason: missing header vs wrong token, with the scope label', async () => {
     const lines: string[] = [];
     const bridge = await makeBridge({}, lines);
@@ -1203,7 +1263,6 @@ describe('content-free MCP request logging per scope', () => {
     const port = Number(new URL(scope.url).port);
     // a connection that is mid-request (headers incomplete) survives the
     // listener shutdown grace; its request completes after scope.close()
-    const { connect: netConnect } = await import('node:net');
     const socket = netConnect(port, '127.0.0.1');
     await new Promise<void>((resolve) => socket.once('connect', resolve));
     await new Promise<void>((resolve) =>

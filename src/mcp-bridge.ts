@@ -276,6 +276,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** Longest JSON-RPC method / tool name copied into a log line (client-supplied text). */
 const MAX_LOGGED_NAME_LENGTH = 100;
+/** Entries of a JSON-RPC batch listed in one `mcp_request` log line (the true count is logged too). */
+const MAX_LOGGED_BATCH_ENTRIES = 20;
+/** Closed scopes whose tokens stay in the redaction set (oldest dropped first). */
+const MAX_RETAINED_CLOSED_TOKENS = 256;
 
 function loggedName(value: unknown): string | null {
   return typeof value === 'string' ? value.slice(0, MAX_LOGGED_NAME_LENGTH) : null;
@@ -308,12 +312,22 @@ function loggedPath(url: string | undefined): string | null {
 
 /**
  * Content-free summary of a parsed JSON-RPC body for the debug log: the method
- * (an array for a batch, null when not parsable) and, for a single
+ * (for a batch the first {@link MAX_LOGGED_BATCH_ENTRIES} methods plus the
+ * true entry count `rpcCount`; null when not parsable) and, for a single
  * `tools/call`, the tool name. Never arguments, ids or results.
  */
-function describeRpc(body: unknown): { rpc: string | (string | null)[] | null; name?: string } {
+function describeRpc(body: unknown): {
+  rpc: string | (string | null)[] | null;
+  rpcCount?: number;
+  name?: string;
+} {
   if (Array.isArray(body)) {
-    return { rpc: body.map((item) => loggedName(isPlainObject(item) ? item.method : null)) };
+    return {
+      rpc: body
+        .slice(0, MAX_LOGGED_BATCH_ENTRIES)
+        .map((item) => loggedName(isPlainObject(item) ? item.method : null)),
+      rpcCount: body.length,
+    };
   }
   if (!isPlainObject(body)) return { rpc: null };
   const rpc = loggedName(body.method);
@@ -378,8 +392,14 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   } = options;
 
   const stats: BridgeStats = { unauthorizedRequests: 0 };
-  /** Every scope token ever issued (dead ones included): all redacted from logs. */
+  /**
+   * Tokens redacted from every log line: those of open scopes plus the newest
+   * {@link MAX_RETAINED_CLOSED_TOKENS} closed ones (a closed scope's token is
+   * dead, but its late log lines must stay redacted).
+   */
   const tokens = new Set<string>();
+  /** Tokens of closed scopes in closing order; the oldest are evicted from `tokens`. */
+  const closedTokens: string[] = [];
   /** Scopes with a listening, not yet closed listener. */
   const scopes = new Set<ScopeState>();
   /** Listener shutdowns still in progress; `bridge.close()` awaits all of them. */
@@ -549,9 +569,18 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   }
 
   /** Closes one scope's state: answers its parked calls, drops its queued batches, stops accepting its token. */
+  /** Moves a closed scope's token into the bounded redaction retention (FIFO). */
+  function retireToken(token: string): void {
+    closedTokens.push(token);
+    while (closedTokens.length > MAX_RETAINED_CLOSED_TOKENS) {
+      tokens.delete(closedTokens.shift() as string);
+    }
+  }
+
   function closeScopeState(state: ScopeState): number {
     if (state.closed) return 0;
     state.closed = true;
+    retireToken(state.token);
     scopes.delete(state);
     if (state.batchTimer) {
       clearTimeout(state.batchTimer);
@@ -696,23 +725,30 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       batchTimer: null,
     };
     // reject on a listen error (e.g. no loopback available) instead of hanging
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        server.off('error', reject);
-        resolve();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve();
+        });
       });
-    });
+    } catch (error) {
+      retireToken(tokenValue); // never served: nothing else will retire it
+      throw error;
+    }
     if (closed) {
       // bridge.close() started while the listener was starting: it never saw
       // this scope, so close the fresh listener here (no listener outlives it)
       state.closed = true;
+      retireToken(state.token);
       await shutdownListener(state);
       throw new Error(CLOSED_BRIDGE_MESSAGE);
     }
     const address = server.address();
     if (!address || typeof address === 'string') {
       state.closed = true;
+      retireToken(state.token);
       await shutdownListener(state);
       throw new Error('internal error: no loopback address');
     }
