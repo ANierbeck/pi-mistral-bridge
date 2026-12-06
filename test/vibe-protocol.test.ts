@@ -270,10 +270,32 @@ describe('bridge tool _meta.tool_name prefix (3.1.4 wire form)', () => {
     // observed on the wire (spikes/out/*-acp-raw.jsonl): "tool_name":"mcp_pi.pi__echo"
     expect(buildBridgeToolMetaPrefix('pi')).toBe('mcp_pi.pi__');
     expect(buildBridgeToolMetaPrefix('pislow')).toBe('mcp_pislow.pi__');
-    // Vibe normalizes the server name ([^A-Za-z0-9_-] → _) in display names
+    // Vibe normalizes the server name ([^A-Za-z0-9_$] → _) in display names
     expect(buildBridgeToolMetaPrefix('my server')).toBe('mcp_my_server.pi__');
     expect(buildMcpDisplayNamePrefix('pi')).toBe('mcp_pi.');
     expect(buildMcpDisplayNamePrefix('my server')).toBe('mcp_my_server.');
+  });
+
+  it('normalizes hyphens like Vibe 3.1.4 ([^A-Za-z0-9_$] → _): a hyphenated server name still predicts the published display name', () => {
+    // run 6 (vibe-acp 3.1.4, `_mcp_naming.py::_normalize_identifier`): server
+    // "pi-1" publishes the display name "pi_1_pi__echo_a" — a hyphen does not
+    // survive, only [A-Za-z0-9_$] does
+    expect(buildMcpDisplayNamePrefix('pi-1')).toBe('mcp_pi_1.');
+    expect(buildBridgeToolMetaPrefix('pi-1')).toBe('mcp_pi_1.pi__');
+  });
+
+  it('predicts both prefixes from the normalized name and keeps session server names fixed points of it (ADR-0006/0019)', () => {
+    const normalize = (value: string): string => value.replace(/[^A-Za-z0-9_$]/g, '_');
+    for (const name of ['pi', 'pi-1', 'my server']) {
+      expect(buildMcpDisplayNamePrefix(name)).toBe(`mcp_${normalize(name)}.`);
+      expect(buildBridgeToolMetaPrefix(name)).toBe(`mcp_${normalize(name)}.pi__`);
+    }
+    // ADR-0019 session names must already be Vibe-normalized: Vibe rewrites
+    // nothing, so the predicted prefix always matches the published name
+    for (const label of [1, 2, 3]) {
+      const name = sessionMcpServerName('pi', label);
+      expect(normalize(name)).toBe(name);
+    }
   });
 });
 

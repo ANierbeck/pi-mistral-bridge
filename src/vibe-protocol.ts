@@ -136,18 +136,20 @@ export const MCP_DISPLAY_NAME_PREFIX = 'mcp_';
 
 /**
  * The `mcp_<server>.` display-name prefix for a given MCP server (Vibe
- * normalizes the server name, `[^A-Za-z0-9_-]` → `_`, in display names).
+ * normalizes the server name, `[^A-Za-z0-9_$]` → `_`, in display names;
+ * run 6: server `pi-1` publishes `pi_1_pi__echo_a` on vibe-acp 3.1.4).
  */
 export function buildMcpDisplayNamePrefix(mcpServerName: string): string {
-  const normalized = mcpServerName.replace(/[^A-Za-z0-9_-]/g, '_');
+  const normalized = mcpServerName.replace(/[^A-Za-z0-9_$]/g, '_');
   return `${MCP_DISPLAY_NAME_PREFIX}${normalized}.`;
 }
 
 /**
  * The prefix of `tool_call._meta.tool_name` for tools of the bridge's own
  * MCP server (3.1.4 wire form): `mcp_<server>.pi__<tool>`. Vibe normalizes
- * the server name in display names (`[^A-Za-z0-9_-]` → `_`, research doc
- * "ACP mcpServers"), so the prefix uses the normalized name. Used to map
+ * the server name in display names (`[^A-Za-z0-9_$]` → `_`; run 6: server
+ * `pi-1` publishes `pi_1_pi__echo_a`, research doc "ACP mcpServers"),
+ * so the prefix uses the normalized name. Used to map
  * `session/request_permission` toolCallIds to bridge tools (ADR-0006) — a
  * `pi__`-prefixed tool of any OTHER server must not match.
  */

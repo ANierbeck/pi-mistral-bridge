@@ -734,6 +734,10 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
     }
+    // Content-free observable signal that auth passed, logged BEFORE the
+    // body is read (ADR-0013: no prompts, tool args or payloads here) so the
+    // close-race tests can wait for it instead of sleeping a fixed time.
+    log('authorized', { scope: scope.label, method: req.method, url: req.url });
     if (req.method !== 'POST') {
       res.writeHead(405, { allow: 'POST' });
       res.end();

@@ -5,7 +5,7 @@
 // beyond 127.0.0.1. Time-sensitive behaviour uses short REAL timeouts
 // (batchWindowMs / toolPreTimeoutMs are constructor knobs) instead of fake
 // timers, because the HTTP client and server need real event-loop time.
-import { Server as NetServer } from 'node:net';
+import { connect as netConnect, Server as NetServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -104,6 +104,31 @@ async function rawPost(
     },
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * Proves a closed port refuses connections at the TCP level: only
+ * ECONNREFUSED counts. A successful connect means the listener is still
+ * there, and any other error code (e.g. ECONNRESET/EPIPE on a socket the
+ * dying listener accepted first) proves nothing - both fail the helper.
+ */
+async function expectConnectionRefused(url: string): Promise<void> {
+  const port = Number(new URL(url).port);
+  const failure = await new Promise<string | null>((resolve) => {
+    const socket = netConnect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(`connect succeeded, a listener is still accepting on ${url}`);
+    });
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(
+        error.code === 'ECONNREFUSED'
+          ? null
+          : `${error.code ?? 'error'} connecting to ${url}: only ECONNREFUSED proves the listener is gone`
+      );
+    });
+  });
+  if (failure !== null) throw new Error(`port not refused: ${failure}`);
 }
 
 const textOf = (result: unknown): string => {
@@ -711,9 +736,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     await unknown.text();
 
     await scopeB.close();
-    await expect(
-      rawPost(scopeB.url, ping, { authorization: `Bearer ${scopeB.token}` })
-    ).rejects.toThrow();
+    await expectConnectionRefused(scopeB.url);
     expect(bridge.stats.unauthorizedRequests).toBe(1);
 
     // scope A on its own listener is unaffected by B's close
@@ -757,13 +780,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     const closing = scopeA.close();
     expect(scopeA.close()).toBe(closing); // idempotent: same promise
     await closing;
-    await expect(
-      rawPost(
-        scopeA.url,
-        { jsonrpc: '2.0', id: 1, method: 'ping' },
-        { authorization: `Bearer ${scopeA.token}` }
-      )
-    ).rejects.toThrow();
+    await expectConnectionRefused(scopeA.url);
     expect((await (await connect(scopeB)).listTools()).tools).toHaveLength(2);
     expect((await (await connect(bridge)).listTools()).tools).toHaveLength(2);
   });
@@ -773,12 +790,9 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     const scopeA = await bridge.openScope();
     const scopeB = await bridge.openScope();
     await scopeB.close(); // an earlier scope shutdown is awaited too
-    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
     await bridge.close();
     for (const target of [bridge, scopeA, scopeB]) {
-      await expect(
-        rawPost(target.url, ping, { authorization: `Bearer ${target.token}` })
-      ).rejects.toThrow();
+      await expectConnectionRefused(target.url);
     }
   });
 
@@ -843,7 +857,9 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
       duplex: 'half',
     } as RequestInit);
 
-    await sleep(150); // the request reached the bridge and passed auth
+    // observable signal that the request reached the bridge and passed
+    // auth (content-free authorized debug event) instead of a fixed sleep
+    await vi.waitFor(() => expect(lines.some((l) => l.includes('"ev":"authorized"'))).toBe(true));
     void scope.close();
     releaseBody();
 
@@ -890,7 +906,9 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
       duplex: 'half',
     } as RequestInit);
 
-    await sleep(150); // the request reached the bridge and passed auth
+    // observable signal that the request reached the bridge and passed
+    // auth (content-free authorized debug event) instead of a fixed sleep
+    await vi.waitFor(() => expect(lines.some((l) => l.includes('"ev":"authorized"'))).toBe(true));
     void scope.close();
     releaseBody();
 
@@ -970,6 +988,21 @@ describe('content-free MCP request logging per scope', () => {
       expect(line).not.toContain('SECRET-ARGUMENT-VALUE');
       expect(line).not.toContain('SECRET-RESULT-VALUE');
     }
+  });
+
+  it('logs a content-free authorized event for a request that passed auth, before the body is read', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const ping = await rawPost(
+      bridge.url,
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { authorization: `Bearer ${bridge.token}` }
+    );
+    await ping.text();
+    const entries = eventsOf(lines, 'authorized');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ scope: 0, method: 'POST' });
+    for (const line of lines) expect(line).not.toContain(bridge.token);
   });
 
   it('logs the method list of a JSON-RPC batch and null for an unparsable body', async () => {

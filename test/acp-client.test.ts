@@ -708,9 +708,12 @@ describe('isBridgeToolName (server-scoped, ADR-0006)', () => {
     expect(isBridgeToolName(42, 'pi')).toBe(false);
   });
 
-  it('normalizes the MCP server name like Vibe does ([^A-Za-z0-9_-] → _)', () => {
+  it('normalizes the MCP server name like Vibe does ([^A-Za-z0-9_$] → _)', () => {
     expect(isBridgeToolName('mcp_my_server.pi__x', 'my server')).toBe(true);
     expect(isBridgeToolName('mcp_my_server.pi__x', 'other')).toBe(false);
+    // run 6: Vibe rewrites a hyphen in the server name (`pi-1` publishes
+    // `mcp_pi_1_pi__echo_a`), so the predicted prefix must normalize it too
+    expect(isBridgeToolName('mcp_pi_1.pi__x', 'pi-1')).toBe(true);
   });
 
   it('rejects every tool name when no bridge server is configured (discovery-only process, ADR-0005)', () => {

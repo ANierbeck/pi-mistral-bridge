@@ -4,6 +4,7 @@
 // vibe-acp); the MCP side is the REAL loopback bridge with a real MCP client
 // playing Vibe's role (parallel tool calls arrive as one batch, ADR-0006).
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -296,29 +297,35 @@ function urlOfSessionNew(record: { method: string; params: any }): string {
 }
 
 /**
- * Waits until the scope's listener refuses connections. The provider closes a
- * superseded scope in the background (state at once, listener shortly after),
- * so poll the port instead of sleeping a fixed time (ADR-0018).
+ * Waits until the scope's listener refuses connections at the TCP level. The
+ * provider closes a superseded scope in the background (state at once,
+ * listener shortly after), so poll for ECONNREFUSED instead of sleeping a
+ * fixed time (ADR-0018). Only ECONNREFUSED proves the listener is gone: a
+ * successful connect keeps polling until the deadline; any other error code
+ * (e.g. ECONNRESET/EPIPE on a socket the dying listener accepted first)
+ * fails the helper immediately.
  */
-async function expectPortRefused(url: string, token: string, timeoutMs = 2_000): Promise<void> {
+async function expectPortRefused(url: string, timeoutMs = 2_000): Promise<void> {
+  const port = Number(new URL(url).port);
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    const failure = await new Promise<string | null>((resolve) => {
+      const socket = netConnect({ host: '127.0.0.1', port });
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(`connect succeeded, a listener is still accepting on ${url}`);
       });
-      await res.text();
-    } catch {
-      return; // connection refused: the listener is gone
-    }
-    if (Date.now() > deadline) throw new Error(`port still accepting connections: ${url}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+      socket.once('error', (error: NodeJS.ErrnoException) => {
+        resolve(
+          error.code === 'ECONNREFUSED'
+            ? null
+            : `${error.code ?? 'error'} connecting to ${url}: only ECONNREFUSED proves the listener is gone`
+        );
+      });
+    });
+    if (failure === null) return;
+    if (Date.now() > deadline) throw new Error(`port not refused: ${failure}`);
+    await sleep(10);
   }
 }
 
@@ -3355,7 +3362,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       expect(tokenB).not.toBe(tokenA);
 
       // the scope of the old session died with it: its listener is closed
-      await expectPortRefused(urlA, tokenA);
+      await expectPortRefused(urlA);
 
       // the new session's scope still serves its tools
       const clientB = await connectScopeClient(urlOfSessionNew(newsB[0]), tokenB);
@@ -3398,9 +3405,8 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       const news = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
       expect(news).toHaveLength(1);
       const urlA = news[0].params.mcpServers[0].url as string;
-      const tokenA = bearerOfSessionNew(news[0]);
       // the scope must die with its ACP session: its listener is closed
-      await expectPortRefused(urlA, tokenA);
+      await expectPortRefused(urlA);
     } finally {
       await h.provider.dispose();
     }
@@ -3478,10 +3484,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       };
       // No orphans: the superseded first session's scope is closed (its
       // port refuses connections) while the current session's scope works.
-      await expectPortRefused(
-        news[0].params.mcpServers[0].url as string,
-        bearerOfSessionNew(news[0])
-      );
+      await expectPortRefused(news[0].params.mcpServers[0].url as string);
       expect(await ping(news[1])).toBe(200);
     } finally {
       await h.provider.dispose();
