@@ -31,7 +31,8 @@ export type ErrorCategory =
   | 'discovery-slow'
   | 'provider-name-collision'
   | 'provider-no-tools'
-  | 'config-unknown-key';
+  | 'config-unknown-key'
+  | 'config-project-key-ignored';
 
 export interface ErrorEvent {
   severity: ErrorSeverity;

@@ -42,6 +42,17 @@ Semantic Versioning.
   content-free as a warning in the error log (no UI notification)
   (ADR-0013).
 
+### Security
+
+- The project config file (`.pi/mistral-bridge.json`) can no longer set
+  security-sensitive keys: `vibeAcpPath` (spawned as a program),
+  `providerAllowedReadPaths` (widens provider-mode file reads) and
+  `askVibe.autoApprove` (auto-approves Vibe permission requests) are
+  honoured only from the global config file. A sensitive key in the project
+  file is ignored and recorded as a warning in the error log (new category
+  `config-project-key-ignored`), naming the key and the project file path,
+  never the value (ADR-0020).
+
 ## 0.2.0 - 2026-12-04
 
 ### Added
