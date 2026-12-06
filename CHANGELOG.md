@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Changed
+
+- Provider-mode MCP scopes each get their own loopback listener (own
+  random port and token); a closed session's port refuses connections
+  and a token is accepted only on its own scope's port (ADR-0018).
+
 ### Fixed
 
 - Provider mode scopes the bridge MCP server per ACP session: each
@@ -17,7 +23,7 @@ Semantic Versioning.
   Review fixes: closed scopes answer parked tool calls with the
   parked message, overlapping rebuilds on one session key serialize
   so no session or scope is orphaned, a prompt that cannot start
-  closes its session scope, `openScope` throws on a closed bridge,
+  closes its session scope, `openScope` rejects on a closed bridge,
   and the `provider-no-tools` anomaly is downgraded to `warning`.
 
 ### Added

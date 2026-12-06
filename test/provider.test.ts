@@ -217,8 +217,8 @@ function makeProvider(
       // the provider registers its batch handler on each session scope
       // (ADR-0018), so counting wraps openScope as well
       const openScopeOriginal = created.openScope.bind(created);
-      created.openScope = () => {
-        const scope = openScopeOriginal();
+      created.openScope = async () => {
+        const scope = await openScopeOriginal();
         openedScopes.push(scope);
         const registerScopeBatchHandler = scope.onBatch.bind(scope);
         scope.onBatch = (handler) =>
@@ -250,9 +250,10 @@ function makeProvider(
       const news = fake.agents.flatMap((a) => a.recorded).filter((r) => r.method === 'session/new');
       const latest = news[news.length - 1];
       const token = latest ? bearerOfSessionNew(latest) : bridge!.token;
+      const url = latest ? urlOfSessionNew(latest) : bridge!.url;
       let c = clientsByToken.get(token);
       if (!c) {
-        c = await connectScopeClient(bridge!.url, token);
+        c = await connectScopeClient(url, token);
         clientsByToken.set(token, c);
       }
       return c;
@@ -287,6 +288,38 @@ async function collectStream(
 function bearerOfSessionNew(record: { method: string; params: any }): string {
   const value = record.params?.mcpServers?.[0]?.headers?.[0]?.value ?? '';
   return String(value).replace(/^Bearer /, '');
+}
+
+/** The own listener URL of a session/new mcpServers entry (one listener per scope, ADR-0018). */
+function urlOfSessionNew(record: { method: string; params: any }): string {
+  return String(record.params?.mcpServers?.[0]?.url ?? '');
+}
+
+/**
+ * Waits until the scope's listener refuses connections. The provider closes a
+ * superseded scope in the background (state at once, listener shortly after),
+ * so poll the port instead of sleeping a fixed time (ADR-0018).
+ */
+async function expectPortRefused(url: string, token: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      await res.text();
+    } catch {
+      return; // connection refused: the listener is gone
+    }
+    if (Date.now() > deadline) throw new Error(`port still accepting connections: ${url}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 /** Connects a fresh MCP client with an explicit bearer token (a session scope, ADR-0018). */
@@ -3215,7 +3248,8 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       const tokenB = bearerOfSessionNew(news[1]);
       expect(tokenA).not.toBe(tokenB);
       // Vibe of session A still sees A's tools after B's empty-tools turn
-      const clientA = await connectScopeClient(h.bridge().url, tokenA);
+      const clientA = await connectScopeClient(urlOfSessionNew(news[0]), tokenA);
+      expect(urlOfSessionNew(news[0])).not.toBe(urlOfSessionNew(news[1])); // own listener each
       const listed = await clientA.listTools();
       expect(listed.tools.map((t) => t.name)).toEqual(['pi__echo']);
     } finally {
@@ -3223,7 +3257,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
     }
   });
 
-  it('a rebuild closes the old ACP session scope: its session/new token is answered 401 while the new session serves tools', async () => {
+  it('a rebuild closes the old ACP session scope: its session/new port refuses connections while the new session serves tools', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
     try {
       // session A: a first turn creates the live ACP session and its scope
@@ -3250,17 +3284,11 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       const tokenB = bearerOfSessionNew(newsB[0]);
       expect(tokenB).not.toBe(tokenA);
 
-      // the scope of the old session died with it: its token is unknown now
-      const res = await fetch(urlA, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenA}` },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      });
-      await res.text();
-      expect(res.status).toBe(401);
+      // the scope of the old session died with it: its listener is closed
+      await expectPortRefused(urlA, tokenA);
 
       // the new session's scope still serves its tools
-      const clientB = await connectScopeClient(h.bridge().url, tokenB);
+      const clientB = await connectScopeClient(urlOfSessionNew(newsB[0]), tokenB);
       const listed = await clientB.listTools();
       expect(listed.tools.map((t) => t.name)).toEqual(['pi__echo']);
     } finally {
@@ -3268,7 +3296,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
     }
   });
 
-  it('a prompt that cannot start (child crashed between session/new and prompt) closes the session scope: its token is no longer accepted', async () => {
+  it('a prompt that cannot start (child crashed between session/new and prompt) closes the session scope: its port refuses connections', async () => {
     const h = makeProvider({
       promptScript: textTurnScript,
       // crash the child right after it answered its FIRST session/new: the
@@ -3301,19 +3329,8 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       expect(news).toHaveLength(1);
       const urlA = news[0].params.mcpServers[0].url as string;
       const tokenA = bearerOfSessionNew(news[0]);
-      // the scope must die with its ACP session: its token is unknown to
-      // the bridge now
-      const res = await fetch(urlA, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          authorization: `Bearer ${tokenA}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-      });
-      await res.text();
-      expect(res.status).toBe(401);
+      // the scope must die with its ACP session: its listener is closed
+      await expectPortRefused(urlA, tokenA);
     } finally {
       await h.provider.dispose();
     }
@@ -3390,8 +3407,11 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
         return res.status;
       };
       // No orphans: the superseded first session's scope is closed (its
-      // token is rejected) while the current session's scope still works.
-      expect(await ping(news[0])).toBe(401);
+      // port refuses connections) while the current session's scope works.
+      await expectPortRefused(
+        news[0].params.mcpServers[0].url as string,
+        bearerOfSessionNew(news[0])
+      );
       expect(await ping(news[1])).toBe(200);
     } finally {
       await h.provider.dispose();
