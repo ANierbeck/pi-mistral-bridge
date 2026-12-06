@@ -3,7 +3,7 @@
 // fake ACP agent (test/helpers/fake-acp-agent.ts, AGENTS.md §4: no real
 // vibe-acp); the MCP side is the REAL loopback bridge with a real MCP client
 // playing Vibe's role (parallel tool calls arrive as one batch, ADR-0006).
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1318,6 +1318,51 @@ describe('MistralProvider.streamSimple: error surfaces', () => {
     }
   });
 
+  it('a crash of the consume loop surfaces a content-free message, never the raw error text (F5)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      vi.spyOn(
+        h.provider as unknown as { finishTurn: () => boolean },
+        'finishTurn'
+      ).mockImplementation(() => {
+        throw new TypeError('SECRET-PAYLOAD: private detail that must not leak');
+      });
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      const result = await collectStream(stream);
+      expect(result.message.stopReason).toBe('error');
+      expect(result.message.errorMessage).toContain('TypeError');
+      expect(result.message.errorMessage).not.toContain('SECRET-PAYLOAD');
+      // the error log carries the same content-free category (ADR-0013)
+      expect(h.anomalies.some((m) => m.includes('consumeLoop failed: TypeError'))).toBe(true);
+      expect(h.anomalies.join('\n')).not.toContain('SECRET-PAYLOAD');
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('a crash with a hostile error name surfaces only a bounded identifier (S3)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const hostile = new Error('SECRET-PAYLOAD');
+      hostile.name = `Boom /tmp/fixture-secret ${'x'.repeat(200)}`;
+      vi.spyOn(
+        h.provider as unknown as { finishTurn: () => boolean },
+        'finishTurn'
+      ).mockImplementation(() => {
+        throw hostile;
+      });
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      const result = await collectStream(stream);
+      expect(result.message.errorMessage).toBe(
+        'Mistral bridge internal error (Boom) — see the error log'
+      );
+      expect(h.anomalies.join('\n')).not.toContain('/tmp/fixture-secret');
+      expect(h.anomalies.join('\n')).not.toContain('x'.repeat(41));
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('auth errors point at vibe-acp --setup (Vibe owns authentication, AGENTS.md §14)', async () => {
     const h = makeProvider({
       promptScript: async () => {
@@ -2004,6 +2049,105 @@ describe('MistralProvider: resource creation races (one bridge/pool, dispose dur
   });
 });
 
+describe('MistralProvider: resource creation overlapped by openSession() (S5)', () => {
+  it.each(['createBridge', 'closeDefaultScope'] as const)(
+    'openSession() while %s is pending: the stale creation closes its bridge, creates no pool, installs nothing and fails with a protocol error',
+    async (gatedStep) => {
+      const fake = makeFakeSpawn({ promptScript: textTurnScript });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reached!: () => void;
+      const reachedGate = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const created: McpBridge[] = [];
+      const closed: McpBridge[] = [];
+      const provider = new MistralProvider({
+        config: CONFIG,
+        cwd: CWD,
+        aliasByApiId: ALIAS_BY_API_ID,
+        spawnChild: fake.spawnChild,
+        onAnomaly: () => {},
+        logDir: LOG_DIR,
+        createBridge: async (options: CreateMcpBridgeOptions) => {
+          const first = created.length === 0;
+          if (first && gatedStep === 'createBridge') {
+            reached();
+            await gate;
+          }
+          const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+          bridges.push(bridge);
+          created.push(bridge);
+          const originalClose = bridge.close.bind(bridge);
+          bridge.close = async () => {
+            closed.push(bridge);
+            await originalClose();
+          };
+          if (first && gatedStep === 'closeDefaultScope') {
+            const originalCloseDefaultScope = bridge.closeDefaultScope.bind(bridge);
+            bridge.closeDefaultScope = async () => {
+              reached();
+              await gate;
+              await originalCloseDefaultScope();
+            };
+          }
+          return bridge;
+        },
+      });
+      const state = provider as unknown as { bridge: unknown; pool: unknown };
+      try {
+        const stale = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+        await reachedGate; // the first creation is parked at the gated step
+        await provider.openSession(); // a new Pi session resets the resources meanwhile
+        release();
+        const result = await collectStream(stale);
+        expect(result.message.stopReason).toBe('error');
+        // a clean protocol failure, not a null dereference inside createResources
+        expect(result.message.errorMessage).toContain('resources were reset during startup');
+        // nothing of the stale run is installed, no vibe-acp child was spawned for it
+        expect(state.bridge).toBeNull();
+        expect(state.pool).toBeNull();
+        expect(fake.spawns).toHaveLength(0);
+        // the stale run's own bridge was closed (no orphaned listener, AGENTS.md §15)
+        expect(closed).toContain(created[0]);
+        // the provider stays usable: the next turn builds fresh resources
+        const next = await collectStream(
+          provider.streamSimple(MODEL, contextOf([user('again')]), { sessionId: 'pi-2' })
+        );
+        expect(next.message.stopReason).toBe('stop');
+        expect(created).toHaveLength(2);
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
+});
+
+describe('MistralProvider: default scope listener (F8)', () => {
+  it('closes the idle default scope listener in provider mode, while the session scope serves', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // the default scope is never handed to Vibe (only its name feeds the allowlist
+      // glob, ADR-0018): its port must not stay open for the provider's lifetime
+      await expectPortRefused(h.bridge().url);
+      const news = h.fake.agents
+        .flatMap((a) => a.recorded)
+        .filter((r) => r.method === 'session/new');
+      const sessionUrl = urlOfSessionNew(news[0]);
+      expect(sessionUrl).not.toBe(h.bridge().url);
+      const client = await connectScopeClient(sessionUrl, bearerOfSessionNew(news[0]));
+      expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider: per-process debug log files (AGENTS.md §15)', () => {
   it('writes the bridge log to mcp-bridge-<pid>.jsonl and the pool log to vibe-acp-<alias>-<pid>-<n>.jsonl', async () => {
     const fake = makeFakeSpawn({ promptScript: textTurnScript });
@@ -2034,6 +2178,47 @@ describe('MistralProvider: per-process debug log files (AGENTS.md §15)', () => 
     }
   });
 });
+
+describe.skipIf(process.platform === 'win32')(
+  'MistralProvider: debug log file permissions (F6)',
+  () => {
+    it('writes mcp-bridge-<pid>.jsonl 0600 in a 0700 log directory even under a permissive umask', async () => {
+      const previousUmask = process.umask(0o022);
+      const fake = makeFakeSpawn({ promptScript: textTurnScript });
+      const logDir = join(
+        mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-log-perms-')),
+        'logs',
+        'mistral-bridge'
+      );
+      const provider = new MistralProvider({
+        config: { ...CONFIG, debug: true },
+        cwd: CWD,
+        aliasByApiId: ALIAS_BY_API_ID,
+        spawnChild: fake.spawnChild,
+        onAnomaly: () => {},
+        logDir,
+        createBridge: async (options: CreateMcpBridgeOptions) => {
+          const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+          bridges.push(bridge);
+          return bridge;
+        },
+      });
+      try {
+        await collectStream(
+          provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+        );
+        expect(statSync(logDir).mode & 0o777).toBe(0o700);
+        for (const name of readdirSync(logDir)) {
+          expect([name, statSync(join(logDir, name)).mode & 0o777]).toEqual([name, 0o600]);
+        }
+        expect(readdirSync(logDir)).toContain(`mcp-bridge-${process.pid}.jsonl`);
+      } finally {
+        process.umask(previousUmask);
+        await provider.dispose();
+      }
+    });
+  }
+);
 
 describe('MistralProvider: session_scope debug event', () => {
   it('links the ACP session id to the scope label in the bridge debug log, content-free', async () => {

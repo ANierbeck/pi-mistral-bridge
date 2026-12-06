@@ -3,7 +3,7 @@
 // vibe-acp, no network). The fake agent lives in test/helpers/fake-acp-agent.ts
 // and is built with the SDK's own agent-side app, connected to the fake child's
 // stdio through ndJsonStream — the same wire shape the real vibe-acp speaks.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as acp from '@agentclientprotocol/sdk';
 import {
   AcpClientError,
+  AcpDebugLog,
   QUOTA_ERROR_PREFIX,
   VibeAcpProcess,
   VibeProcessPool,
@@ -1835,6 +1836,37 @@ describe('VibeProcessPool without an MCP server (AskVibe pool, ADR-0004/0007)', 
       expect(aliased).not.toBe(def);
     } finally {
       await pool.dispose();
+    }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)', () => {
+  it('creates the log directory 0700 and the log file 0600 even under a permissive umask', () => {
+    const previousUmask = process.umask(0o022);
+    try {
+      const root = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-log-perms-'));
+      const dir = join(root, 'logs', 'mistral-bridge');
+      const log = new AcpDebugLog(dir, 'vibe-acp-test.jsonl', new Set());
+      log.write('system', { note: 'synthetic' });
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dir, 'vibe-acp-test.jsonl')).mode & 0o777).toBe(0o600);
+      rmSync(root, { recursive: true, force: true });
+    } finally {
+      process.umask(previousUmask);
+    }
+  });
+
+  it('leaves the mode of an already existing log directory alone', () => {
+    const previousUmask = process.umask(0o022);
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-log-existing-'));
+      const before = statSync(dir).mode & 0o777;
+      const log = new AcpDebugLog(dir, 'vibe-acp-test.jsonl', new Set());
+      log.write('system', { note: 'synthetic' });
+      expect(statSync(dir).mode & 0o777).toBe(before);
+      rmSync(dir, { recursive: true, force: true });
+    } finally {
+      process.umask(previousUmask);
     }
   });
 });

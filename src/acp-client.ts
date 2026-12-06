@@ -25,7 +25,6 @@
  * docs/research/2026-11-24-vibe-acp-surface.md.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -50,7 +49,13 @@ import {
   sanitizeInheritedEnv,
   type BridgeMcpServer,
 } from './vibe-protocol.ts';
-import { BRIDGE_LOG_DIR_PARTS, resolveErrorSink, type ErrorSink } from './error-log.ts';
+import {
+  BRIDGE_LOG_DIR_PARTS,
+  appendLogLine,
+  ensureLogDir,
+  resolveErrorSink,
+  type ErrorSink,
+} from './error-log.ts';
 
 // ------------------------------------------------------------------- errors
 
@@ -166,7 +171,8 @@ const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 /**
  * Append-only JSONL log of raw JSON-RPC lines, written only when `debug` is
  * enabled. Authorization headers and every known secret (the MCP bearer
- * token) are redacted (AGENTS.md §15).
+ * token) are redacted (AGENTS.md §15). The file is created 0600 and a new
+ * log directory 0700: the log holds full prompts and tool I/O.
  */
 export class AcpDebugLog {
   private readonly path: string;
@@ -176,7 +182,7 @@ export class AcpDebugLog {
     fileName: string,
     private readonly secrets: Set<string>
   ) {
-    mkdirSync(dir, { recursive: true });
+    ensureLogDir(dir);
     this.path = join(dir, fileName);
   }
 
@@ -195,7 +201,7 @@ export class AcpDebugLog {
       if (secret) line = line.split(secret).join(REDACTED);
     }
     line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
-    appendFileSync(this.path, `${line}\n`);
+    appendLogLine(this.path, line);
   }
 
   close(): void {

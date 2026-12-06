@@ -246,7 +246,11 @@ to anything under Vibe's own directory.
   the ACP handshake as `pi-mistral-bridge` with its real version.
 - Debug logs are written only when `debug: true`, under
   `~/.pi/agent/logs/mistral-bridge/`, with authorization headers and tokens
-  redacted.
+  redacted. They hold full prompts and tool I/O, so the bridge creates its log
+  files owner-only (mode `0600`) and a log directory it creates `0700`. A
+  log file that already exists (for example created with a wider mode by an
+  older version under the same name) is tightened to `0600` the first time
+  this process appends to it; an existing directory is left as it is.
 - Error records are always written, regardless of `debug`, to
   `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl` (ADR-0013). They hold
   a time, a severity, a fixed category and a short sanitised message only —
@@ -296,6 +300,16 @@ to anything under Vibe's own directory.
   `vibe-acp` process that Pi process spawned for `<alias>`).
   The bridge never deletes log files, so while `debug` is on the log
   directory grows with every Pi process; remove old files by hand.
+  The bridge log (`mcp-bridge-<pid>.jsonl`) records request metadata only:
+  client-supplied names (JSON-RPC method, tool name) are cut to 100
+  characters, a Pi tool name is cut the same way, and a request target is
+  logged as its path only (no query string, and for an absolute-form target
+  neither host nor userinfo), also cut to 100 characters. The `callId` in it is a plain SHA-256
+  over the turn, the tool name and the tool arguments: it is **not a secret**
+  (a guess at low-entropy arguments can be confirmed against it), which is one
+  more reason the debug logs are owner-only and should be shared with care.
+  An MCP request body over 4 MiB is answered `413`; a client that keeps
+  sending after that is cut off after one second instead of being drained.
 
 ## Development
 

@@ -1,7 +1,14 @@
 // ADR-0013: bridge errors and warnings go to an always-on, content-free error
 // log file (`errors-<pid>.jsonl`) and errors to Pi's UI — never to stderr.
 
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +19,7 @@ import {
   defaultErrorLogDir,
   errorLogFileName,
   errorNameOf,
+  appendLogLine,
 } from '../src/error-log.ts';
 import { MistralProvider } from '../src/provider.ts';
 
@@ -225,6 +233,21 @@ describe('errorNameOf', () => {
     expect(errorNameOf(null)).toBe('null');
     expect(errorNameOf({ message: 'secret' })).toBe('object');
   });
+
+  it('returns a bounded, sanitised identifier for a hostile error name (S3)', () => {
+    const hostile = new Error('secret');
+    hostile.name = `Boom ${'/tmp/fixture-path/with spaces '.repeat(7)}`;
+    const name = errorNameOf(hostile);
+    expect(name).toMatch(/^[A-Za-z0-9_$]{1,40}$/);
+    expect(name).not.toContain('/');
+    expect(name).not.toContain(' ');
+    const empty = new Error('x');
+    empty.name = '';
+    expect(errorNameOf(empty)).toBe('Error');
+    const symbols = new Error('x');
+    symbols.name = '--- !!! ---';
+    expect(errorNameOf(symbols)).toBe('Error');
+  });
 });
 
 describe('default sink (no sink injected)', () => {
@@ -264,5 +287,32 @@ describe('static guard: no stderr, stdout or console on the runtime path', () =>
       readFileSync(join(srcDir, file), 'utf8').includes(needle)
     );
     expect(offenders).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('existing log file permissions (S1)', () => {
+  it('tightens an existing 0644 log file to 0600 when the bridge appends to it', () => {
+    const dir = tmpDir('perms-existing');
+    const path = join(dir, errorLogFileName(PID));
+    writeFileSync(path, 'old line\n', { mode: 0o644 });
+    chmodSync(path, 0o644); // independent of the umask
+    appendLogLine(path, 'new line');
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readFileSync(path, 'utf8')).toBe('old line\nnew line\n');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('error log file permissions (F6)', () => {
+  it('creates a new log directory 0700 and errors-<pid>.jsonl 0600 even under a permissive umask', () => {
+    const previousUmask = process.umask(0o022);
+    try {
+      const dir = join(tmpDir('perms'), 'logs', 'mistral-bridge');
+      const sink = createFileErrorSink({ dir, pid: PID });
+      sink({ severity: 'warning', category: 'config-unknown-key', message: 'synthetic' });
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dir, errorLogFileName(PID))).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previousUmask);
+    }
   });
 });
