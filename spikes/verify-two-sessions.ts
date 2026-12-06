@@ -3,6 +3,10 @@
  * the REAL vibe-acp (needs an owner-approved paid run; hard budget: exactly
  * 2 prompts on Vibe's default model, no retries).
  *
+ * Variant: unique MCP server name per session (pi1 / pi2) and gating glob
+ * `pi*_pi__*` (start() name 'pi*'); hypothesis: Vibe's MCP registry keys
+ * servers by name, so identical names collapse onto one session's server.
+ *
  * Question: with two CONCURRENT ACP sessions in ONE vibe-acp process, each
  * bound to its own bridge scope listener (`await bridge.openScope()`), does
  * each session see and call only its own tool?
@@ -125,7 +129,7 @@ async function main(): Promise<void> {
     proc = await VibeAcpProcess.start({
       vibeAcpPath: 'vibe-acp',
       cwd,
-      mcpServer: { name: 'pi', url: scopeA.url, token: scopeA.token },
+      mcpServer: { name: 'pi*', url: scopeA.url, token: scopeA.token },
       abortWatchdogMs: 10000,
       debug: false,
       logDir,
@@ -134,12 +138,12 @@ async function main(): Promise<void> {
 
     const sessionA = await proc.newSession({
       cwd,
-      mcpServer: { name: 'pi', url: scopeA.url, token: scopeA.token },
+      mcpServer: { name: 'pi1', url: scopeA.url, token: scopeA.token },
     });
     sessions.push(sessionA);
     const sessionB = await proc.newSession({
       cwd,
-      mcpServer: { name: 'pi', url: scopeB.url, token: scopeB.token },
+      mcpServer: { name: 'pi2', url: scopeB.url, token: scopeB.token },
     });
     sessions.push(sessionB);
 

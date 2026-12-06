@@ -49,6 +49,23 @@ own scope?
   tool calls. Hypothesis to test next: a unique MCP server name per session
   (needs a name-gating glob that matches all of them, ADR-0006/0015).
 
+## Run 3 — unique server name per session (inconclusive)
+
+Owner go: test unique MCP server names (2 prompts). The script variant spawns
+with name `pi*` (gating glob `pi*_pi__*`) and names the sessions `pi1` / `pi2`.
+
+- Neither session called any tool: no `tool_call` event at all, both turns
+  ended with `end_turn`, `A received=[] B received=[]`,
+  `unauthorizedRequests=0` (84,041 tokens total).
+- The glob itself is fine: Vibe matches `VIBE_ENABLED_TOOLS` with `fnmatch`
+  (`core/utils/matching.py`), and `pi*_pi__*` matches `pi1_pi__echo_a`.
+- The bridge does not log `initialize` / `tools/list`, so it is unknown
+  whether Vibe connected to either listener or whether the tools were
+  filtered elsewhere. The run says nothing about the name hypothesis.
+- Budget used for this topic: 6 prompts (4 + 2). Any further real run needs a
+  new owner go. Next cheap step: log MCP request events (content-free)
+  in the bridge, then one more run.
+
 ## Verified against
 
 - Repo at `9b36e66` (branch `feat/listener-per-scope`), vibe-acp 3.1.4.
