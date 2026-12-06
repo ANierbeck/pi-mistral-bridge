@@ -30,6 +30,7 @@ export type ErrorCategory =
   | 'discovery-failed'
   | 'discovery-slow'
   | 'provider-name-collision'
+  | 'provider-no-tools'
   | 'config-unknown-key';
 
 export interface ErrorEvent {

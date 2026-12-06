@@ -2,9 +2,11 @@
 
 ## Status
 
-proposed — 2026-12-06. Owner approved the analysis direction (diagnosis in
+in progress — 2026-12-06. Owner approved the analysis direction (diagnosis in
 chat, 2026-12-06) and asked for implementation; the design choices in
 "Open decisions" are the controller's recommendation, pending owner review.
+Work items A and B are implemented and green in the worktree (uncommitted);
+ADR-0018 stays Proposed until the owner accepts it.
 Decision record: ADR-0018 (Proposed).
 
 ## Problem
@@ -47,9 +49,18 @@ Work item B — visibility (no behaviour change for valid turns):
    `provider-no-tools` and show it via `ctx.ui.notify` (ADR-0013). The message
    is constant text. It carries no prompts, tool names or arguments.
 
-Out of this repo (question to the router peer, not changed here): whether
-retry and follow-up dispatches forward the original `context.tools`. The
-router does not modify requests; it only calls the bridge.
+Answered by the router peer (2026-12-06, verified against its own code,
+origin/main 7e8a933): no retry, re-dispatch, follow-up or fallback path
+rebuilds a bridge request without the original `context.tools` — every
+candidate request flows through one `tryStream` → `hostStreamSimple` path
+that reuses the unchanged context. The tool-less requests observed by the
+bridge are the router's own by-design sub-calls (delegation, bulk_read,
+worker_step), built as a single user message with no tools; via the
+bulk_reader candidate group a mistral-bridge model can serve them, and
+they can run while a main turn is parked — overwriting the provider-wide
+shared tool list. That closes the causal chain for work item A.
+Correlation details and counts: the addendum of 2026-12-06 in
+docs/research/2026-12-03-provider-zero-tool-turns.md.
 
 ## Open decisions
 
@@ -60,35 +71,47 @@ router does not modify requests; it only calls the bridge.
 2. **Environment server.** Recommended: keep `VIBE_MCP_SERVERS` but with an
    empty tool list, so the Vibe-side name gating (`VIBE_ENABLED_TOOLS`) is
    unchanged. Alternative: remove the entry. Check with Vibe before changing.
-3. **Severity of `provider-no-tools`.** Recommended: `warning` (the turn
-   still runs; it just lacks tools). Alternative: `error`.
+3. **Severity of `provider-no-tools`.** Decided (controller, 2026-12-06):
+   `error`, through the existing ADR-0013 anomaly sink and `ctx.ui.notify`
+   path (rate-limited), so the owner actually sees it in the UI. A first
+   turn with no tools in a session never fires it.
 4. **Auxiliary tool-less calls** (compaction, titles) are legitimate. They
-   must not trigger the warning. The warning fires only when the same session
-   had tools and the new turn has none. Owner to confirm this rule.
+   must not trigger the record. It fires only when the same session had
+   tools and the new turn has none. Owner to confirm this rule.
 
 ## Tasks (red first, AGENTS.md §4)
 
 Each test must be observed RED before the code change:
 
-- [ ] T1 (`test/mcp-bridge.test.ts`): two scopes on one bridge. Scope B
+- [x] T1 (`test/mcp-bridge.test.ts`): two scopes on one bridge. Scope B
   `setTools([])` leaves scope A's `tools/list` and `tools/call` of `read_file`
-  working. RED: no scope API yet.
-- [ ] T2 (`test/mcp-bridge.test.ts`): a parked call from scope A reaches only
-  scope A's batch handler.
-- [ ] T3 (`test/mcp-bridge.test.ts`): an unknown token gets `401`; a closed
-  scope's token gets `401`.
-- [ ] T4 (`test/provider.test.ts`): with two ACP sessions in one fake process,
+  working. RED: `TypeError: bridge.openScope is not a function`
+  (test/mcp-bridge.test.ts:637).
+- [x] T2 (`test/mcp-bridge.test.ts`): a parked call from scope A reaches only
+  scope A's batch handler. RED: same `openScope is not a function`
+  (test/mcp-bridge.test.ts:671).
+- [x] T3 (`test/mcp-bridge.test.ts`): an unknown token gets `401`; a closed
+  scope's token gets `401`. RED: same (test/mcp-bridge.test.ts:703).
+- [x] T4 (`test/provider.test.ts`): with two ACP sessions in one fake process,
   a turn with `tools: []` on session B does not change session A's tool list.
-- [ ] T5 (`test/provider.test.ts`): a turn with no tools after a turn with
+  RED: token-equality failure, both `session/new` records carried the same
+  token (test/provider.test.ts:3172).
+- [x] T5 (`test/provider.test.ts`): a turn with no tools after a turn with
   tools in the same session records `provider-no-tools` (content-free) and
-  calls `ui.notify`; a first turn with no tools does not.
-- [ ] Implement T1–T5 until green; then full gates.
+  calls `ui.notify`; a first turn with no tools does not. RED: no
+  `provider-no-tools` record existed yet (ENOENT, test/provider.test.ts:3235).
+- [x] Implement T1–T5 until green; then full gates (all green, see
+  Verification).
 
 ## Verification
 
 - Gates (worktree, before commit): `npx tsc --noEmit`, `npm run lint`,
   `npm run format:check`, `npx vitest run`, `npm run test:coverage` with the
   thresholds in `vitest.config.ts` unchanged, `npm run build`.
+- Run (2026-12-06, worktree at `c246f90`, uncommitted implementation): all
+  green — `tsc` clean; `lint` 0 errors (1 pre-existing warning,
+  `src/index.ts:158`); `format:check` clean; `vitest run` 426/426 in 13
+  files; coverage green with thresholds unchanged; `build` green.
 - No real `vibe-acp` runs (AGENTS.md §4). The ACP side uses the in-process
   fake agent; the MCP side uses a real client on loopback.
 - After merge and owner go: one owner-approved real provider-mode check with a

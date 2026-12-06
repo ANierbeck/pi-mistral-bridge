@@ -244,9 +244,12 @@ export interface ProviderProcessEnvParams {
    */
   modelAlias?: string | undefined;
   /**
-   * The bridge MCP server of the owning Pi session. Omit for a discovery-only
-   * process: no `VIBE_ENABLED_TOOLS` / `VIBE_MCP_SERVERS` are set and
-   * `session/new` gets `mcpServers: []`, so the process serves no Pi tools.
+   * The bridge MCP server entry for `VIBE_MCP_SERVERS`: the bridge's DEFAULT
+   * scope, which serves an EMPTY tool list — the scope a `session/new` passes
+   * in its `mcpServers` replaces it for that session (ADR-0018). Omit for a
+   * discovery-only process: no `VIBE_ENABLED_TOOLS` / `VIBE_MCP_SERVERS` are
+   * set and `session/new` gets `mcpServers: []`, so the process serves no Pi
+   * tools.
    */
   mcpServer?: BridgeMcpServer | undefined;
 }

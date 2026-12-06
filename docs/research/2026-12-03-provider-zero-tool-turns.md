@@ -141,3 +141,36 @@ re-dispatch:
 
 Verified against: mcp-bridge debug logs of 2026-12-03 (three runs), read
 with a content-free analysis script (event names, counts, timestamps only).
+
+## Router peer answer (2026-12-06)
+
+The router peer verified against its own code (origin/main 7e8a933): no
+retry, re-dispatch, follow-up or fallback path builds a bridge request
+without the original context.tools — all candidate requests flow through
+one tryStream (stream-proxy.ts:195) → hostStreamSimple (stream-proxy.ts:306)
+path reusing the unchanged context of driveStream
+(stream-orchestrator.ts:1068). The classifier chain is ruled out: 0 of 399
+classifier-decision records name a mistral-bridge model ref.
+
+The tool-less requests are the router's own by-design sub-calls:
+delegation (delegation.ts:293-312), bulk_read (bulk-read.ts:365-390) and
+worker_step (worker-step.ts:68-84) each build a request with a single user
+message and no tools field. Via the bulk_reader candidate group a
+mistral-bridge model can serve them: in the scanned window 139 bulk_reader
+resolutions listed a mistral-bridge candidate (first candidate in 14,
+second in 125), next to 252 delegation and 247 bulk_read log lines. Counts
+only, no content.
+
+Timestamp correlation (2026-12-06, content-free): comparing all 460
+zero-tool tools_updated events across the bridge debug logs with the 502
+delegation/bulk_read lines in the router log, only 11 fall within ±3 s of a
+sub-call line (no timezone artifact: offsets of ±1 h give 5 and 4 matches).
+This is expected and does not weaken the causal chain: the router log only
+records the router session's own sub-call invocations, while bridge
+processes serve several Pi sessions (subagent sessions use bulk_read
+heavily), and which candidate model actually served each router sub-call
+was not measured. The causal chain rests on code evidence — the
+provider-wide shared tool list plus by-design tool-less sub-calls that can
+be served by mistral-bridge models — not on this correlation. The
+per-session scope fix (ADR-0018) is robust regardless of which session
+produced a sub-call: every sub-call runs in its own ACP session and scope.

@@ -180,6 +180,14 @@ export class AcpDebugLog {
     this.path = join(dir, fileName);
   }
 
+  /**
+   * Registers a secret learned at runtime (a per-session scope token,
+   * ADR-0018): it is redacted from every line written from now on.
+   */
+  addSecret(secret: string): void {
+    if (secret && !this.secrets.includes(secret)) this.secrets.push(secret);
+  }
+
   /** Synchronous append: a crash must not lose already-logged lines. */
   write(direction: 'client->agent' | 'agent->client' | 'system', message: unknown): void {
     let line = JSON.stringify({ t: new Date().toISOString(), direction, message });
@@ -1056,6 +1064,9 @@ export class VibeAcpProcess {
   }
 
   async newSession(params: NewSessionParams): Promise<AcpSession> {
+    // the per-session scope token travels in the request below and must never
+    // appear in the debug log (ADR-0018, AGENTS.md §15)
+    if (params.mcpServer) this.debugLog?.addSecret(params.mcpServer.token);
     const response = await this.request<acp.NewSessionResponse>('session/new', {
       cwd: params.cwd,
       mcpServers: params.mcpServer ? [buildAcpMcpServerEntry(params.mcpServer)] : [],
