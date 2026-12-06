@@ -4,7 +4,8 @@
  * The bridge owns exactly one config file pair (AGENTS.md §6): a global
  * `~/.pi/agent/mistral-bridge.json` and an optional project override
  * `.pi/mistral-bridge.json` (relative to the Pi session cwd), merged
- * project-over-global. Loading is strictly read-only: the bridge never
+ * project-over-global. Security-sensitive keys are honoured only from the
+ * global file (ADR-0020). Loading is strictly read-only: the bridge never
  * writes Pi-owned files (models.json, settings.json, ...) and never reads
  * anything under `~/.vibe/` — Vibe's authentication is Vibe's business
  * (AGENTS.md §14).
@@ -94,8 +95,8 @@ export interface BridgeConfig {
   modelRefreshIntervalMs: number;
   /**
    * ADR-0014: absolute path prefixes a provider-mode read (a `read_file`
-   * builtin call, ADR-0016) may touch. Replaced, not merged,
-   * by the project override; an empty array disables the read exception.
+   * builtin call, ADR-0016) may touch. Global-file only (ADR-0020); an
+   * empty array disables the read exception.
    */
   providerAllowedReadPaths: readonly string[];
   /**
@@ -240,16 +241,23 @@ function defaultProviderAllowedReadPaths(home: string): string[] {
 /**
  * Validates one parsed config file onto the draft. Wrong types and invalid
  * values throw a clear error naming file, key and expectation; unknown keys
- * only warn (forward compatibility) and are ignored.
+ * only warn (forward compatibility) and are ignored. In the project layer
+ * (ADR-0020), security-sensitive keys are ignored before validation and
+ * warn once each, naming the key and the file path but never the value.
  */
 function applyLayer(
   draft: ConfigDraft,
   raw: Record<string, unknown>,
   path: string,
   warn: ErrorSink,
-  home: string
+  home: string,
+  layer: ConfigLayer
 ): void {
   for (const [key, value] of Object.entries(raw)) {
+    if (layer === 'project' && PROJECT_SENSITIVE_KEYS.has(key)) {
+      warnProjectKeyIgnored(warn, path, key);
+      continue;
+    }
     switch (key) {
       case 'vibeAcpPath':
       case 'providerName': {
@@ -308,6 +316,10 @@ function applyLayer(
         if (!isPlainObject(value)) fail(path, key, 'an object', value);
         const ask = (draft.askVibe ??= {});
         for (const [subKey, subValue] of Object.entries(value)) {
+          if (layer === 'project' && subKey === 'autoApprove') {
+            warnProjectKeyIgnored(warn, path, `askVibe.${subKey}`);
+            continue;
+          }
           switch (subKey) {
             case 'enabled':
             case 'autoApprove': {
@@ -342,6 +354,37 @@ function applyLayer(
 /** Longest unknown-key name an error record carries (ADR-0013: content-free). */
 const MAX_REPORTED_KEY_LENGTH = 40;
 
+/** Which config layer a file is read from (ADR-0020: the project layer ignores sensitive keys). */
+type ConfigLayer = 'global' | 'project';
+
+/**
+ * ADR-0020 / ADR-0021: security-sensitive keys, honoured only from the global
+ * config file. Each can execute code (`vibeAcpPath` is spawned), widen
+ * provider-mode file reads (`providerAllowedReadPaths`), persist prompts and
+ * tool I/O under the user's home (`debug`), or relax permission gating
+ * (`askVibe.autoApprove`, handled as a subkey in {@link applyLayer}).
+ */
+const PROJECT_SENSITIVE_KEYS: ReadonlySet<string> = new Set([
+  'vibeAcpPath',
+  'providerAllowedReadPaths',
+  'debug',
+]);
+
+/**
+ * Warns that a security-sensitive key in the project file is ignored
+ * (ADR-0020): the key and the project file path, never the value. The key
+ * comes first and the path last because the error log truncates messages
+ * (`MAX_ERROR_MESSAGE_LENGTH`): a long project path must cut the path, not
+ * the key.
+ */
+function warnProjectKeyIgnored(warn: ErrorSink, path: string, key: string): void {
+  warn({
+    severity: 'warning',
+    category: 'config-project-key-ignored',
+    message: `project config key "${key}" ignored (global-only, ADR-0020): ${path}`,
+  });
+}
+
 /**
  * Unknown keys are reported content-free (ADR-0013): the key reduced to
  * `[A-Za-z0-9._-]` and at most {@link MAX_REPORTED_KEY_LENGTH} characters,
@@ -366,8 +409,10 @@ function deepFreeze<T>(value: T): T {
 /**
  * Loads the bridge config: global `<home>/.pi/agent/mistral-bridge.json`, then
  * the project override `<cwd>/.pi/mistral-bridge.json` merged over it, with
- * defaults for everything unset. The result is deeply frozen. Read-only: no
- * file is ever created or modified, and nothing under `~/.vibe/` is read.
+ * defaults for everything unset. Security-sensitive keys are honoured only
+ * from the global file; the project layer ignores them and warns once each
+ * (ADR-0020). The result is deeply frozen. Read-only: no file is ever created
+ * or modified, and nothing under `~/.vibe/` is read.
  */
 export function loadConfig(cwd: string, options: LoadConfigOptions = {}): BridgeConfig {
   const home = options.home ?? homedir();
@@ -376,11 +421,11 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
 
   const globalPath = join(home, ...GLOBAL_CONFIG_PATH_PARTS);
   const globalRaw = readConfigFile(globalPath);
-  if (globalRaw !== undefined) applyLayer(draft, globalRaw, globalPath, warn, home);
+  if (globalRaw !== undefined) applyLayer(draft, globalRaw, globalPath, warn, home, 'global');
 
   const projectPath = join(cwd, ...PROJECT_CONFIG_PATH_PARTS);
   const projectRaw = readConfigFile(projectPath);
-  if (projectRaw !== undefined) applyLayer(draft, projectRaw, projectPath, warn, home);
+  if (projectRaw !== undefined) applyLayer(draft, projectRaw, projectPath, warn, home, 'project');
 
   const config: BridgeConfig = {
     vibeAcpPath: draft.vibeAcpPath ?? DEFAULT_VIBE_ACP_PATH,

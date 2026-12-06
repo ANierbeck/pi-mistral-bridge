@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BridgeConfig } from '../src/config.ts';
 import type { ErrorEvent } from '../src/error-log.ts';
+import { MAX_ERROR_MESSAGE_LENGTH, sanitiseMessage } from '../src/error-log.ts';
 import {
   DEFAULT_ABORT_WATCHDOG_MS,
   DEFAULT_DISCOVERY_TIMEOUT_MS,
@@ -399,11 +400,11 @@ describe('provider read allowlist (ADR-0014)', () => {
     ]);
   });
 
-  it('replaces (does not merge) the global array with the project file', () => {
+  it('ignores providerAllowedReadPaths from the project file and keeps the global array', () => {
     const { home, cwd } = makeSandbox();
     writeGlobal(home, JSON.stringify({ providerAllowedReadPaths: ['~/global-a'] }));
     writeProject(cwd, JSON.stringify({ providerAllowedReadPaths: ['~/project-a'] }));
-    expect(load(cwd, home).providerAllowedReadPaths).toEqual([join(home, 'project-a')]);
+    expect(load(cwd, home).providerAllowedReadPaths).toEqual([join(home, 'global-a')]);
   });
 
   it('accepts an empty array (disables the read exception entirely)', () => {
@@ -422,7 +423,7 @@ describe('provider read allowlist (ADR-0014)', () => {
 
   it('rejects entries that are neither absolute nor ~-relative', () => {
     const { home, cwd } = makeSandbox();
-    writeProject(cwd, JSON.stringify({ providerAllowedReadPaths: ['relative/path'] }));
+    writeGlobal(home, JSON.stringify({ providerAllowedReadPaths: ['relative/path'] }));
     const message = loadError(cwd, home);
     expect(message).toContain('providerAllowedReadPaths');
     expect(message).toContain('absolute');
@@ -431,11 +432,11 @@ describe('provider read allowlist (ADR-0014)', () => {
 
   it('rejects non-string and empty-string entries', () => {
     const nonString = makeSandbox();
-    writeProject(nonString.cwd, JSON.stringify({ providerAllowedReadPaths: ['/abs', 42] }));
+    writeGlobal(nonString.home, JSON.stringify({ providerAllowedReadPaths: ['/abs', 42] }));
     expect(loadError(nonString.cwd, nonString.home)).toContain('providerAllowedReadPaths');
 
     const emptyString = makeSandbox();
-    writeProject(emptyString.cwd, JSON.stringify({ providerAllowedReadPaths: [''] }));
+    writeGlobal(emptyString.home, JSON.stringify({ providerAllowedReadPaths: [''] }));
     expect(loadError(emptyString.cwd, emptyString.home)).toContain('providerAllowedReadPaths');
   });
 
@@ -444,5 +445,215 @@ describe('provider read allowlist (ADR-0014)', () => {
     const config = load(cwd, home);
     expect(Object.isFrozen(config.providerAllowedReadPaths)).toBe(true);
     expect(Object.isFrozen(config.providerDeniedReadPaths)).toBe(true);
+  });
+});
+
+describe('project config cannot set sensitive keys (ADR-0020)', () => {
+  it('ignores vibeAcpPath from the project file: global/default value stays, warning names key and file path, not the value', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ vibeAcpPath: '/tmp/fixture-vibe-acp' }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.vibeAcpPath).toBe(DEFAULT_VIBE_ACP_PATH);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('vibeAcpPath');
+    expect(warnings[0]).toContain(projectPath);
+    expect(warnings[0]).not.toContain('/tmp/fixture-vibe-acp');
+  });
+
+  it('ignores providerAllowedReadPaths from the project file: global/default value stays, warning names key and file path, not the value', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ providerAllowedReadPaths: ['/tmp/fixture-secrets'] }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.providerAllowedReadPaths).toEqual([
+      join(home, '.pi', 'agent', 'skills'),
+      join(home, '.pi', 'agent', 'npm'),
+    ]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('providerAllowedReadPaths');
+    expect(warnings[0]).toContain(projectPath);
+    expect(warnings[0]).not.toContain('/tmp/fixture-secrets');
+  });
+
+  it('ignores askVibe.autoApprove from the project file but still applies other askVibe keys', () => {
+    const { home, cwd } = makeSandbox();
+    const autoApproveValue = '/tmp/fixture-auto-approve';
+    writeProject(
+      cwd,
+      JSON.stringify({
+        askVibe: { enabled: false, defaultMode: 'plan', autoApprove: autoApproveValue },
+      })
+    );
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.askVibe.autoApprove).toBe(false);
+    expect(config.askVibe.enabled).toBe(false);
+    expect(config.askVibe.defaultMode).toBe('plan');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('askVibe.autoApprove');
+    expect(warnings[0]).toContain(join(cwd, '.pi', 'mistral-bridge.json'));
+    expect(warnings[0]).not.toContain(autoApproveValue);
+  });
+
+  it('emits one warning per sensitive key in the project file, each with the key and file path only', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(
+      cwd,
+      JSON.stringify({
+        vibeAcpPath: '/tmp/fixture-vibe-acp',
+        providerAllowedReadPaths: ['/tmp/fixture-secrets'],
+        askVibe: { autoApprove: true },
+      })
+    );
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.vibeAcpPath).toBe(DEFAULT_VIBE_ACP_PATH);
+    expect(config.providerAllowedReadPaths).toEqual([
+      join(home, '.pi', 'agent', 'skills'),
+      join(home, '.pi', 'agent', 'npm'),
+    ]);
+    expect(config.askVibe.autoApprove).toBe(false);
+    expect(warnings).toHaveLength(3);
+    for (const key of ['vibeAcpPath', 'providerAllowedReadPaths', 'askVibe.autoApprove']) {
+      const matching = warnings.filter((message) => message.includes(key));
+      expect(matching).toHaveLength(1);
+      expect(matching[0]).toContain(projectPath);
+    }
+    expect(warnings.join('\n')).not.toContain('/tmp/fixture-vibe-acp');
+    expect(warnings.join('\n')).not.toContain('/tmp/fixture-secrets');
+  });
+
+  it('records sensitive-key warnings as warning/config-project-key-ignored events', () => {
+    const { home, cwd } = makeSandbox();
+    writeProject(cwd, JSON.stringify({ vibeAcpPath: '/tmp/fixture-vibe-acp' }));
+    const events: ErrorEvent[] = [];
+    loadConfig(cwd, { home, env: {}, onWarn: (event) => events.push(event) });
+    expect(events.map((event) => [event.severity, event.category])).toEqual([
+      ['warning', 'config-project-key-ignored'],
+    ]);
+    expect(events[0].message).toContain('vibeAcpPath');
+    expect(events[0].message).toContain(join(cwd, '.pi', 'mistral-bridge.json'));
+    expect(events[0].message).not.toContain('/tmp/fixture-vibe-acp');
+  });
+
+  it('still honours the same keys from the GLOBAL file, with no project file present', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(
+      home,
+      JSON.stringify({
+        vibeAcpPath: '/opt/fixture-vibe-acp',
+        providerAllowedReadPaths: ['/opt/fixture-global-reads'],
+        askVibe: { autoApprove: true },
+      })
+    );
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.vibeAcpPath).toBe('/opt/fixture-vibe-acp');
+    expect(config.providerAllowedReadPaths).toEqual(['/opt/fixture-global-reads']);
+    expect(config.askVibe.autoApprove).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps the global value when the project file also sets the same sensitive key', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ vibeAcpPath: '/opt/fixture-global-vibe-acp' }));
+    writeProject(cwd, JSON.stringify({ vibeAcpPath: '/tmp/fixture-project-vibe-acp' }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.vibeAcpPath).toBe('/opt/fixture-global-vibe-acp');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('vibeAcpPath');
+    expect(warnings[0]).not.toContain('/tmp/fixture-project-vibe-acp');
+  });
+
+  it('ignores debug from the project file (it persists prompts and tool I/O under the home dir): default stays, warning names key and file path', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ debug: true }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"debug"');
+    expect(warnings[0]).toContain(projectPath);
+  });
+
+  it('ignores a wrong-typed debug in the project file before validation (warning, no throw)', () => {
+    const { home, cwd } = makeSandbox();
+    writeProject(cwd, JSON.stringify({ debug: 'yes' }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('yes');
+  });
+
+  it('keeps debug: true from the global file when the project file sets debug: false', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ debug: true }));
+    writeProject(cwd, JSON.stringify({ debug: false }));
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.debug).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"debug"');
+  });
+
+  it('puts the key first and the project file path last in the warning message', () => {
+    const { home, cwd } = makeSandbox();
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    writeProject(cwd, JSON.stringify({ vibeAcpPath: '/tmp/fixture-vibe-acp' }));
+    const warnings: string[] = [];
+    load(cwd, home, warnings);
+    expect(warnings).toEqual([
+      `project config key "vibeAcpPath" ignored (global-only, ADR-0020): ${projectPath}`,
+    ]);
+  });
+
+  it('keeps the key in the recorded (sanitised) message when the project path is 150 characters long', () => {
+    // Guaranteed: the key and the fixed prefix always survive the 200-character
+    // limit; the path is kept as far as the limit allows (a prefix of it).
+    const { root, home } = makeSandbox();
+    const longDir = 'p'.repeat(150);
+    const cwd = join(root, longDir);
+    mkdirSync(cwd, { recursive: true });
+    const projectPath = join(cwd, '.pi', 'mistral-bridge.json');
+    expect(projectPath.length).toBeGreaterThan(150);
+    writeProject(cwd, JSON.stringify({ askVibe: { autoApprove: true } }));
+    const events: ErrorEvent[] = [];
+    loadConfig(cwd, { home, env: {}, onWarn: (event) => events.push(event) });
+    expect(events).toHaveLength(1);
+    const recorded = sanitiseMessage(events[0].message);
+    expect(recorded.length).toBeLessThanOrEqual(MAX_ERROR_MESSAGE_LENGTH);
+    expect(recorded).toContain('"askVibe.autoApprove"');
+    const prefix = 'project config key "askVibe.autoApprove" ignored (global-only, ADR-0020): ';
+    expect(recorded.startsWith(prefix)).toBe(true);
+    const keptPath = recorded.slice(prefix.length);
+    expect(keptPath.length).toBeGreaterThan(0);
+    expect(projectPath.startsWith(keptPath)).toBe(true);
+  });
+
+  it('still lets non-sensitive keys in the project file override the global file', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ providerName: 'global-name' }));
+    writeProject(
+      cwd,
+      JSON.stringify({
+        providerName: 'project-name',
+        toolPreTimeoutMs: 30_000,
+        askVibe: { enabled: false, defaultMode: 'plan' },
+      })
+    );
+    const warnings: string[] = [];
+    const config = load(cwd, home, warnings);
+    expect(config.providerName).toBe('project-name');
+    expect(config.toolPreTimeoutMs).toBe(30_000);
+    expect(config.askVibe.enabled).toBe(false);
+    expect(config.askVibe.defaultMode).toBe('plan');
+    expect(warnings).toEqual([]);
   });
 });

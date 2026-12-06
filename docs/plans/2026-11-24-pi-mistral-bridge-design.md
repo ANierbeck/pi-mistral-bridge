@@ -94,6 +94,12 @@ calls are parked → abort open prompt, mark dirty.
 | `askVibe.autoApprove` | `false` | approve Vibe permissions without UI |
 | `debug` | `false` | JSON-RPC log under `~/.pi/agent/logs/mistral-bridge/` (files `0600`, new directories `0700`) |
 
+Update (2026-12-06, extended 2026-12-07): the project file cannot set
+security-sensitive keys (`vibeAcpPath`, `providerAllowedReadPaths`,
+`askVibe.autoApprove`, `debug`); they are honoured only from the global
+file — [ADR-0020](../adr/0020-project-config-cannot-set-sensitive-keys.md),
+[ADR-0021](../adr/0021-debug-is-a-global-only-config-key.md).
+
 ### Out of scope (YAGNI)
 
 Vibe slash commands, voice, loops, review, connectors; writing Vibe's native
