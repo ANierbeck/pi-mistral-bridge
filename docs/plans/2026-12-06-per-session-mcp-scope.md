@@ -13,7 +13,7 @@ docs/research/2026-12-06-two-concurrent-sessions-spike.md. Remaining:
 merge of PR #39.
 Decision record: ADR-0018 (Accepted 2026-12-06).
 
-Update 2026-12-06 (review minors, `docs/plans/2026-12-06-review-minors-0-3-0.md`):
+Update 2026-12-06 (review minors, `docs/plans/2026-12-06-review-minors-listener-lifecycle.md`):
 in provider mode the default scope is never handed to Vibe, so the provider
 now closes its idle listener right after creating the bridge
 (`McpBridge.closeDefaultScope()`); session scopes are unchanged, and no
