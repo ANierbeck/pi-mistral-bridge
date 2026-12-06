@@ -220,6 +220,8 @@ const REDACTED = '<redacted>';
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 /** Answer for a call still parked when its scope (or the whole bridge) closes. */
 const CLOSED_WITH_PARKED_MESSAGE = 'MCP bridge closed while the Pi tool was still parked';
+/** Answer for a call that passed auth on a scope that closed before the call could park. */
+const CLOSED_SCOPE_MESSAGE = 'MCP scope closed before the Pi tool call could start';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -344,7 +346,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       // parked before the close; the batch timer drops closed-scope batches
       // without answering — Sourcery #3)
       log('call_on_closed_scope', { name: toolName || null });
-      return Promise.resolve(textResult(CLOSED_WITH_PARKED_MESSAGE, true));
+      return Promise.resolve(textResult(CLOSED_SCOPE_MESSAGE, true));
     }
     if (!piToolName || !state.tools.some((tool) => tool.name === piToolName)) {
       log('unknown_tool', { name: toolName || null });
@@ -512,13 +514,21 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       { name: serverName, version: acpClientInfo().version },
       { capabilities: { tools: {} } }
     );
-    server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: state.tools.map((tool) => ({
-        name: `${PI_TOOL_PREFIX}${tool.name}`,
-        description: tool.description ?? '',
-        inputSchema: toInputSchema(tool.parameters),
-      })),
-    }));
+    server.setRequestHandler(ListToolsRequestSchema, () => {
+      if (state.closed) {
+        // the list passed auth on a scope that closed in between: a closed
+        // scope serves no tools (symmetric with handleCallTool)
+        log('list_on_closed_scope');
+        return { tools: [] };
+      }
+      return {
+        tools: state.tools.map((tool) => ({
+          name: `${PI_TOOL_PREFIX}${tool.name}`,
+          description: tool.description ?? '',
+          inputSchema: toInputSchema(tool.parameters),
+        })),
+      };
+    });
     server.setRequestHandler(CallToolRequestSchema, (request) =>
       handleCallTool(state, request.params.name, request.params.arguments)
     );

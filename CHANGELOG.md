@@ -24,7 +24,8 @@ Semantic Versioning.
 
 - New error category `provider-no-tools`: a turn that arrives with
   an empty Pi tool list in a session that had tools is recorded
-  content-free in the error log and shown in Pi's UI (ADR-0013).
+  content-free as a warning in the error log (no UI notification)
+  (ADR-0013).
 
 ## 0.2.0 - 2026-12-04
 

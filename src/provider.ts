@@ -697,6 +697,16 @@ export class MistralProvider {
     state.acpSessionId = null;
     state.pendingToolBatch = null;
     state.dirty = false;
+    // computed before any process, session or scope exists, so nothing that
+    // can throw sits between scope registration and the prompt cleanup below
+    const transcript = renderTranscript(context.messages);
+    // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
+    // model does not imitate the past-tool-call records as text (real-run
+    // finding after an abort-triggered rebuild, ADR-0003; record shape and
+    // detection per ADR-0010).
+    const promptText = systemPrompt
+      ? `${systemPrompt}\n\n${HISTORY_PREAMBLE}\n\n${transcript}`
+      : `${HISTORY_PREAMBLE}\n\n${transcript}`;
     const proc = await pool.get(modelAlias);
     // one scope per ACP session (ADR-0018): its own token, tool list and
     // batch handler; the session/new entry below points Vibe at it
@@ -721,14 +731,6 @@ export class MistralProvider {
     // model delta/continue instead of rebuilding on every call (ADR-0007)
     state.modelAlias = modelAlias;
     state.systemPromptDigest = hashText(systemPrompt);
-    const transcript = renderTranscript(context.messages);
-    // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
-    // model does not imitate the past-tool-call records as text (real-run
-    // finding after an abort-triggered rebuild, ADR-0003; record shape and
-    // detection per ADR-0010).
-    const promptText = systemPrompt
-      ? `${systemPrompt}\n\n${HISTORY_PREAMBLE}\n\n${transcript}`
-      : `${HISTORY_PREAMBLE}\n\n${transcript}`;
     let prompt: AcpPrompt;
     try {
       prompt = session.prompt(promptText);

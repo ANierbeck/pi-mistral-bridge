@@ -772,9 +772,56 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     ]);
     expect(res.status).toBe(200);
     const text = await res.text();
-    expect(text).toContain('MCP bridge closed while the Pi tool was still parked');
+    expect(text).toContain('MCP scope closed before the Pi tool call could start');
     expect(lines.some((l) => l.includes('call_on_closed_scope'))).toBe(true);
     expect(batches).toEqual([]); // the call was never parked
+  });
+
+  it('answers a tools/list that passed auth right before its scope closed with no tools (list_on_closed_scope)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = bridge.openScope();
+    scope.setTools(TOOLS);
+
+    // auth is checked the moment the request arrives, but the body is only
+    // completed after scope.close(): the ListTools handler then runs on an
+    // already closed scope and must not serve its tools anymore
+    let releaseBody!: () => void;
+    const held = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":8,'));
+        releaseBody = () => {
+          controller.enqueue(new TextEncoder().encode('"method":"tools/list","params":{}}'));
+          controller.close();
+        };
+      },
+    });
+    const pending = fetch(bridge.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: held,
+      duplex: 'half',
+    } as RequestInit);
+
+    await sleep(150); // the request reached the bridge and passed auth
+    scope.close();
+    releaseBody();
+
+    const res = await Promise.race([
+      pending,
+      sleep(2_000).then(() => {
+        throw new Error('the in-flight list never resolved');
+      }),
+    ]);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('pi__echo');
+    expect(text).toContain('"tools":[]');
+    expect(lines.some((l) => l.includes('list_on_closed_scope'))).toBe(true);
   });
 
   it('openScope() throws after close(): no new scope on a closed bridge', async () => {

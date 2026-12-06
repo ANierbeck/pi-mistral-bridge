@@ -50,8 +50,9 @@ Work item A — per-session scope (ADR-0018):
 Work item B — visibility (no behaviour change for valid turns):
 
 4. When a turn arrives with an empty Pi tool list in a session that had
-   tools before, record a content-free error entry with category
-   `provider-no-tools` and show it via `ctx.ui.notify` (ADR-0013). The message
+   tools before, record a content-free entry with category
+   `provider-no-tools` and severity `warning` in the error log only, with no
+   UI notification (ADR-0013; Open decision 4). The message
    is constant text. It carries no prompts, tool names or arguments.
 
 Answered by the router peer (2026-12-06, verified against its own code,
