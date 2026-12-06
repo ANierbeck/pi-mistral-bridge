@@ -5,7 +5,7 @@
  *
  * - One loopback MCP bridge per Pi session serves the current Pi tools as
  *   `pi__<tool>` (ADR-0002, AGENTS.md §15) with ONE scope per ACP session
- *   (ADR-0018): each `session/new` hands Vibe that scope's URL + token, and
+ *   (ADR-0018): each `session/new` hands Vibe that scope's own listener URL + token, and
  *   before every prompt the current `Context.tools` are pushed into the
  *   owning session's scope via `setTools`.
  * - One `VibeProcessPool` per Pi session, keyed by the model alias
@@ -97,7 +97,7 @@ import {
   renderDelta,
   renderTranscript,
 } from './transcript.ts';
-import type { BridgeMcpServer } from './vibe-protocol.ts';
+import { sessionMcpServerName, type BridgeMcpServer } from './vibe-protocol.ts';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -299,6 +299,8 @@ export class MistralProvider {
   private readonly errorSink: ErrorSink;
   private bridge: McpBridge | null = null;
   private pool: VibeProcessPool | null = null;
+  /** Debug-log sink of the bridge log file; undefined unless `config.debug` is on. */
+  private debugLogger: ((line: string) => void) | undefined;
   /**
    * One memoized in-flight resource creation: concurrent first calls share it,
    * so a racing second `ensureResources` can never leak a second bridge/pool.
@@ -307,7 +309,7 @@ export class MistralProvider {
   private readonly live = new Map<string, LiveTurn>();
   /**
    * ACP session id → that session's MCP scope (ADR-0018). A scope is closed
-   * with its session, so its token never outlives the session it serves.
+   * with its session, so its listener never outlives the session it serves.
    */
   private readonly scopes = new Map<string, BridgeScope>();
   /**
@@ -413,6 +415,7 @@ export class MistralProvider {
           appendFileSync(join(logDir, debugLogFileName('mcp-bridge')), `${line}\n`);
         }
       : undefined;
+    this.debugLogger = logger;
     const createBridge = this.options.createBridge ?? createMcpBridge;
     this.bridge = await createBridge({
       toolPreTimeoutMs: config.toolPreTimeoutMs,
@@ -684,14 +687,16 @@ export class MistralProvider {
       await existing.session.cancel().catch(() => {});
       await existing.session.close().catch(() => {});
     }
-    // close the old ACP session's scope (ADR-0018): its token dies with the
-    // session, so nothing can reach its tool list or parked calls anymore
+    // close the old ACP session's scope (ADR-0018): its listener and token die
+    // with the session, so nothing can reach its tool list or parked calls anymore
     const oldSessionId = state.acpSessionId;
     if (oldSessionId !== null) {
       const oldScope = this.scopes.get(oldSessionId);
       if (oldScope) {
         this.scopes.delete(oldSessionId);
-        oldScope.close();
+        // state closes now; the listener shutdown runs in the background so a
+        // rebuild is never delayed by its grace period (bridge.close() awaits it)
+        void oldScope.close();
       }
     }
     state.acpSessionId = null;
@@ -708,22 +713,25 @@ export class MistralProvider {
       ? `${systemPrompt}\n\n${HISTORY_PREAMBLE}\n\n${transcript}`
       : `${HISTORY_PREAMBLE}\n\n${transcript}`;
     const proc = await pool.get(modelAlias);
-    // one scope per ACP session (ADR-0018): its own token, tool list and
-    // batch handler; the session/new entry below points Vibe at it
-    const scope = bridge.openScope();
+    // one scope per ACP session (ADR-0018): its own listener, token, tool list
+    // and batch handler; the session/new entry below points Vibe at it under
+    // a server name of its own (ADR-0019: Vibe keys MCP auth state by name)
+    const scope = await bridge.openScope();
+    const mcpServerName = sessionMcpServerName(bridge.serverName, scope.label);
     let session: AcpSession;
     try {
       session = await proc.newSession({
         cwd: this.options.cwd,
-        mcpServer: { name: bridge.serverName, url: scope.url, token: scope.token },
+        mcpServer: { name: mcpServerName, url: scope.url, token: scope.token },
       });
     } catch (error) {
       // never leak a scope whose ACP session was not created
-      scope.close();
+      void scope.close();
       throw error;
     }
     state.acpSessionId = session.sessionId;
     this.scopes.set(session.sessionId, scope);
+    this.logSessionScope(session.sessionId, scope.label, mcpServerName);
     scope.onBatch((calls) => this.onBatch(scope, calls));
     // the session's scope serves the current Pi tools from its first prompt on
     scope.setTools(tools.map(toBridgeTool));
@@ -739,12 +747,29 @@ export class MistralProvider {
       // (closed session / dead child): close it and its scope, and detach
       // the state before propagating (Sourcery #1 / ADR-0018)
       await session.close().catch(() => {});
-      scope.close();
+      void scope.close();
       this.scopes.delete(session.sessionId);
       state.acpSessionId = null;
       throw error;
     }
     this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);
+  }
+
+  /** Debug log (content-free): links an ACP session id to its MCP scope label and server name. */
+  private logSessionScope(acpSessionId: string, scopeLabel: number, mcpServer: string): void {
+    try {
+      this.debugLogger?.(
+        JSON.stringify({
+          t: new Date().toISOString(),
+          ev: 'session_scope',
+          acpSessionId,
+          scope: scopeLabel,
+          mcpServer,
+        })
+      );
+    } catch {
+      // debug logging must never break a turn (AGENTS.md §15)
+    }
   }
 
   /** Registers a new (prompt, stream) pair on a live turn and starts its consume loop. */

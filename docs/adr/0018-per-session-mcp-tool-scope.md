@@ -2,8 +2,7 @@
 
 ## Status
 
-Proposed — 2026-12-06. Not yet agreed by the owner; edits allowed until
-accepted (AGENTS.md §12).
+Accepted — 2026-12-06.
 
 ## Context
 
@@ -45,16 +44,25 @@ the other 3 had 32 tools. See `docs/research/2026-12-03-provider-zero-tool-turns
    `session/new`; the `VIBE_ENABLED_TOOLS` name gating (ADR-0006) is
    unchanged.
 4. **Unknown tokens stay rejected** with `401` (existing behaviour).
-5. The process model of ADR-0007 (one process per model alias) is unchanged.
+5. **One loopback listener per scope.** Each scope binds its own HTTP
+   listener on `127.0.0.1` with a random port and its own random bearer
+   token, and accepts only that token. A token of one scope is rejected
+   with `401` on another scope's port. Closing a scope closes its
+   listener; closing the bridge closes every listener.
+6. The process model of ADR-0007 (one process per model alias) is unchanged.
 
 ## Consequences
 
 - An auxiliary turn with no tools can no longer remove the tools of a running
   turn, and no session can see another session's tool list. Least privilege
   holds per session.
-- More state per session (one token, one scope object). Scopes are torn down
-  on session end and on provider dispose, so no orphaned state remains
+- More state per session (one token, one scope object, one loopback
+  port). Scopes and their listeners are torn down on session end and on
+  provider dispose, so no orphaned state or open port remains
   (AGENTS.md §15).
+- Isolation is enforced at the port as well as the token: a session can
+  only reach its own listener, and a closed session's port refuses new
+  connections instead of answering them.
 - Relies on Vibe honouring the per-session `mcpServers` of `session/new` for
   tool calls of that session in a process that also hosts other sessions.
   Verified against real vibe-acp 3.1.4 on 2026-12-06 (owner-approved paid
@@ -71,8 +79,10 @@ the other 3 had 32 tools. See `docs/research/2026-12-03-provider-zero-tool-turns
   tools would inherit tools it must not see (least privilege).
 - **Merge the lists of all sessions.** Rejected: it leaks tools across
   sessions and leaves the race in place.
-- **One listener per session.** Acceptable fallback if a shared listener with
-  per-token scopes proves awkward. It costs one loopback port per session.
+- **One shared listener with per-token scopes.** Implemented first and
+  merged (PR #38); replaced by decision 5 on the owner's decision. It saves
+  one port per session, but every token is checked against one shared
+  endpoint and a closed scope's token is still answered (with `401`).
 
 ## Related
 

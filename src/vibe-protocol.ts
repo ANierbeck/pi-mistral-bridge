@@ -63,7 +63,7 @@ export const VIBE_ENV = Object.freeze({
    * definitions stay visible to the model (paid run prompt 2); Vibe's agent /
    * subagent / self builtins are outside this gate (ADR-0011 Consequences). The one
    * enabled builtin is {@link PROVIDER_ENABLED_BUILTIN_TOOLS} (ADR-0011).
-   * Build from the bridge's MCP server name via {@link buildEnabledToolsGlobs}.
+   * Build from the bridge's MCP server family via {@link buildEnabledToolsGlobs}.
    */
   ENABLED_TOOLS: 'VIBE_ENABLED_TOOLS',
   // No VIBE_MCP_SERVERS: an env-configured server overrides same-named ACP
@@ -136,18 +136,20 @@ export const MCP_DISPLAY_NAME_PREFIX = 'mcp_';
 
 /**
  * The `mcp_<server>.` display-name prefix for a given MCP server (Vibe
- * normalizes the server name, `[^A-Za-z0-9_-]` → `_`, in display names).
+ * normalizes the server name, `[^A-Za-z0-9_$]` → `_`, in display names;
+ * run 6: server `pi-1` publishes `pi_1_pi__echo_a` on vibe-acp 3.1.4).
  */
 export function buildMcpDisplayNamePrefix(mcpServerName: string): string {
-  const normalized = mcpServerName.replace(/[^A-Za-z0-9_-]/g, '_');
+  const normalized = mcpServerName.replace(/[^A-Za-z0-9_$]/g, '_');
   return `${MCP_DISPLAY_NAME_PREFIX}${normalized}.`;
 }
 
 /**
  * The prefix of `tool_call._meta.tool_name` for tools of the bridge's own
  * MCP server (3.1.4 wire form): `mcp_<server>.pi__<tool>`. Vibe normalizes
- * the server name in display names (`[^A-Za-z0-9_-]` → `_`, research doc
- * "ACP mcpServers"), so the prefix uses the normalized name. Used to map
+ * the server name in display names (`[^A-Za-z0-9_$]` → `_`; run 6: server
+ * `pi-1` publishes `pi_1_pi__echo_a`, research doc "ACP mcpServers"),
+ * so the prefix uses the normalized name. Used to map
  * `session/request_permission` toolCallIds to bridge tools (ADR-0006) — a
  * `pi__`-prefixed tool of any OTHER server must not match.
  */
@@ -169,20 +171,42 @@ export function buildBridgeToolMetaPrefix(mcpServerName: string): string {
 export const PROVIDER_ENABLED_BUILTIN_TOOLS = ['read_file'] as const;
 
 /**
- * The `VIBE_ENABLED_TOOLS` globs for provider mode: the bridge's own MCP
- * server publishes each Pi tool as `pi__<tool>`, so the published display name
- * is `{server}_pi__<tool>` and its glob is `<server>_pi__*` (the paid run used
- * the looser `["pi_*","pislow_*"]`; the tighter glob matches exactly the
- * `pi__` prefix). The {@link PROVIDER_ENABLED_BUILTIN_TOOLS} follow by plain
- * name: `["<server>_pi__*", "read_file"]` (ADR-0011).
+ * The MCP server name of one ACP session: `<family>_<scope label>`
+ * (ADR-0019). Vibe 3.1.4 keeps MCP auth state per process keyed by server
+ * name (last binder wins), so every concurrent session on one `vibe-acp`
+ * process needs its own name; `family` is the spawn-time server name.
+ *
+ * The separator is an underscore on purpose: Vibe normalizes server names
+ * in tool display names and group names (`_mcp_naming.py`: every char
+ * outside `[A-Za-z0-9_$]` becomes `_`). An underscore name survives that
+ * unchanged, so display name, group name and ACP tool title all agree; a
+ * hyphenated name would be rewritten and the `VIBE_ENABLED_TOOLS` glob
+ * would never match the published tools.
  */
-export function buildEnabledToolsGlobs(mcpServerName: string): string[] {
-  return [`${mcpServerName}_${PI_TOOL_PREFIX}*`, ...PROVIDER_ENABLED_BUILTIN_TOOLS];
+export function sessionMcpServerName(family: string, label: number): string {
+  return `${family}_${label}`;
+}
+
+/**
+ * The `VIBE_ENABLED_TOOLS` globs for provider mode. `family` is the
+ * spawn-time server name; each ACP session's server is named
+ * `<family>_<label>` ({@link sessionMcpServerName}, ADR-0019) and publishes
+ * each Pi tool as `pi__<tool>`, so the published display name is
+ * `<family>_<label>_pi__<tool>` and its glob is `<family>_[0-9]*_pi__*`
+ * (fnmatch: a digit after the family underscore). The underscore is
+ * deliberate: Vibe normalizes server names in display names, and only an
+ * underscore survives that unchanged (see {@link sessionMcpServerName}).
+ * Only the bridge's own `pi__` tools match (ADR-0006). The
+ * {@link PROVIDER_ENABLED_BUILTIN_TOOLS} follow by plain name:
+ * `["<family>_[0-9]*_pi__*", "read_file"]` (ADR-0011).
+ */
+export function buildEnabledToolsGlobs(family: string): string[] {
+  return [`${family}_[0-9]*_${PI_TOOL_PREFIX}*`, ...PROVIDER_ENABLED_BUILTIN_TOOLS];
 }
 
 /** Serializes the allowlist globs as the JSON-array env value. */
-export function buildEnabledToolsEnvValue(mcpServerName: string): string {
-  return JSON.stringify(buildEnabledToolsGlobs(mcpServerName));
+export function buildEnabledToolsEnvValue(family: string): string {
+  return JSON.stringify(buildEnabledToolsGlobs(family));
 }
 
 /** The bridge's loopback MCP server as seen by Vibe. */
@@ -219,8 +243,9 @@ export interface ProviderProcessEnvParams {
    */
   modelAlias?: string | undefined;
   /**
-   * The bridge MCP server: its name builds the `VIBE_ENABLED_TOOLS`
-   * allowlist globs. The server is never announced in the child env — no
+   * The bridge MCP server: its name is the server family that builds the
+   * `VIBE_ENABLED_TOOLS` allowlist globs (sessions use `<family>_<label>`,
+   * ADR-0019). The server is never announced in the child env — no
    * `VIBE_MCP_SERVERS` (an env-configured server would override same-named
    * ACP `mcpServers` entries whole, replacing every per-session scope,
    * ADR-0018) — it travels only through each session's `session/new`

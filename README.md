@@ -33,8 +33,8 @@ Acknowledgments).
 **Why it works.** `vibe-acp` speaks ACP natively (verified against
 `vibe-acp` 3.1.4): the bridge spawns one `vibe-acp` process per model
 (`VIBE_ACTIVE_MODEL`), and the tool calls Vibe makes are parked and executed
-by Pi through a loopback-only MCP bridge (`127.0.0.1` only, random port,
-per-session bearer token).
+by Pi through a loopback-only MCP bridge (`127.0.0.1` only, one random port
+and bearer token per ACP session).
 
 It has two modes:
 
@@ -102,9 +102,10 @@ Restart or `/reload` Pi afterwards.
 The bridge registers a Pi provider (default name `mistral-bridge`) whose models
 are the ones `vibe-acp` reports. For each Pi session it starts one ACP session
 to a per-model `vibe-acp` process whose only MCP server is the bridge's own
-loopback MCP server. That server listens on `127.0.0.1` only, on a random
-port, requires a per-session random bearer token, and exposes the Pi session's
-current tools under the `pi__` prefix.
+loopback MCP server. Each ACP session gets its own listener on `127.0.0.1`
+only, on its own random port, requiring its own random bearer token, and
+exposing the Pi session's current tools under the `pi__` prefix. A closed
+session's port refuses connections.
 
 When Vibe wants to call a Pi tool, the call is parked and surfaced to Pi as an
 ordinary tool call; Pi executes it and the bridge resolves the parked call on
@@ -222,9 +223,10 @@ to anything under Vibe's own directory.
 
 ## Security notes
 
-- The MCP bridge listens on **loopback only** (`127.0.0.1`), on a random port,
-  and requires a per-session random bearer token on every request; every
-  unauthorized request is answered 401. It serves only the tools of the Pi
+- Each MCP bridge scope (one per ACP session) listens on **loopback only**
+  (`127.0.0.1`), on its own random port, and requires its own random bearer
+  token on every request; every unauthorized request, another scope's token
+  included, is answered 401. It serves only the tools of the Pi
   session it belongs to.
 - In provider mode, **auto-approve is never used**; permission requests are
   answered immediately (`allow_once` for the bridge's own tools and for Vibe's

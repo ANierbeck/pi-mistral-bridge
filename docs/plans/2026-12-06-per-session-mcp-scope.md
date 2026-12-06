@@ -2,15 +2,16 @@
 
 ## Status
 
-in progress — 2026-12-06. Owner approved the analysis direction (diagnosis in
-chat, 2026-12-06) and asked for implementation; the design choices in
-"Open decisions" are the controller's recommendation, pending owner review.
-Work items A and B and the review fixes are committed on the branch
-(`303e2f9`, `4d22cbc`). The owner-approved real-vibe-acp verification passed
-(2026-12-06, one prompt — see
-docs/research/2026-12-06-per-session-scope-spike.md). Remaining: push, PR,
-review, merge. ADR-0018 stays Proposed until the owner accepts it.
-Decision record: ADR-0018 (Proposed).
+done — 2026-12-06. Work items A and B merged via PR #38 (`769d852`) with
+a shared listener; the owner changed decision 1 to one listener per
+session (2026-12-06). Work item C (one loopback listener per scope,
+branch `feat/listener-per-scope`, PR #39) is implemented and verified:
+C1–C5 green, full gates green, and the owner-approved run 7 against
+real vibe-acp 3.1.4 (2026-12-06, two prompts) confirmed per-session tool
+isolation with two concurrent sessions — see
+docs/research/2026-12-06-two-concurrent-sessions-spike.md. Remaining:
+merge of PR #39.
+Decision record: ADR-0018 (Accepted 2026-12-06).
 
 ## Problem
 
@@ -70,13 +71,16 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
 
 ## Open decisions
 
-1. **Shared listener or one listener per session.** Decided: shared listener
-   with per-token scopes (one port). Verified against real vibe-acp 3.1.4
+1. **Shared listener or one listener per session.** Owner decision
+   (2026-12-06): **one listener per session** — each scope binds its own
+   `127.0.0.1` random port with its own token; closing the scope closes
+   its listener. Replaces the controller's first choice (shared listener
+   with per-token scopes, merged in PR #38); implemented by work item C. Verified against real vibe-acp 3.1.4
    (owner-approved run, 2026-12-06, one prompt): the model sees and calls a
    tool served only through a per-session `session/new` scope — see
    docs/research/2026-12-06-per-session-scope-spike.md. Two concurrent
-   sessions in one real Vibe process remain unverified; bridge-side
-   isolation is covered by unit tests.
+   sessions in one real Vibe process are verified by the owner-approved
+   run 7 (2026-12-06); bridge-side isolation is covered by unit tests.
 2. **Environment server.** Decided (code review, 2026-12-06): remove the
    spawn-time `VIBE_MCP_SERVERS` entry — Vibe's env layer overrides
    same-named ACP `mcpServers` entries whole, so the entry would
@@ -96,17 +100,43 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
 
 ## Verified against
 
-- Repo `main` at `eefc16f` (v0.2.0), branch `fix/per-session-mcp-scope`.
+- Work item C: branch `feat/listener-per-scope` at `e9836a8` plus the
+  uncommitted PR-review fixes (2026-12-06); work items A/B: repo `main`
+  at `eefc16f` (v0.2.0), branch `fix/per-session-mcp-scope`.
 - vibe-acp 3.1.4 (`vibe-acp --version`). Pi 1.8.0 (`pi --version`).
 - Code lines read: `src/provider.ts` (`streamSimple`, `runTurn` with
   `setTools`, `createResources`, `onBatch`); `src/mcp-bridge.ts`
   (`createMcpBridge`, `currentTools`, `setTools`, `handleCallTool`);
   `src/acp-client.ts` (`newSession` with `mcpServers`, pool `get` by alias);
   `src/vibe-protocol.ts` (`buildProviderProcessEnv`, `VIBE_MCP_SERVERS`).
-- Not verified: Vibe's behaviour with two concurrent sessions per process
-  (open decision 1); single-session honouring of the per-session
-  `session/new` scope is verified against real vibe-acp 3.1.4
-  (docs/research/2026-12-06-per-session-scope-spike.md).
+- Two concurrent sessions per process verified against real vibe-acp
+  3.1.4 (owner-approved run 7, 2026-12-06:
+  docs/research/2026-12-06-two-concurrent-sessions-spike.md);
+  single-session honouring of the per-session `session/new` scope:
+  docs/research/2026-12-06-per-session-scope-spike.md.
+
+## Work item C — one listener per scope (owner decision 1)
+
+Each `BridgeScope` gets its own HTTP server on `127.0.0.1:0` and its own
+token. A request is authorised only against the token of the scope that
+owns the port (constant-time compare, no scan across scopes), so a valid
+token of scope A is rejected with `401` on scope B's port. `openScope()`
+becomes async (it awaits `listen`); `scope.close()` closes the scope state
+immediately and then its listener, so a closed scope's port refuses new
+connections. `bridge.close()` closes every scope and awaits every listener.
+An `openScope()` racing `bridge.close()` closes its fresh listener and
+rejects; no listener outlives the bridge (AGENTS.md §15).
+
+- [x] C1 (`test/mcp-bridge.test.ts`): two scopes have different ports;
+  scope A's token on scope B's port gets `401`.
+- [x] C2: after `scope.close()` a new request to its port fails to connect;
+  other scopes keep serving.
+- [x] C3: `openScope()` started before `bridge.close()` resolves rejects with
+  `bridge closed: cannot open a new scope` and leaves no listening port.
+- [x] C4: `bridge.close()` closes every scope's listener.
+- [x] C5: provider tests updated to the async `openScope()` and to
+  "closed scope refuses connections" where they asserted `401` for a
+  closed scope's token.
 
 ## Tasks (red first, AGENTS.md §4)
 
@@ -148,7 +178,10 @@ Each test must be observed RED before the code change:
   the per-session `session/new` entry — the model saw and called the
   bridge's tool through the scope, the turn completed normally, no
   orphaned process. Evidence and cost:
-  docs/research/2026-12-06-per-session-scope-spike.md. A two-session check
-  in one real Vibe process stays open (bridge-side isolation is
-  unit-tested).
+  docs/research/2026-12-06-per-session-scope-spike.md.
+- Real vibe-acp run 7 (owner-approved, 2026-12-06, two prompts): two
+  concurrent sessions in one process, each scope served only its own
+  session's tool, `unauthorizedRequests=0`, both scopes' ports
+  distinct. Evidence and cost:
+  docs/research/2026-12-06-two-concurrent-sessions-spike.md.
 - Debug logs are scanned content-free (ADR-0013).

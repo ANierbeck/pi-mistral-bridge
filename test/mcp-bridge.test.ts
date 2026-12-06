@@ -5,10 +5,11 @@
 // beyond 127.0.0.1. Time-sensitive behaviour uses short REAL timeouts
 // (batchWindowMs / toolPreTimeoutMs are constructor knobs) instead of fake
 // timers, because the HTTP client and server need real event-loop time.
+import { connect as netConnect, Server as NetServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createMcpBridge,
   isAuthorizedToken,
@@ -64,9 +65,9 @@ async function makeBridge(
 }
 
 /** Connects a real MCP client (fresh session) with the bridge's bearer token. */
-async function connect(bridge: McpBridge, token: string = bridge.token): Promise<Client> {
-  const transport = new StreamableHTTPClientTransport(new URL(bridge.url), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+async function connect(target: { url: string; token: string }): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(target.url), {
+    requestInit: { headers: { Authorization: `Bearer ${target.token}` } },
   });
   const client = new Client({ name: 'mcp-bridge-test', version: '0.0.0' }, { capabilities: {} });
   await client.connect(transport);
@@ -103,6 +104,31 @@ async function rawPost(
     },
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * Proves a closed port refuses connections at the TCP level: only
+ * ECONNREFUSED counts. A successful connect means the listener is still
+ * there, and any other error code (e.g. ECONNRESET/EPIPE on a socket the
+ * dying listener accepted first) proves nothing - both fail the helper.
+ */
+async function expectConnectionRefused(url: string): Promise<void> {
+  const port = Number(new URL(url).port);
+  const failure = await new Promise<string | null>((resolve) => {
+    const socket = netConnect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(`connect succeeded, a listener is still accepting on ${url}`);
+    });
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      resolve(
+        error.code === 'ECONNREFUSED'
+          ? null
+          : `${error.code ?? 'error'} connecting to ${url}: only ECONNREFUSED proves the listener is gone`
+      );
+    });
+  });
+  if (failure !== null) throw new Error(`port not refused: ${failure}`);
 }
 
 const textOf = (result: unknown): string => {
@@ -632,13 +658,13 @@ describe('createMcpBridge', () => {
 });
 
 describe('openScope: per-session scopes (ADR-0018)', () => {
-  it('serves two scopes on one shared listener with independent tool lists; a call parks and resumes through its own scope', async () => {
-    const bridge = await makeBridge(); // the legacy surface keeps serving TOOLS
-    const scopeA = bridge.openScope();
-    const scopeB = bridge.openScope();
-    // one shared listener, one port; one token per scope, none equal to another
-    expect(scopeA.url).toBe(bridge.url);
-    expect(scopeB.url).toBe(bridge.url);
+  it('serves two scopes on their own listeners with independent tool lists; a call parks and resumes through its own scope', async () => {
+    const bridge = await makeBridge();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
+    // one listener (own random port) and one token per scope, none equal to another
+    const ports = [bridge.url, scopeA.url, scopeB.url].map((u) => new URL(u).port);
+    expect(new Set(ports).size).toBe(3);
     expect(scopeA.token).not.toBe(scopeB.token);
     expect(scopeA.token).not.toBe(bridge.token);
     expect(scopeA.token).toMatch(/^[0-9a-f]{64}$/);
@@ -646,8 +672,8 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     scopeA.setTools([TOOLS[0]]); // read
     scopeB.setTools([]);
 
-    const clientA = await connect(bridge, scopeA.token);
-    const clientB = await connect(bridge, scopeB.token);
+    const clientA = await connect(scopeA);
+    const clientB = await connect(scopeB);
     const listedA = await clientA.listTools();
     expect(listedA.tools.map((t) => t.name)).toEqual(['pi__read']);
     const listedB = await clientB.listTools();
@@ -668,8 +694,8 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
 
   it('a parked call from scope A reaches only scope A: B never sees the batch and cannot deliver it', async () => {
     const bridge = await makeBridge();
-    const scopeA = bridge.openScope();
-    const scopeB = bridge.openScope();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
     scopeA.setTools(TOOLS);
     scopeB.setTools(TOOLS);
 
@@ -678,7 +704,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     scopeA.onBatch((calls) => batchesA.push([...calls]));
     scopeB.onBatch((calls) => batchesB.push([...calls]));
 
-    const clientA = await connect(bridge, scopeA.token);
+    const clientA = await connect(scopeA);
     const pending = clientA.callTool({ name: 'pi__echo', arguments: { text: 'a' } });
     await waitFor(() => batchesA.length === 1, 'scope A batch');
     expect(batchesA[0]).toHaveLength(1);
@@ -698,36 +724,107 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     expect(textOf(await pending)).toBe('right scope');
   });
 
-  it("answers 401 for an unknown token and for a closed scope's token, while other scopes keep working", async () => {
+  it("answers 401 for an unknown token and for another scope's token, and a closed scope's port refuses connections, while other scopes keep working", async () => {
     const bridge = await makeBridge();
-    const scopeA = bridge.openScope();
-    const scopeB = bridge.openScope();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
     scopeA.setTools(TOOLS);
     const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
 
-    const unknown = await rawPost(bridge.url, ping, { authorization: 'Bearer no-such-token' });
+    const unknown = await rawPost(scopeA.url, ping, { authorization: 'Bearer no-such-token' });
     expect(unknown.status).toBe(401);
     await unknown.text();
 
-    scopeB.close();
-    const closedScope = await rawPost(bridge.url, ping, {
-      authorization: `Bearer ${scopeB.token}`,
-    });
-    expect(closedScope.status).toBe(401);
-    await closedScope.text();
-    expect(bridge.stats.unauthorizedRequests).toBe(2);
+    await scopeB.close();
+    await expectConnectionRefused(scopeB.url);
+    expect(bridge.stats.unauthorizedRequests).toBe(1);
 
-    // scope A on the same listener is unaffected by B's close
-    const clientA = await connect(bridge, scopeA.token);
+    // scope A on its own listener is unaffected by B's close
+    const clientA = await connect(scopeA);
     const { tools } = await clientA.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(['pi__echo', 'pi__read']);
+  });
+
+  it("answers 401 for scope A's token on scope B's listener (counted) while each token works on its own url", async () => {
+    const bridge = await makeBridge();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
+    scopeA.setTools(TOOLS);
+    scopeB.setTools(TOOLS);
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+
+    const cross = await rawPost(scopeB.url, ping, { authorization: `Bearer ${scopeA.token}` });
+    expect(cross.status).toBe(401);
+    await cross.text();
+    expect(bridge.stats.unauthorizedRequests).toBe(1);
+    const crossDefault = await rawPost(bridge.url, ping, {
+      authorization: `Bearer ${scopeA.token}`,
+    });
+    expect(crossDefault.status).toBe(401);
+    await crossDefault.text();
+    expect(bridge.stats.unauthorizedRequests).toBe(2);
+
+    expect((await (await connect(scopeA)).listTools()).tools).toHaveLength(2);
+    expect((await (await connect(scopeB)).listTools()).tools).toHaveLength(2);
+    expect((await (await connect(bridge)).listTools()).tools).toHaveLength(2);
+    expect(bridge.stats.unauthorizedRequests).toBe(2);
+  });
+
+  it('refuses new connections on a closed scope port while other scopes keep serving (idempotent close)', async () => {
+    const bridge = await makeBridge();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
+    scopeA.setTools(TOOLS);
+    scopeB.setTools(TOOLS);
+
+    const closing = scopeA.close();
+    expect(scopeA.close()).toBe(closing); // idempotent: same promise
+    await closing;
+    await expectConnectionRefused(scopeA.url);
+    expect((await (await connect(scopeB)).listTools()).tools).toHaveLength(2);
+    expect((await (await connect(bridge)).listTools()).tools).toHaveLength(2);
+  });
+
+  it('refuses connections on every port after bridge.close(), default scope included', async () => {
+    const bridge = await makeBridge();
+    const scopeA = await bridge.openScope();
+    const scopeB = await bridge.openScope();
+    await scopeB.close(); // an earlier scope shutdown is awaited too
+    await bridge.close();
+    for (const target of [bridge, scopeA, scopeB]) {
+      await expectConnectionRefused(target.url);
+    }
+  });
+
+  it('openScope() racing bridge.close() rejects and leaves no listener behind', async () => {
+    const listening: NetServer[] = [];
+    const originalListen = NetServer.prototype.listen;
+    const spy = vi.spyOn(NetServer.prototype, 'listen').mockImplementation(function (
+      this: NetServer,
+      ...args: unknown[]
+    ) {
+      listening.push(this);
+      return (originalListen as (...a: unknown[]) => NetServer).apply(this, args);
+    } as never);
+    try {
+      const bridge = await makeBridge();
+      const opened = bridge.openScope();
+      const rejection = expect(opened).rejects.toThrow('bridge closed: cannot open a new scope');
+      await bridge.close();
+      await rejection;
+      // the default listener and the racing scope's listener were both created
+      expect(listening.length).toBe(2);
+      for (const server of listening) expect(server.listening).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('answers a tools/call that passed auth right before its scope closed instead of parking it (call_on_closed_scope)', async () => {
     const lines: string[] = [];
     const bridge = await makeBridge({}, lines);
     const batches = recordBatches(bridge);
-    const scope = bridge.openScope();
+    const scope = await bridge.openScope();
     scope.setTools(TOOLS);
 
     // auth is checked the moment the request arrives, but the body is only
@@ -749,7 +846,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
         };
       },
     });
-    const pending = fetch(bridge.url, {
+    const pending = fetch(scope.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -760,8 +857,10 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
       duplex: 'half',
     } as RequestInit);
 
-    await sleep(150); // the request reached the bridge and passed auth
-    scope.close();
+    // observable signal that the request reached the bridge and passed
+    // auth (content-free authorized debug event) instead of a fixed sleep
+    await vi.waitFor(() => expect(lines.some((l) => l.includes('"ev":"authorized"'))).toBe(true));
+    void scope.close();
     releaseBody();
 
     const res = await Promise.race([
@@ -780,7 +879,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
   it('answers a tools/list that passed auth right before its scope closed with no tools (list_on_closed_scope)', async () => {
     const lines: string[] = [];
     const bridge = await makeBridge({}, lines);
-    const scope = bridge.openScope();
+    const scope = await bridge.openScope();
     scope.setTools(TOOLS);
 
     // auth is checked the moment the request arrives, but the body is only
@@ -796,7 +895,7 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
         };
       },
     });
-    const pending = fetch(bridge.url, {
+    const pending = fetch(scope.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -807,8 +906,10 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
       duplex: 'half',
     } as RequestInit);
 
-    await sleep(150); // the request reached the bridge and passed auth
-    scope.close();
+    // observable signal that the request reached the bridge and passed
+    // auth (content-free authorized debug event) instead of a fixed sleep
+    await vi.waitFor(() => expect(lines.some((l) => l.includes('"ev":"authorized"'))).toBe(true));
+    void scope.close();
     releaseBody();
 
     const res = await Promise.race([
@@ -827,6 +928,141 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
   it('openScope() throws after close(): no new scope on a closed bridge', async () => {
     const bridge = await makeBridge();
     await bridge.close();
-    expect(() => bridge.openScope()).toThrow(/closed/);
+    await expect(bridge.openScope()).rejects.toThrow(/closed/);
+  });
+});
+
+/** Parses the JSON log lines of one event name. */
+function eventsOf(lines: readonly string[], ev: string): Record<string, unknown>[] {
+  return lines
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((entry) => entry.ev === ev);
+}
+
+describe('content-free MCP request logging per scope', () => {
+  it('labels scopes with a per-bridge sequence number: default 0, then 1, 2', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const first = await bridge.openScope();
+    const second = await bridge.openScope();
+    expect(first.label).toBe(1);
+    expect(second.label).toBe(2);
+    const listening = eventsOf(lines, 'listening');
+    expect(listening.map((entry) => entry.scope)).toEqual([0, 1, 2]);
+  });
+
+  it('logs mcp_request and tools_listed with the scope label and never the token or the call arguments', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    scope.setTools(TOOLS);
+    const batches: ParkedCall[][] = [];
+    scope.onBatch((calls) => batches.push([...calls]));
+
+    const client = await connect(scope); // initialize + notifications/initialized
+    await client.listTools();
+    const pending = client.callTool({
+      name: 'pi__echo',
+      arguments: { text: 'SECRET-ARGUMENT-VALUE' },
+    });
+    await waitFor(() => batches.length === 1, 'batch');
+    scope.deliverResults([
+      { callId: batches[0][0].callId, content: [{ type: 'text', text: 'SECRET-RESULT-VALUE' }] },
+    ]);
+    await pending;
+
+    const requests = eventsOf(lines, 'mcp_request');
+    const forScope = requests.filter((entry) => entry.scope === scope.label);
+    expect(forScope.map((entry) => entry.rpc)).toEqual(
+      expect.arrayContaining(['initialize', 'tools/list', 'tools/call'])
+    );
+    expect(forScope.every((entry) => entry.http === 'POST')).toBe(true);
+    expect(forScope.find((entry) => entry.rpc === 'tools/call')?.name).toBe('pi__echo');
+    expect(requests.some((entry) => entry.scope === 0)).toBe(false);
+    const listed = eventsOf(lines, 'tools_listed');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ scope: scope.label, count: TOOLS.length });
+
+    for (const line of lines) {
+      expect(line).not.toContain(scope.token);
+      expect(line).not.toContain('SECRET-ARGUMENT-VALUE');
+      expect(line).not.toContain('SECRET-RESULT-VALUE');
+    }
+  });
+
+  it('logs a content-free authorized event for a request that passed auth, before the body is read', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const ping = await rawPost(
+      bridge.url,
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { authorization: `Bearer ${bridge.token}` }
+    );
+    await ping.text();
+    const entries = eventsOf(lines, 'authorized');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ scope: 0, method: 'POST' });
+    for (const line of lines) expect(line).not.toContain(bridge.token);
+  });
+
+  it('logs the method list of a JSON-RPC batch and null for an unparsable body', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const headers = { authorization: `Bearer ${bridge.token}` };
+    const batch = await rawPost(
+      bridge.url,
+      [
+        { jsonrpc: '2.0', id: 1, method: 'ping' },
+        { jsonrpc: '2.0', id: 2, method: 'ping' },
+      ],
+      headers
+    );
+    await batch.text();
+    const garbage = await fetch(bridge.url, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: 'not json',
+    });
+    await garbage.text();
+    const rpcs = eventsOf(lines, 'mcp_request').map((entry) => entry.rpc);
+    expect(rpcs).toEqual([['ping', 'ping'], null]);
+  });
+
+  it('logs the unauthorized reason: missing header vs wrong token, with the scope label', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    await (await rawPost(scope.url, ping)).text();
+    await (await rawPost(scope.url, ping, { authorization: 'Bearer wrong-token' })).text();
+    const entries = eventsOf(lines, 'unauthorized');
+    expect(entries.map((entry) => [entry.scope, entry.reason])).toEqual([
+      [scope.label, 'missing'],
+      [scope.label, 'mismatch'],
+    ]);
+    for (const line of lines) expect(line).not.toContain('wrong-token');
+  });
+
+  it("logs the unauthorized reason 'closed' for a request that arrives at an already closed scope", async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    const port = Number(new URL(scope.url).port);
+    // a connection that is mid-request (headers incomplete) survives the
+    // listener shutdown grace; its request completes after scope.close()
+    const { connect: netConnect } = await import('node:net');
+    const socket = netConnect(port, '127.0.0.1');
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    socket.write(
+      `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${scope.token}\r\n`
+    );
+    await sleep(30);
+    const closing = scope.close();
+    await sleep(30);
+    socket.write('Content-Length: 0\r\n\r\n');
+    await sleep(50);
+    socket.destroy();
+    await closing;
+    expect(eventsOf(lines, 'unauthorized').map((entry) => entry.reason)).toEqual(['closed']);
   });
 });

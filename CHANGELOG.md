@@ -6,8 +6,23 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Changed
+
+- Provider-mode MCP scopes each get their own loopback listener (own
+  random port and token); a closed session's port refuses connections
+  and a token is accepted only on its own scope's port (ADR-0018).
+- Debug log records content-free MCP request events per scope: every
+  bridge event carries a `scope` label (0 = default scope, then 1, 2, ...),
+  plus `mcp_request` (HTTP method, JSON-RPC method, tool name),
+  `tools_listed`, an `unauthorized` reason (`closed` / `missing` /
+  `mismatch`) and a provider `session_scope` event linking the ACP
+  session id to its scope. Never arguments, results, headers or tokens.
+
 ### Fixed
 
+- Provider-mode ACP sessions get unique MCP server names (`<server>_<n>`):
+  Vibe keeps MCP auth state per name, so a second session with the same
+  name made the first session's tool calls fail silently (ADR-0019).
 - Provider mode scopes the bridge MCP server per ACP session: each
   `session/new` announces its own bearer token, tool list and batch
   handler, so a tool-less auxiliary call in another session can no
@@ -17,7 +32,7 @@ Semantic Versioning.
   Review fixes: closed scopes answer parked tool calls with the
   parked message, overlapping rebuilds on one session key serialize
   so no session or scope is orphaned, a prompt that cannot start
-  closes its session scope, `openScope` throws on a closed bridge,
+  closes its session scope, `openScope` rejects on a closed bridge,
   and the `provider-no-tools` anomaly is downgraded to `warning`.
 
 ### Added
