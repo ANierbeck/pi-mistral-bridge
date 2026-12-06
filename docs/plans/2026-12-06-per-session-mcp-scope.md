@@ -2,15 +2,16 @@
 
 ## Status
 
-in progress — 2026-12-06. Owner approved the analysis direction (diagnosis in
-chat, 2026-12-06) and asked for implementation; the design choices in
-"Open decisions" are the controller's recommendation, pending owner review.
-Work items A and B and the review fixes are committed on the branch
-(`303e2f9`, `4d22cbc`). The owner-approved real-vibe-acp verification passed
-(2026-12-06, one prompt — see
-docs/research/2026-12-06-per-session-scope-spike.md). Remaining: push, PR,
-review, merge. ADR-0018 stays Proposed until the owner accepts it.
-Decision record: ADR-0018 (Proposed).
+in progress — 2026-12-06. Work items A and B and the review fixes are
+merged (PR #38, `769d852`) with a shared listener. The owner reviewed the
+open decisions on 2026-12-06: decisions 2–4 confirmed, decision 1 changed
+to one listener per session. Work item C (below) moves the bridge to one
+loopback listener per scope on branch `feat/listener-per-scope`. The owner
+accepted ADR-0018 (2026-12-06); its text is updated to the listener-per-scope
+decision in the same change, before the Accepted status is set (AGENTS.md
+§12). Remaining: work item C, PR, review, merge; two-session check against
+real Vibe (needs a separate owner-approved run).
+Decision record: ADR-0018 (Accepted 2026-12-06).
 
 ## Problem
 
@@ -70,8 +71,11 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
 
 ## Open decisions
 
-1. **Shared listener or one listener per session.** Decided: shared listener
-   with per-token scopes (one port). Verified against real vibe-acp 3.1.4
+1. **Shared listener or one listener per session.** Owner decision
+   (2026-12-06): **one listener per session** — each scope binds its own
+   `127.0.0.1` random port with its own token; closing the scope closes
+   its listener. Replaces the controller's first choice (shared listener
+   with per-token scopes, merged in PR #38); implemented by work item C. Verified against real vibe-acp 3.1.4
    (owner-approved run, 2026-12-06, one prompt): the model sees and calls a
    tool served only through a per-session `session/new` scope — see
    docs/research/2026-12-06-per-session-scope-spike.md. Two concurrent
@@ -107,6 +111,29 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
   (open decision 1); single-session honouring of the per-session
   `session/new` scope is verified against real vibe-acp 3.1.4
   (docs/research/2026-12-06-per-session-scope-spike.md).
+
+## Work item C — one listener per scope (owner decision 1)
+
+Each `BridgeScope` gets its own HTTP server on `127.0.0.1:0` and its own
+token. A request is authorised only against the token of the scope that
+owns the port (constant-time compare, no scan across scopes), so a valid
+token of scope A is rejected with `401` on scope B's port. `openScope()`
+becomes async (it awaits `listen`); `scope.close()` closes the scope state
+immediately and then its listener, so a closed scope's port refuses new
+connections. `bridge.close()` closes every scope and awaits every listener.
+An `openScope()` racing `bridge.close()` closes its fresh listener and
+rejects; no listener outlives the bridge (AGENTS.md §15).
+
+- [ ] C1 (`test/mcp-bridge.test.ts`): two scopes have different ports;
+  scope A's token on scope B's port gets `401`.
+- [ ] C2: after `scope.close()` a new request to its port fails to connect;
+  other scopes keep serving.
+- [ ] C3: `openScope()` started before `bridge.close()` resolves rejects with
+  `bridge closed: cannot open a new scope` and leaves no listening port.
+- [ ] C4: `bridge.close()` closes every scope's listener.
+- [ ] C5: provider tests updated to the async `openScope()` and to
+  "closed scope refuses connections" where they asserted `401` for a
+  closed scope's token.
 
 ## Tasks (red first, AGENTS.md §4)
 
