@@ -124,6 +124,11 @@ export interface BridgeStats {
  * `close()` its port refuses connections.
  */
 export interface BridgeScope {
+  /**
+   * Content-free scope label for debug logs: a per-bridge sequence number
+   * (0 for the default scope, then 1, 2, ... in `openScope()` order).
+   */
+  readonly label: number;
   /** This scope's own loopback URL (`http://127.0.0.1:<port>/mcp`). */
   readonly url: string;
   /** This scope's bearer token; required as `Authorization: Bearer <token>`. */
@@ -223,6 +228,8 @@ interface PendingCall {
 
 /** One scope's mutable state and listener (ADR-0018); reached only through its own port and token. */
 interface ScopeState {
+  /** Per-bridge sequence number, see `BridgeScope.label`. */
+  readonly label: number;
   readonly token: string;
   readonly server: Server;
   url: string;
@@ -248,6 +255,31 @@ const CLOSED_SCOPE_MESSAGE = 'MCP scope closed before the Pi tool call could sta
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Longest JSON-RPC method / tool name copied into a log line (client-supplied text). */
+const MAX_LOGGED_NAME_LENGTH = 100;
+
+function loggedName(value: unknown): string | null {
+  return typeof value === 'string' ? value.slice(0, MAX_LOGGED_NAME_LENGTH) : null;
+}
+
+/**
+ * Content-free summary of a parsed JSON-RPC body for the debug log: the method
+ * (an array for a batch, null when not parsable) and, for a single
+ * `tools/call`, the tool name. Never arguments, ids or results.
+ */
+function describeRpc(body: unknown): { rpc: string | (string | null)[] | null; name?: string } {
+  if (Array.isArray(body)) {
+    return { rpc: body.map((item) => loggedName(isPlainObject(item) ? item.method : null)) };
+  }
+  if (!isPlainObject(body)) return { rpc: null };
+  const rpc = loggedName(body.method);
+  if (rpc === 'tools/call' && isPlainObject(body.params)) {
+    const name = loggedName(body.params.name);
+    if (name !== null) return { rpc, name };
+  }
+  return { rpc };
 }
 
 /** Deterministic de-dup id: per-turn scope + tool name + canonical args (ADR-0006). */
@@ -305,6 +337,8 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   const shutdowns = new Set<Promise<void>>();
   /** `openScope()` calls whose listener is still starting. */
   const opening = new Set<Promise<unknown>>();
+  /** Next scope label: the default scope gets 0, each `openScope()` the next number. */
+  let nextScopeLabel = 0;
   let closed = false;
   let closing: Promise<void> = Promise.resolve();
 
@@ -346,16 +380,24 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         piToolName: c.piToolName,
         args: c.args,
       }));
-      log('batch', { count: batch.length, callIds: batch.map((c) => c.callId) });
+      log('batch', {
+        scope: state.label,
+        count: batch.length,
+        callIds: batch.map((c) => c.callId),
+      });
       if (state.batchHandler) {
         try {
           state.batchHandler(batch);
         } catch (error) {
           // a throwing handler must not crash the timer callback (uncaught
           // exception); the parked calls stay pending and can still be answered
-          log('batch_handler_error', { count: batch.length, error: String(error) });
+          log('batch_handler_error', {
+            scope: state.label,
+            count: batch.length,
+            error: String(error),
+          });
         }
-      } else log('batch_without_handler', { count: batch.length });
+      } else log('batch_without_handler', { scope: state.label, count: batch.length });
     }, batchWindowMs);
   }
 
@@ -373,11 +415,11 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       // instead of parking it forever (closeScopeState only releases calls
       // parked before the close; the batch timer drops closed-scope batches
       // without answering — Sourcery #3)
-      log('call_on_closed_scope', { name: toolName || null });
+      log('call_on_closed_scope', { scope: state.label, name: toolName || null });
       return Promise.resolve(textResult(CLOSED_SCOPE_MESSAGE, true));
     }
     if (!piToolName || !state.tools.some((tool) => tool.name === piToolName)) {
-      log('unknown_tool', { name: toolName || null });
+      log('unknown_tool', { scope: state.label, name: toolName || null });
       return Promise.resolve(
         textResult(
           `Unknown tool ${JSON.stringify(toolName)} — not among the Pi session's current tools`,
@@ -390,7 +432,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     const existing = state.pending.get(callId);
     if (existing) {
       // identical repeat while parked: joins the same parked call (ADR-0006)
-      log('duplicate_joined', { callId, piToolName });
+      log('duplicate_joined', { scope: state.label, callId, piToolName });
       return new Promise<CallToolResult>((resolve) => {
         existing.resolvers.push(resolve);
       });
@@ -398,11 +440,11 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     const cached = state.resolvedCache.get(callId);
     if (cached) {
       // identical repeat after resolution within the same turn: cached result
-      log('cached_result', { callId, piToolName });
+      log('cached_result', { scope: state.label, callId, piToolName });
       return Promise.resolve(cached);
     }
 
-    log('parked', { callId, piToolName, turn: state.turn });
+    log('parked', { scope: state.label, callId, piToolName, turn: state.turn });
     return new Promise<CallToolResult>((resolve) => {
       const call: PendingCall = {
         callId,
@@ -413,7 +455,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         timer: setTimeout(() => {
           // pre-emptive timeout: Vibe enforces a hard 60 s per-turn budget, so
           // the bridge answers itself at toolPreTimeoutMs (ADR-0006)
-          log('timeout', { callId, piToolName, toolPreTimeoutMs });
+          log('timeout', { scope: state.label, callId, piToolName, toolPreTimeoutMs });
           finishCall(
             state,
             call,
@@ -431,7 +473,12 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
 
   function releaseParkedState(state: ScopeState, reason: string): void {
     for (const call of state.pending.values()) {
-      log('released_parked', { callId: call.callId, piToolName: call.piToolName, reason });
+      log('released_parked', {
+        scope: state.label,
+        callId: call.callId,
+        piToolName: call.piToolName,
+        reason,
+      });
       finishCall(state, call, textResult(reason, true));
     }
     state.pending.clear();
@@ -440,7 +487,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       clearTimeout(state.batchTimer);
       state.batchTimer = null;
     }
-    log('released_all_parked', { reason });
+    log('released_all_parked', { scope: state.label, reason });
   }
 
   /** Closes one scope's state: answers its parked calls, drops its queued batches, stops accepting its token. */
@@ -455,10 +502,14 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     state.batchQueue = [];
     const parked = [...state.pending.values()];
     for (const call of parked) {
-      log('closed_with_parked_call', { callId: call.callId, piToolName: call.piToolName });
+      log('closed_with_parked_call', {
+        scope: state.label,
+        callId: call.callId,
+        piToolName: call.piToolName,
+      });
       finishCall(state, call, textResult(CLOSED_WITH_PARKED_MESSAGE, true));
     }
-    log('scope_closed', { parked: parked.length });
+    log('scope_closed', { scope: state.label, parked: parked.length });
     return parked.length;
   }
 
@@ -483,12 +534,12 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       };
       try {
         server.close((error) => {
-          if (error) log('listener_close_error', { error: String(error) });
+          if (error) log('listener_close_error', { scope: state.label, error: String(error) });
           finish();
         });
         server.closeIdleConnections();
       } catch (error) {
-        log('listener_close_error', { error: String(error) });
+        log('listener_close_error', { scope: state.label, error: String(error) });
         finish();
       }
     });
@@ -502,11 +553,16 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
 
   function buildScopeApi(state: ScopeState): BridgeScope {
     return {
+      label: state.label,
       url: state.url,
       token: state.token,
       setTools(next: readonly BridgeTool[]): void {
         state.tools = [...next];
-        log('tools_updated', { count: state.tools.length, names: state.tools.map((t) => t.name) });
+        log('tools_updated', {
+          scope: state.label,
+          count: state.tools.length,
+          names: state.tools.map((t) => t.name),
+        });
       },
       onBatch(handler: BatchHandler): void {
         state.batchHandler = handler;
@@ -516,10 +572,11 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
           const call = state.pending.get(result.callId);
           if (!call) {
             // late delivery for a timed-out/closed call, or an unknown id: ignored
-            log('delivery_ignored', { callId: result.callId });
+            log('delivery_ignored', { scope: state.label, callId: result.callId });
             continue;
           }
           log('resolved', {
+            scope: state.label,
             callId: call.callId,
             piToolName: call.piToolName,
             isError: result.isError ?? false,
@@ -533,7 +590,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       newTurn(): void {
         state.turn += 1;
         state.resolvedCache.clear();
-        log('new_turn', { turn: state.turn });
+        log('new_turn', { scope: state.label, turn: state.turn });
       },
       isPending(callId: string): boolean {
         return state.pending.has(callId);
@@ -555,16 +612,18 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
    */
   async function createScope(initialTools: readonly BridgeTool[]): Promise<BridgeScope> {
     if (closed) throw new Error(CLOSED_BRIDGE_MESSAGE);
+    const label = nextScopeLabel++;
     const tokenValue = randomBytes(32).toString('hex');
     tokens.add(tokenValue);
     const server: Server = createServer((req, res) => {
       handleRequest(state, req, res).catch((error: unknown) => {
-        log('http_error', { error: String(error) });
+        log('http_error', { scope: state.label, error: String(error) });
         if (!res.headersSent) res.writeHead(500);
         res.end();
       });
     });
     const state: ScopeState = {
+      label,
       token: tokenValue,
       server,
       url: '',
@@ -601,7 +660,12 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     }
     state.url = `http://127.0.0.1:${address.port}/mcp`;
     scopes.add(state);
-    log('listening', { url: state.url, serverName, tools: initialTools.length });
+    log('listening', {
+      scope: state.label,
+      url: state.url,
+      serverName,
+      tools: initialTools.length,
+    });
     return buildScopeApi(state);
   }
 
@@ -627,9 +691,10 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       if (state.closed) {
         // the list passed auth on a scope that closed in between: a closed
         // scope serves no tools (symmetric with handleCallTool)
-        log('list_on_closed_scope');
+        log('list_on_closed_scope', { scope: state.label });
         return { tools: [] };
       }
+      log('tools_listed', { scope: state.label, count: state.tools.length });
       return {
         tools: state.tools.map((tool) => ({
           name: `${PI_TOOL_PREFIX}${tool.name}`,
@@ -654,9 +719,17 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     // Constant-time comparison so the token does not leak through timing.
     // Only the owning scope's token is accepted on its port (ADR-0018): any
     // other token, another scope's included, or a closed scope → 401.
-    if (scope.closed || !isAuthorizedToken(req.headers['authorization'], scope.token)) {
+    const authorization = req.headers['authorization'];
+    if (scope.closed || !isAuthorizedToken(authorization, scope.token)) {
       stats.unauthorizedRequests += 1;
-      log('unauthorized', { method: req.method, url: req.url, count: stats.unauthorizedRequests });
+      const reason = scope.closed ? 'closed' : authorization === undefined ? 'missing' : 'mismatch';
+      log('unauthorized', {
+        scope: scope.label,
+        reason,
+        method: req.method,
+        url: req.url,
+        count: stats.unauthorizedRequests,
+      });
       res.writeHead(401, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
@@ -678,7 +751,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       if (size > MAX_BODY_BYTES) {
         tooLarge = true;
         chunks.length = 0;
-        log('body_too_large', { size, max: MAX_BODY_BYTES });
+        log('body_too_large', { scope: scope.label, size, max: MAX_BODY_BYTES });
         // no connection:close — the client may still be writing the body;
         // the remaining chunks are drained below and the response is read
         // reliably once the request completes
@@ -697,6 +770,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     } catch {
       body = undefined;
     }
+    log('mcp_request', { scope: scope.label, http: req.method, ...describeRpc(body) });
 
     const server = buildMcpServer(scope);
     // `sessionIdGenerator: undefined` selects stateless mode (the SDK's own doc

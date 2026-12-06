@@ -11,6 +11,12 @@ Semantic Versioning.
 - Provider-mode MCP scopes each get their own loopback listener (own
   random port and token); a closed session's port refuses connections
   and a token is accepted only on its own scope's port (ADR-0018).
+- Debug log records content-free MCP request events per scope: every
+  bridge event carries a `scope` label (0 = default scope, then 1, 2, ...),
+  plus `mcp_request` (HTTP method, JSON-RPC method, tool name),
+  `tools_listed`, an `unauthorized` reason (`closed` / `missing` /
+  `mismatch`) and a provider `session_scope` event linking the ACP
+  session id to its scope. Never arguments, results, headers or tokens.
 
 ### Fixed
 

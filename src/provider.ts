@@ -299,6 +299,8 @@ export class MistralProvider {
   private readonly errorSink: ErrorSink;
   private bridge: McpBridge | null = null;
   private pool: VibeProcessPool | null = null;
+  /** Debug-log sink of the bridge log file; undefined unless `config.debug` is on. */
+  private debugLogger: ((line: string) => void) | undefined;
   /**
    * One memoized in-flight resource creation: concurrent first calls share it,
    * so a racing second `ensureResources` can never leak a second bridge/pool.
@@ -413,6 +415,7 @@ export class MistralProvider {
           appendFileSync(join(logDir, debugLogFileName('mcp-bridge')), `${line}\n`);
         }
       : undefined;
+    this.debugLogger = logger;
     const createBridge = this.options.createBridge ?? createMcpBridge;
     this.bridge = await createBridge({
       toolPreTimeoutMs: config.toolPreTimeoutMs,
@@ -726,6 +729,7 @@ export class MistralProvider {
     }
     state.acpSessionId = session.sessionId;
     this.scopes.set(session.sessionId, scope);
+    this.logSessionScope(session.sessionId, scope.label);
     scope.onBatch((calls) => this.onBatch(scope, calls));
     // the session's scope serves the current Pi tools from its first prompt on
     scope.setTools(tools.map(toBridgeTool));
@@ -747,6 +751,22 @@ export class MistralProvider {
       throw error;
     }
     this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);
+  }
+
+  /** Debug log (content-free): links an ACP session id to its MCP scope label. */
+  private logSessionScope(acpSessionId: string, scopeLabel: number): void {
+    try {
+      this.debugLogger?.(
+        JSON.stringify({
+          t: new Date().toISOString(),
+          ev: 'session_scope',
+          acpSessionId,
+          scope: scopeLabel,
+        })
+      );
+    } catch {
+      // debug logging must never break a turn (AGENTS.md §15)
+    }
   }
 
   /** Registers a new (prompt, stream) pair on a live turn and starts its consume loop. */

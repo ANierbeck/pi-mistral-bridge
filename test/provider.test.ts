@@ -2028,6 +2028,43 @@ describe('MistralProvider: per-process debug log files (AGENTS.md §15)', () => 
   });
 });
 
+describe('MistralProvider: session_scope debug event', () => {
+  it('links the ACP session id to the scope label in the bridge debug log, content-free', async () => {
+    const fake = makeFakeSpawn({ promptScript: textTurnScript });
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-session-scope-'));
+    const provider = new MistralProvider({
+      config: { ...CONFIG, debug: true },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: () => {},
+      logDir,
+      createBridge: async (options: CreateMcpBridgeOptions) => {
+        const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+        bridges.push(bridge);
+        return bridge;
+      },
+    });
+    try {
+      await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('SECRET-PROMPT-TEXT')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      const text = readFileSync(join(logDir, `mcp-bridge-${process.pid}.jsonl`), 'utf8');
+      const entries = text
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const link = entries.find((entry) => entry.ev === 'session_scope');
+      expect(link).toMatchObject({ ev: 'session_scope', acpSessionId: 'sess-1', scope: 1 });
+      expect(text).not.toContain('SECRET-PROMPT-TEXT');
+    } finally {
+      await provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: late events while parked (ADR-0002)', () => {
   it('events arriving while the turn is parked never mutate the delivered message and are replayed into the continuation stream', async () => {
     const h = makeProvider({

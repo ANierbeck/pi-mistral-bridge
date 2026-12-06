@@ -913,3 +913,123 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     await expect(bridge.openScope()).rejects.toThrow(/closed/);
   });
 });
+
+/** Parses the JSON log lines of one event name. */
+function eventsOf(lines: readonly string[], ev: string): Record<string, unknown>[] {
+  return lines
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((entry) => entry.ev === ev);
+}
+
+describe('content-free MCP request logging per scope', () => {
+  it('labels scopes with a per-bridge sequence number: default 0, then 1, 2', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const first = await bridge.openScope();
+    const second = await bridge.openScope();
+    expect(first.label).toBe(1);
+    expect(second.label).toBe(2);
+    const listening = eventsOf(lines, 'listening');
+    expect(listening.map((entry) => entry.scope)).toEqual([0, 1, 2]);
+  });
+
+  it('logs mcp_request and tools_listed with the scope label and never the token or the call arguments', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    scope.setTools(TOOLS);
+    const batches: ParkedCall[][] = [];
+    scope.onBatch((calls) => batches.push([...calls]));
+
+    const client = await connect(scope); // initialize + notifications/initialized
+    await client.listTools();
+    const pending = client.callTool({
+      name: 'pi__echo',
+      arguments: { text: 'SECRET-ARGUMENT-VALUE' },
+    });
+    await waitFor(() => batches.length === 1, 'batch');
+    scope.deliverResults([
+      { callId: batches[0][0].callId, content: [{ type: 'text', text: 'SECRET-RESULT-VALUE' }] },
+    ]);
+    await pending;
+
+    const requests = eventsOf(lines, 'mcp_request');
+    const forScope = requests.filter((entry) => entry.scope === scope.label);
+    expect(forScope.map((entry) => entry.rpc)).toEqual(
+      expect.arrayContaining(['initialize', 'tools/list', 'tools/call'])
+    );
+    expect(forScope.every((entry) => entry.http === 'POST')).toBe(true);
+    expect(forScope.find((entry) => entry.rpc === 'tools/call')?.name).toBe('pi__echo');
+    expect(requests.some((entry) => entry.scope === 0)).toBe(false);
+    const listed = eventsOf(lines, 'tools_listed');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ scope: scope.label, count: TOOLS.length });
+
+    for (const line of lines) {
+      expect(line).not.toContain(scope.token);
+      expect(line).not.toContain('SECRET-ARGUMENT-VALUE');
+      expect(line).not.toContain('SECRET-RESULT-VALUE');
+    }
+  });
+
+  it('logs the method list of a JSON-RPC batch and null for an unparsable body', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const headers = { authorization: `Bearer ${bridge.token}` };
+    const batch = await rawPost(
+      bridge.url,
+      [
+        { jsonrpc: '2.0', id: 1, method: 'ping' },
+        { jsonrpc: '2.0', id: 2, method: 'ping' },
+      ],
+      headers
+    );
+    await batch.text();
+    const garbage = await fetch(bridge.url, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: 'not json',
+    });
+    await garbage.text();
+    const rpcs = eventsOf(lines, 'mcp_request').map((entry) => entry.rpc);
+    expect(rpcs).toEqual([['ping', 'ping'], null]);
+  });
+
+  it('logs the unauthorized reason: missing header vs wrong token, with the scope label', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    await (await rawPost(scope.url, ping)).text();
+    await (await rawPost(scope.url, ping, { authorization: 'Bearer wrong-token' })).text();
+    const entries = eventsOf(lines, 'unauthorized');
+    expect(entries.map((entry) => [entry.scope, entry.reason])).toEqual([
+      [scope.label, 'missing'],
+      [scope.label, 'mismatch'],
+    ]);
+    for (const line of lines) expect(line).not.toContain('wrong-token');
+  });
+
+  it("logs the unauthorized reason 'closed' for a request that arrives at an already closed scope", async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const scope = await bridge.openScope();
+    const port = Number(new URL(scope.url).port);
+    // a connection that is mid-request (headers incomplete) survives the
+    // listener shutdown grace; its request completes after scope.close()
+    const { connect: netConnect } = await import('node:net');
+    const socket = netConnect(port, '127.0.0.1');
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    socket.write(
+      `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${scope.token}\r\n`
+    );
+    await sleep(30);
+    const closing = scope.close();
+    await sleep(30);
+    socket.write('Content-Length: 0\r\n\r\n');
+    await sleep(50);
+    socket.destroy();
+    await closing;
+    expect(eventsOf(lines, 'unauthorized').map((entry) => entry.reason)).toEqual(['closed']);
+  });
+});
