@@ -155,7 +155,7 @@ export function createExtensionErrorSink(dir?: string): ExtensionErrorSink {
     },
   });
   return {
-    sink: (event) => {
+    sink: (event): void => {
       sink(event);
       if (event.severity === 'error' && !currentUi) {
         pending.set(event.category, sanitiseMessage(String(event.message ?? '')));
