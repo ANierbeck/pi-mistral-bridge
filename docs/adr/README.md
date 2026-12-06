@@ -33,6 +33,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0017](0017-case-insensitive-deny-matching.md) | Case-insensitive deny matching for the provider read allowlist (amends ADR-0015) | Accepted | — |
 | [0018](0018-per-session-mcp-tool-scope.md) | Per-ACP-session MCP tool scope (amends ADR-0002 state model; removes the env-passed `VIBE_MCP_SERVERS` entry documented by ADR-0007) | Accepted (2026-12-06) | Partially amended by [0019](0019-unique-mcp-server-name-per-acp-session.md) (`session/new` carries a per-session MCP server name) |
 | [0019](0019-unique-mcp-server-name-per-acp-session.md) | Unique MCP server name per ACP session (amends ADR-0007 and ADR-0018) | Accepted (2026-12-06) | — |
+| [0020](0020-project-config-cannot-set-sensitive-keys.md) | Project config cannot set security-sensitive keys | Accepted | — |
 
 ## Template
 
