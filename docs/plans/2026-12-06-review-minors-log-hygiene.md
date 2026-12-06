@@ -29,21 +29,10 @@ Red-first (AGENTS.md §4); red evidence is in the measurements document.
 | F6 | `AcpDebugLog`, provider bridge logger, error sink | log files used the default umask but hold full prompts / tool I/O | files `0o600`, newly created log directory `0o700` |
 | S1 | `src/error-log.ts` `appendLogLine` | `0o600` applies only on creation; an existing `0644` file of an older version stayed readable | tighten an existing bridge log file to `0600` once per path and process, ignore chmod failures |
 | S2 | `src/mcp-bridge.ts` `loggedPath` | an absolute-form target kept host and userinfo after the query was cut | origin-form: path only; otherwise parse with `URL`, accept only http(s), log `pathname`, else `null`; bounded to 100 chars |
-| S3 | `src/error-log.ts` `errorNameOf` | `error.name` copied verbatim into the user-visible message and the record | keep only the leading identifier (`[A-Za-z0-9_$]`, at most 40 chars), `Error` otherwise |
+| S3 | `src/error-log.ts` `errorNameOf` | `error.name` copied verbatim into the user-visible message and the record | keep only the leading identifier (`[A-Za-z_$][A-Za-z0-9_$]*`, at most 40 chars), `Error` otherwise |
 | S4 | `src/mcp-bridge.ts` accepted-call events | a registered Pi tool name (`piToolName`) was logged unbounded | log it through `loggedName()` in every event |
 
-### Tasks
-
-- [x] F2 red test, fix
-- [x] F3 comment, README, CHANGELOG
-- [x] F5 red test, fix
-- [x] F6 red tests, fix
-- [x] S1 red test, fix
-- [x] S2 red test, fix
-- [x] S3 red tests (unit and provider), fix
-- [x] S4 red test, fix
-- [x] README debug section, CHANGELOG
-- [x] Gates: tsc, lint, format:check, vitest, coverage, build
+The task list is under "Tasks" below, after Verified against.
 
 ## Open decisions
 
@@ -69,3 +58,16 @@ Outcomes worth keeping (all confirmed against the code):
   `test/provider.test.ts`.
 - ADR-0006, ADR-0007, ADR-0013, ADR-0018, ADR-0019, ADR-0020 (Accepted, not edited).
 - Not verified against a real `vibe-acp` (no paid run for this batch).
+
+## Tasks
+
+- [x] F2 red test, fix
+- [x] F3 comment, README, CHANGELOG
+- [x] F5 red test, fix
+- [x] F6 red tests, fix
+- [x] S1 red test, fix
+- [x] S2 red test, fix
+- [x] S3 red tests (unit and provider), fix
+- [x] S4 red test, fix
+- [x] README debug section, CHANGELOG
+- [x] Gates: tsc, lint, format:check, vitest, coverage, build

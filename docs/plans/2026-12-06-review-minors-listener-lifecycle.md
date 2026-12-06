@@ -28,14 +28,7 @@ fixed now (AGENTS.md §7).
 | F9 | `src/vibe-protocol.ts` `buildEnabledToolsGlobs` | glob `<family>_[0-9]*_pi__*` also matches a user server named like `pi_1` | explanatory comment and a note in the two-sessions research doc (not in ADR-0019) |
 | S5 | `src/provider.ts` `createResources` | after `await createBridge(...)` and the new `await closeDefaultScope()` a concurrent `openSession()`/`dispose()` could null `this.bridge`/`this.pool`, then `bridgeServer()` dereferenced null, or a stale pool was installed | the bridge stays in a local; a `resourcesGeneration` counter (bumped by `disposeResources`) is checked after each await; a stale run closes its own bridge, installs nothing and rejects with `AcpClientError('protocol', …)` |
 
-### Tasks
-
-- [x] F4 red test, fix
-- [x] F8 investigate; implement
-- [x] F9 comment, research note
-- [x] S5 red test (gate on `createBridge` and on `closeDefaultScope`), fix
-- [x] README, CHANGELOG, design/plan pointers
-- [x] Gates: tsc, lint, format:check, vitest, coverage, build
+The task list is under "Tasks" below, after Verified against.
 
 ## Open decisions
 
@@ -62,3 +55,12 @@ None. F8 was decided during implementation:
   `test/mcp-bridge.test.ts`, `test/provider.test.ts`.
 - ADR-0006, ADR-0007, ADR-0018, ADR-0019 (Accepted, not edited).
 - Not verified against a real `vibe-acp` (no paid run for this batch).
+
+## Tasks
+
+- [x] F4 red test, fix
+- [x] F8 investigate; implement
+- [x] F9 comment, research note
+- [x] S5 red test (gate on `createBridge` and on `closeDefaultScope`), fix
+- [x] README, CHANGELOG, design/plan pointers
+- [x] Gates: tsc, lint, format:check, vitest, coverage, build

@@ -110,6 +110,12 @@ for the tool — if turn 2 emits a `tool_call`, the hypothesis holds.
 
 ## Run 6 and the normalization finding
 
+Run 6 is `spikes/verify-warmup-turn.ts` (throwaway, AGENTS.md §4/§17): one
+scope and one ACP session with one tool, a plain first turn ("warm-up") and
+then a second turn asking for the tool, to test whether a warm-up turn changes
+tool discovery. Its only recorded result is this section (run 6, below); no
+separate findings document exists.
+
 Run 6 (warmup spike, 2 prompts, 76,267 tokens, one session, turn 1 trivial,
 turn 2 asking for the tool) failed with zero tool calls in **both** turns,
 although `tools_listed` happened before turn 1. The "discovery pending /
