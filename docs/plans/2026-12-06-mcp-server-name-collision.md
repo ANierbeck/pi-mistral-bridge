@@ -136,14 +136,16 @@ Implements Open decision 1, first option (Solution steps 3 and 4).
 
 ## Verified against
 
-- Repo: branch `feat/listener-per-scope` at `46856bf` (PR #39), `main` at
+- Repo: branch `feat/listener-per-scope` at `e9836a8` (PR #39), `main` at
   `769d852`; vibe-acp 3.1.4.
 - Checked by reading: `app_server/_mcp_auth.py:173-183` and `:288-299`,
   `core/tools/mcp/registry.py:455-470` (controller); the remaining line
   references come from a scout report and were not re-read.
-- Not verified: that the mechanism is the cause (no run isolates it); why run
-  3 produced no tool call; the exact failure text Vibe reports for the lost
+- Still not verified: that the name-keyed mechanism is the exact cause
+  (run 7 verifies the fix end-to-end, not the mechanism); why run 3
+  produced no tool call; the exact failure text Vibe reports for the lost
   call; whether the registry (`core/tools/manager.py:136`) is per session.
 - Work item D: implemented on top of `9ca33f9`; verified by unit tests
-  against the in-process fake agent only. That unique names fix the
-  collision on the real vibe-acp is not verified (no real run yet).
+  against the in-process fake agent and by the owner-approved real run 7
+  (2026-12-06, PASS — see Status;
+  docs/research/2026-12-06-two-concurrent-sessions-spike.md).

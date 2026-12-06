@@ -147,6 +147,14 @@ The normalization cause (run 6) and the same-name collision cause
 vibe-acp 3.1.4: per-session scopes deliver per-session tool calls with
 no cross-scope leakage.
 
+Accepted consequence of ADR-0019: Vibe keeps its per-server-name state
+(fingerprints, descriptors — keyed by server name, see Conclusion) until
+the Vibe process exits, and unique session names never repeat, so every
+closed ACP session leaves its entries behind: the state grows with the
+number of sessions a Vibe process has hosted, not the number it
+currently serves. Bounded per entry and limited to the process lifetime,
+this accumulation is accepted with ADR-0019.
+
 Remaining open questions (documentation-level, no longer blocking):
 
 - Run 3 (`pi1`, broad glob) remains unexplained; superseded by the fix.
