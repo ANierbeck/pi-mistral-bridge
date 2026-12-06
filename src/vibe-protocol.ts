@@ -66,19 +66,10 @@ export const VIBE_ENV = Object.freeze({
    * Build from the bridge's MCP server name via {@link buildEnabledToolsGlobs}.
    */
   ENABLED_TOOLS: 'VIBE_ENABLED_TOOLS',
-  /**
-   * JSON array of env-configured MCP servers; the bridge server as a
-   * streamable-http entry with static bearer auth (shape verified by run
-   * `s3-envmcp`: discovered with the bearer header, 0 unauthorized). The
-   * bridge does NOT set `tool_timeout_sec` here: paid run prompt 1 proved the
-   * hardcoded 60 s program budget (`max_elapsed_ms=60_000`,
-   * `app_server/_runtime.py:2226`) cancels every MCP tool call first, for
-   * ACP-supplied and env-configured servers alike, so a per-server timeout
-   * never extends it. Env-configured servers override same-named ACP
-   * `mcpServers` entries whole (`vibe_schema.py:1068-1072`) — the bridge uses
-   * one server name for both.
-   */
-  MCP_SERVERS: 'VIBE_MCP_SERVERS',
+  // No VIBE_MCP_SERVERS: an env-configured server overrides same-named ACP
+  // `mcpServers` entries whole (`vibe_schema.py:1068-1072`), so a spawn-time
+  // entry would replace every per-session scope (ADR-0018). The bridge
+  // server travels only through each session's `session/new` entry.
 } as const);
 
 /** The `env_prefix` of Vibe's env config layer (`core/config/layers/environment.py`, research §d). */
@@ -219,22 +210,6 @@ export function buildAcpMcpServerEntry(server: BridgeMcpServer): McpServer {
   };
 }
 
-/**
- * Value for `VIBE_MCP_SERVERS`: the same bridge server as an env-configured
- * streamable-http entry with static bearer auth. `tool_timeout_sec` is
- * deliberately absent — see {@link VIBE_ENV}.MCP_SERVERS.
- */
-export function buildVibeMcpServersEnvValue(server: BridgeMcpServer): string {
-  return JSON.stringify([
-    {
-      transport: 'streamable-http',
-      name: server.name,
-      url: server.url,
-      auth: { type: 'static', headers: { Authorization: `Bearer ${server.token}` } },
-    },
-  ]);
-}
-
 export interface ProviderProcessEnvParams {
   /**
    * Model alias for `VIBE_ACTIVE_MODEL`, taken from the session's `model`
@@ -244,12 +219,14 @@ export interface ProviderProcessEnvParams {
    */
   modelAlias?: string | undefined;
   /**
-   * The bridge MCP server entry for `VIBE_MCP_SERVERS`: the bridge's DEFAULT
-   * scope, which serves an EMPTY tool list — the scope a `session/new` passes
-   * in its `mcpServers` replaces it for that session (ADR-0018). Omit for a
-   * discovery-only process: no `VIBE_ENABLED_TOOLS` / `VIBE_MCP_SERVERS` are
-   * set and `session/new` gets `mcpServers: []`, so the process serves no Pi
-   * tools.
+   * The bridge MCP server: its name builds the `VIBE_ENABLED_TOOLS`
+   * allowlist globs. The server is never announced in the child env — no
+   * `VIBE_MCP_SERVERS` (an env-configured server would override same-named
+   * ACP `mcpServers` entries whole, replacing every per-session scope,
+   * ADR-0018) — it travels only through each session's `session/new`
+   * `mcpServers` entry. Omit for a discovery-only process: no
+   * `VIBE_ENABLED_TOOLS` is set and `session/new` gets `mcpServers: []`, so
+   * the process serves no Pi tools.
    */
   mcpServer?: BridgeMcpServer | undefined;
 }
@@ -263,8 +240,8 @@ export interface ProviderProcessEnvParams {
  * fire. The bridge layers this over {@link sanitizeInheritedEnv} of the
  * inherited `process.env`, never over the raw environment.
  *
- * `VIBE_ACTIVE_MODEL` / `VIBE_ENABLED_TOOLS` / `VIBE_MCP_SERVERS` are only set
- * when the corresponding param is present (discovery spawns without them).
+ * `VIBE_ACTIVE_MODEL` / `VIBE_ENABLED_TOOLS` are only set when the
+ * corresponding param is present (discovery spawns without them).
  */
 export function buildProviderProcessEnv(params: ProviderProcessEnvParams): Record<string, string> {
   const env: Record<string, string> = {
@@ -274,7 +251,6 @@ export function buildProviderProcessEnv(params: ProviderProcessEnvParams): Recor
   if (params.modelAlias !== undefined) env[VIBE_ENV.ACTIVE_MODEL] = params.modelAlias;
   if (params.mcpServer !== undefined) {
     env[VIBE_ENV.ENABLED_TOOLS] = buildEnabledToolsEnvValue(params.mcpServer.name);
-    env[VIBE_ENV.MCP_SERVERS] = buildVibeMcpServersEnvValue(params.mcpServer);
   }
   return env;
 }

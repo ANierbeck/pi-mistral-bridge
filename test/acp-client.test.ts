@@ -196,10 +196,11 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
       expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
       expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
       expect(JSON.parse(env[VIBE_ENV.ENABLED_TOOLS])).toEqual(['pi_pi__*', 'read_file']);
-      const mcpServers = JSON.parse(env[VIBE_ENV.MCP_SERVERS]) as any[];
-      expect(mcpServers).toHaveLength(1);
-      expect(mcpServers[0].name).toBe('pi');
-      expect(mcpServers[0].url).toBe(MCP_SERVER.url);
+      // never a spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured
+      // servers override same-named ACP mcpServers entries whole, so
+      // the entry would replace every per-session scope with the
+      // default (empty) one; scopes travel only through session/new
+      expect('VIBE_MCP_SERVERS' in env).toBe(false);
       // the bridge never SETS a never-set key; an inherited VIBE_HOME passes through
       for (const key of NEVER_SET_ENV_KEYS) {
         if (key in process.env) expect(env[key]).toBe(process.env[key]);
@@ -401,7 +402,7 @@ describe('AcpSession.newSession', () => {
       const env = fake.spawns[0].env;
       expect(VIBE_ENV.ACTIVE_MODEL in env).toBe(false);
       expect(VIBE_ENV.ENABLED_TOOLS in env).toBe(false);
-      expect(VIBE_ENV.MCP_SERVERS in env).toBe(false);
+      expect('VIBE_MCP_SERVERS' in env).toBe(false);
       expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
       expect(proc.modelLabel).toBe('default');
 
@@ -1747,7 +1748,7 @@ describe('VibeProcessPool without an MCP server (AskVibe pool, ADR-0004/0007)', 
       expect(fake.spawns).toHaveLength(2);
       // AskVibe children keep the approval-policy env but serve NO Pi tools and
       // run on Vibe's default model unless an alias is given (ADR-0004/0007)
-      expect(VIBE_ENV.MCP_SERVERS in fake.spawns[0].env).toBe(false);
+      expect('VIBE_MCP_SERVERS' in fake.spawns[0].env).toBe(false);
       expect(VIBE_ENV.ENABLED_TOOLS in fake.spawns[0].env).toBe(false);
       expect(VIBE_ENV.ACTIVE_MODEL in fake.spawns[0].env).toBe(false);
       expect(fake.spawns[0].env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');

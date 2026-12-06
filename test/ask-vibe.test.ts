@@ -202,7 +202,7 @@ describe('ask_vibe tool registration + basic ask (ADR-0004)', () => {
       // no VIBE_MCP_SERVERS / VIBE_ENABLED_TOOLS / VIBE_ACTIVE_MODEL, and the
       // process-level auto-approve bypass stays OFF (AGENTS.md §15)
       const env = h.fake.spawns[0].env;
-      expect(VIBE_ENV.MCP_SERVERS in env).toBe(false);
+      expect('VIBE_MCP_SERVERS' in env).toBe(false);
       expect(VIBE_ENV.ENABLED_TOOLS in env).toBe(false);
       expect(VIBE_ENV.ACTIVE_MODEL in env).toBe(false);
       expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');

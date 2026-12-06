@@ -174,7 +174,7 @@ export class AcpDebugLog {
   constructor(
     dir: string,
     fileName: string,
-    private readonly secrets: string[]
+    private readonly secrets: Set<string>
   ) {
     mkdirSync(dir, { recursive: true });
     this.path = join(dir, fileName);
@@ -185,7 +185,7 @@ export class AcpDebugLog {
    * ADR-0018): it is redacted from every line written from now on.
    */
   addSecret(secret: string): void {
-    if (secret && !this.secrets.includes(secret)) this.secrets.push(secret);
+    if (secret) this.secrets.add(secret);
   }
 
   /** Synchronous append: a crash must not lose already-logged lines. */
@@ -850,8 +850,10 @@ export interface VibeAcpProcessOptions {
   vibeAcpPath: string;
   cwd?: string | undefined;
   /**
-   * The bridge MCP server of the owning Pi session (env at spawn, ADR-0007).
-   * Omit for a discovery-only process: no Pi tools are served.
+   * The bridge MCP server of the owning Pi session: its name builds the
+   * `VIBE_ENABLED_TOOLS` allowlist (ADR-0007). The server itself travels
+   * only through each `session/new` mcpServers entry (ADR-0018). Omit for
+   * a discovery-only process: no Pi tools are served.
    */
   mcpServer?: BridgeMcpServer | undefined;
   /**
@@ -978,7 +980,7 @@ export class VibeAcpProcess {
         ? new AcpDebugLog(
             options.logDir,
             debugLogFileName(options.logFileBase, process.pid, options.logFileSequence),
-            options.mcpServer ? [options.mcpServer.token] : []
+            new Set(options.mcpServer ? [options.mcpServer.token] : [])
           )
         : null;
       if (!child.stdin || !child.stdout) {
@@ -1231,10 +1233,12 @@ export interface VibeProcessPoolOptions {
   abortWatchdogMs: number;
   debug: boolean;
   /**
-   * The bridge MCP server of the owning Pi session (env at spawn, ADR-0007).
-   * Omit for an AskVibe pool (ADR-0004): the children then serve no Pi tools
-   * (`session/new` gets `mcpServers: []`, no `VIBE_ENABLED_TOOLS` /
-   * `VIBE_MCP_SERVERS`) so Vibe's own builtin tools stay enabled.
+   * The bridge MCP server of the owning Pi session: its name builds the
+   * `VIBE_ENABLED_TOOLS` allowlist (ADR-0007); the server itself travels
+   * only through each `session/new` mcpServers entry (ADR-0018). Omit for
+   * an AskVibe pool (ADR-0004): the children then serve no Pi tools
+   * (`session/new` gets `mcpServers: []`, no `VIBE_ENABLED_TOOLS`) so Vibe's
+   * own builtin tools stay enabled.
    */
   mcpServer?: BridgeMcpServer | undefined;
   cwd?: string | undefined;

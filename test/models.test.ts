@@ -139,7 +139,7 @@ describe('ModelCatalog.discover: model list from the ACP model config option (AD
       // server, and was terminated after reading the option (no orphan)
       expect(fake.spawns).toHaveLength(1);
       expect(fake.spawns[0].env[VIBE_ENV.ACTIVE_MODEL]).toBeUndefined();
-      expect(fake.spawns[0].env[VIBE_ENV.MCP_SERVERS]).toBeUndefined();
+      expect('VIBE_MCP_SERVERS' in fake.spawns[0].env).toBe(false);
       expect(fake.children[0].killedWith.length).toBeGreaterThan(0);
     } finally {
       catalog.dispose();

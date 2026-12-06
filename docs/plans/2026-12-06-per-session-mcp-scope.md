@@ -40,7 +40,9 @@ Work item A — per-session scope (ADR-0018):
    `deliverResults` and batch routing. Route `onBatch` to the owning session
    only. Close the scope with the session and in `disposeResources`.
 3. `src/vibe-protocol.ts` / `buildProviderProcessEnv`: the spawn-time
-   `VIBE_MCP_SERVERS` entry points at a scope with an empty tool list.
+   `VIBE_MCP_SERVERS` entry is removed — Vibe's env layer overrides
+   same-named ACP `mcpServers` entries whole, so the entry would
+   replace every per-session scope (ADR-0018 decision 3).
 
 Work item B — visibility (no behaviour change for valid turns):
 
@@ -68,9 +70,11 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
    listener with per-token scopes (one port). Fallback: one listener per
    session, if the shared one proves awkward. Verification with the real
    `vibe-acp` needs owner go and a prompt budget (AGENTS.md §4).
-2. **Environment server.** Recommended: keep `VIBE_MCP_SERVERS` but with an
-   empty tool list, so the Vibe-side name gating (`VIBE_ENABLED_TOOLS`) is
-   unchanged. Alternative: remove the entry. Check with Vibe before changing.
+2. **Environment server.** Decided (code review, 2026-12-06): remove the
+   spawn-time `VIBE_MCP_SERVERS` entry — Vibe's env layer overrides
+   same-named ACP `mcpServers` entries whole, so the entry would
+   replace every per-session scope. The `VIBE_ENABLED_TOOLS` name
+   gating is unchanged (ADR-0018 decision 3).
 3. **Severity of `provider-no-tools`.** Decided (controller, 2026-12-06):
    `error`, through the existing ADR-0013 anomaly sink and `ctx.ui.notify`
    path (rate-limited), so the owner actually sees it in the UI. A first

@@ -274,7 +274,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   const token = randomBytes(32).toString('hex');
   const stats: BridgeStats = { unauthorizedRequests: 0 };
   /** Every scope token ever issued (dead ones included): all redacted from logs. */
-  const tokens: string[] = [];
+  const tokens = new Set<string>();
   const scopes = new Map<string, ScopeState>();
   let closed = false;
 
@@ -483,7 +483,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         closeScopeState(state);
       },
     };
-    tokens.push(tokenValue);
+    tokens.add(tokenValue);
     scopes.set(tokenValue, state);
     return state;
   }

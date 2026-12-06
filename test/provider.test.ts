@@ -3222,6 +3222,51 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       await h.provider.dispose();
     }
   });
+
+  it('a rebuild closes the old ACP session scope: its session/new token is answered 401 while the new session serves tools', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      // session A: a first turn creates the live ACP session and its scope
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      const newsA = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
+      expect(newsA).toHaveLength(1);
+      const urlA = newsA[0].params.mcpServers[0].url as string;
+      const tokenA = bearerOfSessionNew(newsA[0]);
+
+      // a model switch rebuilds the session on a second pooled process
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL2, contextOf([user('a'), first.message, user('b')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(second.message.stopReason).toBe('stop');
+      await waitFor(() => h.fake.spawns.length === 2, 'rebuild pool spawn');
+      expect(h.sessionNews()).toBe(2);
+      const newsB = h.fake.agents[1].recorded.filter((r) => r.method === 'session/new');
+      expect(newsB).toHaveLength(1);
+      const tokenB = bearerOfSessionNew(newsB[0]);
+      expect(tokenB).not.toBe(tokenA);
+
+      // the scope of the old session died with it: its token is unknown now
+      const res = await fetch(urlA, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenA}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      await res.text();
+      expect(res.status).toBe(401);
+
+      // the new session's scope still serves its tools
+      const clientB = await connectScopeClient(h.bridge().url, tokenB);
+      const listed = await clientB.listTools();
+      expect(listed.tools.map((t) => t.name)).toEqual(['pi__echo']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
 });
 
 describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {

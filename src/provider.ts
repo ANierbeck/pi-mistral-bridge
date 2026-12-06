@@ -398,15 +398,15 @@ export class MistralProvider {
       ...this.options.bridgeOptions,
       logger,
     });
-    // batch handlers are registered per ACP session scope in startRebuild
-    // (ADR-0018); the default scope only serves the spawn-time env entry
+    // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
       vibeAcpPath: config.vibeAcpPath,
       processIdleTimeoutMs: config.processIdleTimeoutMs,
       abortWatchdogMs: config.abortWatchdogMs,
       debug: config.debug,
-      // spawn-time VIBE_MCP_SERVERS entry: the DEFAULT scope, which serves an
-      // EMPTY tool list — each session/new passes its own scope (ADR-0018)
+      // only the server NAME is used here (VIBE_ENABLED_TOOLS allowlist,
+      // ADR-0007); the server itself travels only through each
+      // session/new's own scope (ADR-0018), never through the child env
       mcpServer: this.bridgeServer(),
       // ADR-0014: provider-mode read allowlist from the merged config
       providerReadAllowlist: {

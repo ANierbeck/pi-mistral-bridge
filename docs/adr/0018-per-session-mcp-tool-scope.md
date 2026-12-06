@@ -37,9 +37,13 @@ the other 3 had 32 tools. See `docs/research/2026-12-03-provider-zero-tool-turns
 2. **Batches route to their own session.** A batch from a scope is delivered
    only to that session's live turn. The cross-session "first live prompt"
    lookup is removed.
-3. **The process-level environment server carries no tools.** The
-   `VIBE_MCP_SERVERS` entry set at spawn (ADR-0007) advertises no Pi tools;
-   tool-bearing scopes are reached only through `session/new`.
+3. **No environment-level MCP server entry.** The spawn-time
+   `VIBE_MCP_SERVERS` entry (ADR-0007) is removed: Vibe's env layer
+   overrides same-named ACP `mcpServers` entries whole
+   (`WithUnionMerge`, `vibe_schema.py:1068-1072`), so the entry would
+   replace every per-session scope. Scopes are reached only through
+   `session/new`; the `VIBE_ENABLED_TOOLS` name gating (ADR-0006) is
+   unchanged.
 4. **Unknown tokens stay rejected** with `401` (existing behaviour).
 5. The process model of ADR-0007 (one process per model alias) is unchanged.
 

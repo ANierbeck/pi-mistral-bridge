@@ -14,8 +14,9 @@
  * - the AskVibe {@link VibeProcessPool} (its OWN pool, ADR-0007 mechanism,
  *   keyed by model alias with `undefined` = Vibe's default model) provides
  *   the `vibe-acp` process. It is NOT the provider's pool: the provider's
- *   children are spawned with `VIBE_ENABLED_TOOLS` / `VIBE_MCP_SERVERS`
- *   (ADR-0006), which would deny Vibe's builtin tools — AskVibe sessions get
+ *   children are spawned with the `VIBE_ENABLED_TOOLS` gate and per-session
+ *   bridge scopes (ADR-0006, ADR-0018), which would deny Vibe's builtin
+ *   tools — AskVibe sessions get
  *   `session/new` with `mcpServers: []` and no tool gate, so Vibe's own
  *   tools run (ADR-0004: "without the Pi MCP server"). The process-level
  *   auto-approve bypass stays OFF (`VIBE_ENABLE_AUTO_APPROVE=false`,
@@ -279,7 +280,8 @@ export class AskVibeManager {
       debug: this.options.config.debug,
       // NO mcpServer on purpose (ADR-0004): AskVibe runs Vibe WITHOUT the Pi
       // MCP server and with its own builtin tools enabled — no
-      // VIBE_ENABLED_TOOLS gate, no VIBE_MCP_SERVERS.
+      // VIBE_ENABLED_TOOLS gate and no bridge server in any session/new
+      // (ADR-0018).
       cwd: this.options.cwd,
       logDir: this.options.logDir ?? defaultDebugLogDir(),
       spawnChild: this.options.spawnChild,
