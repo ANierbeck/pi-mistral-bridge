@@ -97,7 +97,7 @@ import {
   renderDelta,
   renderTranscript,
 } from './transcript.ts';
-import type { BridgeMcpServer } from './vibe-protocol.ts';
+import { sessionMcpServerName, type BridgeMcpServer } from './vibe-protocol.ts';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -714,13 +714,15 @@ export class MistralProvider {
       : `${HISTORY_PREAMBLE}\n\n${transcript}`;
     const proc = await pool.get(modelAlias);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
-    // and batch handler; the session/new entry below points Vibe at it
+    // and batch handler; the session/new entry below points Vibe at it under
+    // a server name of its own (ADR-0019: Vibe keys MCP auth state by name)
     const scope = await bridge.openScope();
+    const mcpServerName = sessionMcpServerName(bridge.serverName, scope.label);
     let session: AcpSession;
     try {
       session = await proc.newSession({
         cwd: this.options.cwd,
-        mcpServer: { name: bridge.serverName, url: scope.url, token: scope.token },
+        mcpServer: { name: mcpServerName, url: scope.url, token: scope.token },
       });
     } catch (error) {
       // never leak a scope whose ACP session was not created
@@ -729,7 +731,7 @@ export class MistralProvider {
     }
     state.acpSessionId = session.sessionId;
     this.scopes.set(session.sessionId, scope);
-    this.logSessionScope(session.sessionId, scope.label);
+    this.logSessionScope(session.sessionId, scope.label, mcpServerName);
     scope.onBatch((calls) => this.onBatch(scope, calls));
     // the session's scope serves the current Pi tools from its first prompt on
     scope.setTools(tools.map(toBridgeTool));
@@ -753,8 +755,8 @@ export class MistralProvider {
     this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);
   }
 
-  /** Debug log (content-free): links an ACP session id to its MCP scope label. */
-  private logSessionScope(acpSessionId: string, scopeLabel: number): void {
+  /** Debug log (content-free): links an ACP session id to its MCP scope label and server name. */
+  private logSessionScope(acpSessionId: string, scopeLabel: number, mcpServer: string): void {
     try {
       this.debugLogger?.(
         JSON.stringify({
@@ -762,6 +764,7 @@ export class MistralProvider {
           ev: 'session_scope',
           acpSessionId,
           scope: scopeLabel,
+          mcpServer,
         })
       );
     } catch {

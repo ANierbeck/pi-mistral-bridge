@@ -15,6 +15,7 @@ import {
   EXT_NOTIFICATION_CONFIG_CHANGED,
   NEVER_SET_ENV_KEYS,
   sanitizeInheritedEnv,
+  sessionMcpServerName,
   VIBE_ENV_PREFIX,
   VIBE_HOME_ENV_KEY,
   PERMISSION_OPTION_ALLOW_ONCE,
@@ -78,14 +79,19 @@ describe('allowlist glob builder (VIBE_ENABLED_TOOLS)', () => {
     expect(PROVIDER_ENABLED_BUILTIN_TOOLS).toEqual(['read_file']);
   });
 
-  it('builds ["<server>_pi__*", "read_file"] from the MCP server name (ADR-0011)', () => {
-    expect(buildEnabledToolsGlobs('pi')).toEqual(['pi_pi__*', 'read_file']);
-    expect(buildEnabledToolsGlobs('bridge')).toEqual(['bridge_pi__*', 'read_file']);
+  it('builds ["<family>-[0-9]*_pi__*", "read_file"] from the MCP server family: digits-only session suffix (ADR-0011, ADR-0019)', () => {
+    expect(buildEnabledToolsGlobs('pi')).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
+    expect(buildEnabledToolsGlobs('bridge')).toEqual(['bridge-[0-9]*_pi__*', 'read_file']);
+  });
+
+  it('names each ACP session server <family>-<scope label> (ADR-0019)', () => {
+    expect(sessionMcpServerName('pi', 3)).toBe('pi-3');
+    expect(sessionMcpServerName('bridge', 12)).toBe('bridge-12');
   });
 
   it('serializes the globs as a JSON array env value', () => {
-    expect(buildEnabledToolsEnvValue('pi')).toBe('["pi_pi__*","read_file"]');
-    expect(JSON.parse(buildEnabledToolsEnvValue('pi'))).toEqual(['pi_pi__*', 'read_file']);
+    expect(buildEnabledToolsEnvValue('pi')).toBe('["pi-[0-9]*_pi__*","read_file"]');
+    expect(JSON.parse(buildEnabledToolsEnvValue('pi'))).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
   });
 });
 
@@ -109,7 +115,7 @@ describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
     expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe(APPROVAL_POLICY_ASK);
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe(DISABLE_AUTO_APPROVE);
-    expect(env[VIBE_ENV.ENABLED_TOOLS]).toBe('["pi_pi__*","read_file"]');
+    expect(env[VIBE_ENV.ENABLED_TOOLS]).toBe('["pi-[0-9]*_pi__*","read_file"]');
     // no spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured servers
     // override same-named ACP mcpServers entries whole, so the entry would
     // replace every per-session scope with the default (empty) one

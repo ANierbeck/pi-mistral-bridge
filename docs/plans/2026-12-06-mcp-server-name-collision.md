@@ -2,8 +2,10 @@
 
 ## Status
 
-proposed — 2026-12-06. Analysis done, no fix implemented. Blocks a release of
-`main` after PR #38 (see Problem, "Release impact").
+in progress — 2026-12-06. Fix "unique server name per session" implemented
+on `feat/listener-per-scope` (Work item D, Proposed ADR-0019); the real-run
+verification (Solution step 5) is open. Blocks a release of `main` after
+PR #38 (see Problem, "Release impact").
 Related: ADR-0018 (accepted), plan `2026-12-06-per-session-mcp-scope.md`,
 research `docs/research/2026-12-06-two-concurrent-sessions-spike.md`.
 
@@ -76,6 +78,30 @@ Work in order; every step ends with a stop-and-decide gate.
    sequential case (session A, then B, then A again) because that is the
    common failure path.
 
+## Work item D — unique server name per session (ADR-0019)
+
+Implements Open decision 1, first option (Solution steps 3 and 4).
+
+- [x] `sessionMcpServerName(family, label)` → `<family>-<label>`
+  (`src/vibe-protocol.ts`); `buildEnabledToolsGlobs(family)` now yields
+  `["<family>-[0-9]*_pi__*", "read_file"]`. The spawn-time server name stays
+  the family `pi`.
+- [x] `AcpSession.mcpServerName` holds the session's own name; tool-call
+  mapping and the provider-mode permission bridge use it instead of the
+  process-level name (`src/acp-client.ts`).
+- [x] `runRebuild` names each `session/new` server
+  `sessionMcpServerName(bridge.serverName, scope.label)`; the `session_scope`
+  debug event carries `mcpServer` (`src/provider.ts`).
+- [x] Red-first unit tests: `test/vibe-protocol.test.ts` (name and glob),
+  `test/acp-client.test.ts` (two sessions `pi-1` / `pi-2` on one process:
+  mapping and `allow_once` / `reject_once` per session),
+  `test/provider.test.ts` (distinct `pi-<n>` per `session/new`, new name on
+  rebuild; `session_scope.mcpServer`).
+- [x] Proposed ADR-0019; `spikes/verify-two-sessions.ts` uses `pi-1` / `pi-2`
+  with spawn family `pi` (not run).
+- [ ] One owner-approved real run (Solution step 5): two sessions `pi-1` /
+  `pi-2` in one process. Budget not yet approved (Open decision 3).
+
 ## Open decisions
 
 1. **Fix strategy.** Options, recommendation first:
@@ -111,3 +137,6 @@ Work in order; every step ends with a stop-and-decide gate.
 - Not verified: that the mechanism is the cause (no run isolates it); why run
   3 produced no tool call; the exact failure text Vibe reports for the lost
   call; whether the registry (`core/tools/manager.py:136`) is per session.
+- Work item D: implemented on top of `9ca33f9`; verified by unit tests
+  against the in-process fake agent only. That unique names fix the
+  collision on the real vibe-acp is not verified (no real run yet).

@@ -565,6 +565,12 @@ export class AcpSession {
   readonly sessionId: string;
   readonly modes: acp.SessionModeState | null | undefined;
   readonly configOptions: acp.SessionConfigOption[] | null | undefined;
+  /**
+   * This session's own bridge MCP server name (`<family>-<label>`, ADR-0019);
+   * undefined without a bridge server (discovery / AskVibe) — then no tool
+   * maps to a bridge tool.
+   */
+  readonly mcpServerName: string | undefined;
   private readonly process: VibeAcpProcess;
   private readonly onParkedToolCall: ((call: ParkedToolCall) => void) | undefined;
   private readonly mapAllToolCalls: boolean;
@@ -579,6 +585,7 @@ export class AcpSession {
     this.sessionId = response.sessionId;
     this.modes = response.modes;
     this.configOptions = response.configOptions;
+    this.mcpServerName = params.mcpServer?.name;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
   }
@@ -779,12 +786,12 @@ export class AcpSession {
         // ignored for Pi mapping. The enabled read_file builtin may execute
         // inside Vibe (ADR-0011), but it stays off the Pi stream: Pi would
         // try to execute an unknown tool (ADR-0002, ADR-0003).
-        if (!isBridgeToolName(toolName, this.process.mcpServerName)) return null;
+        if (!isBridgeToolName(toolName, this.mcpServerName)) return null;
         return {
           type: 'tool_call',
           toolCall: {
             toolCallId: update.toolCallId,
-            name: bridgeToolRequestName(toolName, this.process.mcpServerName ?? ''),
+            name: bridgeToolRequestName(toolName, this.mcpServerName ?? ''),
             title: update.title,
             rawInput: update.rawInput,
             rawOutput: update.rawOutput,
@@ -795,13 +802,13 @@ export class AcpSession {
       case 'tool_call_update': {
         const info = this.toolCalls.get(update.toolCallId);
         if (!info) return null;
-        if (!this.mapAllToolCalls && !isBridgeToolName(info.toolName, this.process.mcpServerName))
+        if (!this.mapAllToolCalls && !isBridgeToolName(info.toolName, this.mcpServerName))
           return null;
         const name = this.mapAllToolCalls
           ? typeof info.toolName === 'string'
             ? info.toolName
             : info.title
-          : bridgeToolRequestName(info.toolName as string, this.process.mcpServerName ?? '');
+          : bridgeToolRequestName(info.toolName as string, this.mcpServerName ?? '');
         return {
           type: 'tool_call_update',
           toolCall: {
@@ -906,7 +913,12 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** One spawned `vibe-acp` process and its ACP connection. */
 export class VibeAcpProcess {
   readonly modelAlias: string | undefined;
-  /** Name of the bridge MCP server this process was spawned with, if any. */
+  /**
+   * Spawn-time bridge MCP server name, if any: the server FAMILY behind the
+   * `VIBE_ENABLED_TOOLS` glob. Tool-call and permission mapping use each
+   * session's own `<family>-<label>` name ({@link AcpSession.mcpServerName},
+   * ADR-0019), never this one.
+   */
   readonly mcpServerName: string | undefined;
   readonly child: VibeChildProcess;
   readonly abortWatchdogMs: number;
@@ -1142,7 +1154,9 @@ export class VibeAcpProcess {
   ): acp.RequestPermissionResponse {
     const session = this.sessions.get(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
-    const bridge = info !== undefined && isBridgeToolName(info.toolName, this.mcpServerName);
+    // the session's own server name (ADR-0019): a pi__ tool of another
+    // session's server on the same process is not this session's bridge tool
+    const bridge = info !== undefined && isBridgeToolName(info.toolName, session?.mcpServerName);
     // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
     const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
     const allowed = bridge || readAllowed;

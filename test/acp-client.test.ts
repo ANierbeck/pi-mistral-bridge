@@ -195,7 +195,7 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
       expect(env[VIBE_ENV.ACTIVE_MODEL]).toBe('devstral-small');
       expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
       expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
-      expect(JSON.parse(env[VIBE_ENV.ENABLED_TOOLS])).toEqual(['pi_pi__*', 'read_file']);
+      expect(JSON.parse(env[VIBE_ENV.ENABLED_TOOLS])).toEqual(['pi-[0-9]*_pi__*', 'read_file']);
       // never a spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured
       // servers override same-named ACP mcpServers entries whole, so
       // the entry would replace every per-session scope with the
@@ -720,6 +720,71 @@ describe('isBridgeToolName (server-scoped, ADR-0006)', () => {
 
   it('strips the mcp_<server>. prefix to the MCP request name for the parked call', () => {
     expect(bridgeToolRequestName('mcp_pi.pi__echo', 'pi')).toBe('pi__echo');
+  });
+});
+
+describe('per-session MCP server names on one process (ADR-0019)', () => {
+  it('maps and allows a bridge tool only on the session whose own server name it carries', async () => {
+    // both sessions report the SAME tool of server `pi-2`: it is session 2's
+    // bridge tool, but for session 1 (server `pi-1`) a foreign server's tool
+    const script: PromptScript = async (params, agent, fake) => {
+      const sessionId = params.sessionId;
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: `effect-${sessionId}`,
+        title: 'mcp_pi-2.pi__echo',
+        status: 'in_progress',
+        rawInput: { text: 'hi' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_pi-2.pi__echo' },
+      });
+      await requestPermission(fake, sessionId, `effect-${sessionId}`);
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: `effect-${sessionId}`,
+        status: 'completed',
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makePool({ promptScript: script });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session1 = await proc.newSession({
+        cwd: CWD,
+        mcpServer: { ...MCP_SERVER, name: 'pi-1' },
+      });
+      const session2 = await proc.newSession({
+        cwd: CWD,
+        mcpServer: { ...MCP_SERVER, name: 'pi-2', url: 'http://127.0.0.1:4712/mcp' },
+      });
+      expect(h.spawns).toHaveLength(1); // one process, two sessions
+
+      const second = await collect(session2.prompt('go'));
+      const toolEvents2 = second.events.filter(
+        (e) => e.type === 'tool_call' || e.type === 'tool_call_update'
+      );
+      expect(toolEvents2.map((e) => [e.type, (e as any).toolCall.name])).toEqual([
+        ['tool_call', 'pi__echo'],
+        ['tool_call_update', 'pi__echo'],
+      ]);
+
+      const first = await collect(session1.prompt('go'));
+      const toolEvents1 = first.events.filter(
+        (e) => e.type === 'tool_call' || e.type === 'tool_call_update'
+      );
+      expect(toolEvents1).toEqual([]);
+
+      const decisions = h.agents[0].permissionRequests.map((r) => [
+        r.params.sessionId,
+        (r.response as any)?.outcome?.optionId,
+      ]);
+      expect(decisions).toEqual([
+        [session2.sessionId, PERMISSION_OPTION_ALLOW_ONCE],
+        [session1.sessionId, PERMISSION_OPTION_REJECT_ONCE],
+      ]);
+      expect(h.anomalyEvents.map((e) => e.category)).toEqual(['permission-anomaly']);
+    } finally {
+      await h.pool.dispose();
+    }
   });
 });
 
