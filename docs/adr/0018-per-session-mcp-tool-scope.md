@@ -56,11 +56,14 @@ the other 3 had 32 tools. See `docs/research/2026-12-03-provider-zero-tool-turns
   on session end and on provider dispose, so no orphaned state remains
   (AGENTS.md §15).
 - Relies on Vibe honouring the per-session `mcpServers` of `session/new` for
-  tool calls of that session in a process that also hosts other sessions. That
-  is the behaviour ADR-0002 assumed, but it was never verified with several
-  sessions in one process. Verification with the real `vibe-acp` needs the
-  owner's go and a prompt budget (AGENTS.md §4). Tracked as open decision 1 in
-  the plan.
+  tool calls of that session in a process that also hosts other sessions.
+  Verified against real vibe-acp 3.1.4 on 2026-12-06 (owner-approved paid
+  run, one prompt): with no env-level entry, the model sees and calls a
+  bridge tool served only through a per-session scope — see
+  docs/research/2026-12-06-per-session-scope-spike.md. Two concurrent
+  sessions in one process remain unverified against real Vibe; the
+  bridge-side isolation is covered by unit tests. Tracked as open decision 1
+  in the plan.
 
 ## Alternatives considered
 

@@ -5,8 +5,11 @@
 in progress — 2026-12-06. Owner approved the analysis direction (diagnosis in
 chat, 2026-12-06) and asked for implementation; the design choices in
 "Open decisions" are the controller's recommendation, pending owner review.
-Work items A and B are implemented and green in the worktree (uncommitted);
-ADR-0018 stays Proposed until the owner accepts it.
+Work items A and B and the review fixes are committed on the branch
+(`303e2f9`, `4d22cbc`). The owner-approved real-vibe-acp verification passed
+(2026-12-06, one prompt — see
+docs/research/2026-12-06-per-session-scope-spike.md). Remaining: push, PR,
+review, merge. ADR-0018 stays Proposed until the owner accepts it.
 Decision record: ADR-0018 (Proposed).
 
 ## Problem
@@ -66,10 +69,13 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
 
 ## Open decisions
 
-1. **Shared listener or one listener per session.** Recommended: shared
-   listener with per-token scopes (one port). Fallback: one listener per
-   session, if the shared one proves awkward. Verification with the real
-   `vibe-acp` needs owner go and a prompt budget (AGENTS.md §4).
+1. **Shared listener or one listener per session.** Decided: shared listener
+   with per-token scopes (one port). Verified against real vibe-acp 3.1.4
+   (owner-approved run, 2026-12-06, one prompt): the model sees and calls a
+   tool served only through a per-session `session/new` scope — see
+   docs/research/2026-12-06-per-session-scope-spike.md. Two concurrent
+   sessions in one real Vibe process remain unverified; bridge-side
+   isolation is covered by unit tests.
 2. **Environment server.** Decided (code review, 2026-12-06): remove the
    spawn-time `VIBE_MCP_SERVERS` entry — Vibe's env layer overrides
    same-named ACP `mcpServers` entries whole, so the entry would
@@ -118,9 +124,14 @@ Each test must be observed RED before the code change:
   files; coverage green with thresholds unchanged; `build` green.
 - No real `vibe-acp` runs (AGENTS.md §4). The ACP side uses the in-process
   fake agent; the MCP side uses a real client on loopback.
-- After merge and owner go: one owner-approved real provider-mode check with a
-  stated prompt budget, to confirm Vibe uses the per-session scope with two
-  sessions in one process (open decision 1).
+- Real vibe-acp run (owner-approved, 2026-12-06, one prompt, worktree at
+  `4d22cbc`): no `VIBE_MCP_SERVERS` entry at spawn, bridge server only via
+  the per-session `session/new` entry — the model saw and called the
+  bridge's tool through the scope, the turn completed normally, no
+  orphaned process. Evidence and cost:
+  docs/research/2026-12-06-per-session-scope-spike.md. A two-session check
+  in one real Vibe process stays open (bridge-side isolation is
+  unit-tested).
 - Debug logs are scanned content-free (ADR-0013).
 
 ## Verified against
@@ -132,5 +143,7 @@ Each test must be observed RED before the code change:
   (`createMcpBridge`, `currentTools`, `setTools`, `handleCallTool`);
   `src/acp-client.ts` (`newSession` with `mcpServers`, pool `get` by alias);
   `src/vibe-protocol.ts` (`buildProviderProcessEnv`, `VIBE_MCP_SERVERS`).
-- Not verified: Vibe's behaviour with several sessions per process (open
-  decision 1). Stated as not checked.
+- Not verified: Vibe's behaviour with two concurrent sessions per process
+  (open decision 1); single-session honouring of the per-session
+  `session/new` scope is verified against real vibe-acp 3.1.4
+  (docs/research/2026-12-06-per-session-scope-spike.md).
