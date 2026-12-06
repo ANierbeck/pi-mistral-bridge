@@ -71,3 +71,39 @@ with name `pi*` (gating glob `pi*_pi__*`) and names the sessions `pi1` / `pi2`.
 - Repo at `9b36e66` (branch `feat/listener-per-scope`), vibe-acp 3.1.4.
 - Not verified: the root cause inside Vibe; behaviour with unique server
   names per session.
+
+## Runs 4 and 5 (vibe-acp 3.1.4, commit fcbdc73): the model never sees the session's MCP tools
+
+Run 4 (gated, unique names `pi-1`/`pi-2`) and run 5 (same, but **no**
+`VIBE_ENABLED_TOOLS` gate) both ended `end_turn` with `A received=[] B received=[]`,
+`unauthorizedRequests=0`. Version is 3.1.4 — same as runs 1–2, so this is not a
+Vibe upgrade regression. Removing the gate changed nothing: the glob is not the
+blocker.
+
+Evidence from Vibe's own session store (`~/.vibe/logs/`, read-only, structure
+and tool names only):
+
+- `mcp-descriptors/unified/*.json`: Vibe **did** discover both servers, with
+  distinct `serverFingerprint` values per name (`pi-1`, `pi-2`). The
+  name-collision fix works at the discovery level (ADR-0019).
+- The model's session journal shows it called `search_tool_functions` eight
+  times (queries for `echo_a`/`echo_b`: "No matching tool functions found"),
+  then `run_typescript` with `Object.keys(tools)`. The only groups present were
+  `file_system`, `self`, `process`; `tools.client.echo_a` was `undefined`.
+  The MCP groups of the session were **absent from the model's tool catalog**
+  for the whole turn.
+
+Hypothesis (from Vibe source, not yet proven): the session opens with
+`cached_only` MCP discovery. A server without fresh cached descriptors is
+`unavailable` with `mcp_discovery_pending`; discovery runs in the background and,
+per the docstring of `_start_mcp_discovery`, "what is found reaches Core at the
+next turn boundary". A per-scope listener has a new port and token every time,
+so its fingerprint is always a cache miss: the first turn of every session runs
+without the bridge's tools. The pre-ADR-0018 flow reused one spawn-time URL and
+token, so descriptors were cached after the first discovery.
+
+Files: `vibe/app_server/_unified_harness_backend_adapter.py`
+(`_start_mcp_discovery`, `_cold_integration_loads`),
+`mistralai_vibe_local_harness/vibe/_mcp_runtime.py` (`MCP_DISCOVERY_PENDING`,
+`cached_only`). Next test (2 prompts): one session, turn 1 trivial, turn 2 asks
+for the tool — if turn 2 emits a `tool_call`, the hypothesis holds.
