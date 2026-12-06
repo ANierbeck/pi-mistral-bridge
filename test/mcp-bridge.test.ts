@@ -217,36 +217,26 @@ describe('createMcpBridge', () => {
   it('checks Authorization BEFORE reading the body: an unauthorized request is answered 401 while its body is still incomplete', async () => {
     const lines: string[] = [];
     const bridge = await makeBridge({}, lines);
-    // The body stays incomplete (its stream is only closed AFTER the answer
-    // arrived). A server that read the body before checking the token could
-    // never answer, so the race below times out: the test depends on the
-    // ordering, not on socket buffering or on how much was pulled.
-    let finishBody!: () => void;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":1,'));
-        finishBody = () => controller.close();
-      },
+    // Raw socket: the headers announce a body, but NOT ONE body byte is sent
+    // until the answer arrived. A server that read the body (even only a first
+    // chunk) before checking the token could never answer, so the wait below
+    // times out; the test depends on the ordering, not on socket buffering.
+    const socket = netConnect(Number(new URL(bridge.url).port), '127.0.0.1');
+    socket.on('error', () => {});
+    let received = '';
+    socket.on('data', (chunk: Buffer) => {
+      received += chunk.toString('latin1');
     });
-    const pending = fetch(bridge.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        authorization: 'Bearer wrong-token',
-      },
-      body,
-      duplex: 'half',
-    } as unknown as RequestInit);
-    const res = await Promise.race([
-      pending,
-      sleep(2_000).then(() => {
-        throw new Error('no answer while the body was incomplete: the token is not checked first');
-      }),
-    ]);
-    expect(res.status).toBe(401);
-    await res.text();
-    finishBody();
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    const bodyText = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+    socket.write(
+      'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong-token\r\n' +
+        'Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n' +
+        `Content-Length: ${bodyText.length}\r\n\r\n`
+    );
+    await vi.waitFor(() => expect(received).toContain('401'), { timeout: 2_000 }); // body still unsent
+    socket.end(bodyText); // only now does the body source release its bytes
+    socket.destroy();
     expect(bridge.stats.unauthorizedRequests).toBe(1);
     expect(lines.some((l) => l.includes('"ev":"unauthorized"'))).toBe(true);
     // the body was never handed to the MCP layer (no request event, no 413)
@@ -343,7 +333,15 @@ describe('createMcpBridge', () => {
     );
     const answer = await res.text();
     expect(answer).toContain('Unknown tool');
-    expect(answer.length).toBeLessThan(1_000); // not the 5000-char name echoed back
+    // exactly the 100-char prefix is echoed (JSON-quoted), never anything longer
+    const dataLine = answer.split('\n').find((line) => line.startsWith('data: '));
+    const echoed = (
+      JSON.parse(String(dataLine).slice('data: '.length)) as {
+        result: { content: { text: string }[] };
+      }
+    ).result.content[0].text;
+    expect(echoed).toContain(`Unknown tool ${JSON.stringify(longName.slice(0, 100))} `);
+    expect(echoed).not.toContain('n'.repeat(97));
     const entries = eventsOf(lines, 'unknown_tool');
     expect(entries).toHaveLength(1);
     expect(String(entries[0].name).length).toBeLessThanOrEqual(100);
@@ -366,6 +364,66 @@ describe('createMcpBridge', () => {
       expect(url.startsWith('/mcp/')).toBe(true);
     }
     for (const line of lines) expect(line).not.toContain('hunter2');
+  });
+
+  it('logs no userinfo or host of an absolute-form request target, only a bounded path (S2)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const port = Number(new URL(bridge.url).port);
+    const sendRaw = (target: string, authorized: boolean): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const socket = netConnect(port, '127.0.0.1');
+        let received = '';
+        socket.on('data', (chunk: Buffer) => {
+          received += chunk.toString('latin1');
+        });
+        socket.once('error', reject);
+        socket.once('close', () => resolve(received));
+        socket.once('connect', () => {
+          socket.write(
+            `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n` +
+              (authorized ? `Authorization: Bearer ${bridge.token}\r\n` : '') +
+              '\r\n'
+          );
+        });
+      });
+    const absolute = 'http://user:pw-s3cret@host.invalid:81/mcp/deep?x=hunter2#frag';
+    expect(await sendRaw(absolute, false)).toContain('401');
+    await sendRaw(absolute, true);
+    const urls = [...eventsOf(lines, 'unauthorized'), ...eventsOf(lines, 'authorized')];
+    expect(urls).toHaveLength(2);
+    for (const entry of urls) {
+      expect(entry.url).toBe('/mcp/deep');
+    }
+    for (const line of lines) {
+      expect(line).not.toContain('pw-s3cret');
+      expect(line).not.toContain('user');
+      expect(line).not.toContain('host.invalid');
+      expect(line).not.toContain('hunter2');
+    }
+  });
+
+  it('bounds the Pi tool name in accepted-call events (S4)', async () => {
+    const lines: string[] = [];
+    const longTool = 'q'.repeat(150);
+    const bridge = await makeBridge(
+      {
+        tools: [{ name: longTool, description: 'long name', parameters: { type: 'object' } }],
+      },
+      lines
+    );
+    const batches = recordBatches(bridge);
+    const client = await connect(bridge);
+    const pending = client.callTool({ name: `pi__${longTool}`, arguments: {} });
+    await waitFor(() => batches.length === 1, 'batch');
+    bridge.deliverResults([
+      { callId: batches[0][0].callId, content: [{ type: 'text', text: 'ok' }] },
+    ]);
+    await pending;
+    const parked = eventsOf(lines, 'parked');
+    expect(parked).toHaveLength(1);
+    expect(String(parked[0].piToolName)).toBe(longTool.slice(0, 100));
+    for (const line of lines) expect(line).not.toContain('q'.repeat(101));
   });
 
   it('lists the current Pi tools as pi__<name> with their JSON schemas and mirrors setTools', async () => {

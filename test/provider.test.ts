@@ -1340,6 +1340,29 @@ describe('MistralProvider.streamSimple: error surfaces', () => {
     }
   });
 
+  it('a crash with a hostile error name surfaces only a bounded identifier (S3)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const hostile = new Error('SECRET-PAYLOAD');
+      hostile.name = `Boom /tmp/fixture-secret ${'x'.repeat(200)}`;
+      vi.spyOn(
+        h.provider as unknown as { finishTurn: () => boolean },
+        'finishTurn'
+      ).mockImplementation(() => {
+        throw hostile;
+      });
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      const result = await collectStream(stream);
+      expect(result.message.errorMessage).toBe(
+        'Mistral bridge internal error (Boom) — see the error log'
+      );
+      expect(h.anomalies.join('\n')).not.toContain('/tmp/fixture-secret');
+      expect(h.anomalies.join('\n')).not.toContain('x'.repeat(41));
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('auth errors point at vibe-acp --setup (Vibe owns authentication, AGENTS.md §14)', async () => {
     const h = makeProvider({
       promptScript: async () => {
@@ -2024,6 +2047,82 @@ describe('MistralProvider: resource creation races (one bridge/pool, dispose dur
       await provider.dispose();
     }
   });
+});
+
+describe('MistralProvider: resource creation overlapped by openSession() (S5)', () => {
+  it.each(['createBridge', 'closeDefaultScope'] as const)(
+    'openSession() while %s is pending: the stale creation closes its bridge, creates no pool, installs nothing and fails with a protocol error',
+    async (gatedStep) => {
+      const fake = makeFakeSpawn({ promptScript: textTurnScript });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reached!: () => void;
+      const reachedGate = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const created: McpBridge[] = [];
+      const closed: McpBridge[] = [];
+      const provider = new MistralProvider({
+        config: CONFIG,
+        cwd: CWD,
+        aliasByApiId: ALIAS_BY_API_ID,
+        spawnChild: fake.spawnChild,
+        onAnomaly: () => {},
+        logDir: LOG_DIR,
+        createBridge: async (options: CreateMcpBridgeOptions) => {
+          const first = created.length === 0;
+          if (first && gatedStep === 'createBridge') {
+            reached();
+            await gate;
+          }
+          const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+          bridges.push(bridge);
+          created.push(bridge);
+          const originalClose = bridge.close.bind(bridge);
+          bridge.close = async () => {
+            closed.push(bridge);
+            await originalClose();
+          };
+          if (first && gatedStep === 'closeDefaultScope') {
+            const originalCloseDefaultScope = bridge.closeDefaultScope.bind(bridge);
+            bridge.closeDefaultScope = async () => {
+              reached();
+              await gate;
+              await originalCloseDefaultScope();
+            };
+          }
+          return bridge;
+        },
+      });
+      const state = provider as unknown as { bridge: unknown; pool: unknown };
+      try {
+        const stale = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+        await reachedGate; // the first creation is parked at the gated step
+        await provider.openSession(); // a new Pi session resets the resources meanwhile
+        release();
+        const result = await collectStream(stale);
+        expect(result.message.stopReason).toBe('error');
+        // a clean protocol failure, not a null dereference inside createResources
+        expect(result.message.errorMessage).toContain('resources were reset during startup');
+        // nothing of the stale run is installed, no vibe-acp child was spawned for it
+        expect(state.bridge).toBeNull();
+        expect(state.pool).toBeNull();
+        expect(fake.spawns).toHaveLength(0);
+        // the stale run's own bridge was closed (no orphaned listener, AGENTS.md §15)
+        expect(closed).toContain(created[0]);
+        // the provider stays usable: the next turn builds fresh resources
+        const next = await collectStream(
+          provider.streamSimple(MODEL, contextOf([user('again')]), { sessionId: 'pi-2' })
+        );
+        expect(next.message.stopReason).toBe('stop');
+        expect(created).toHaveLength(2);
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
 });
 
 describe('MistralProvider: default scope listener (F8)', () => {

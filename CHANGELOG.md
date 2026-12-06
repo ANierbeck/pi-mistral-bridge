@@ -24,6 +24,21 @@ Semantic Versioning.
   client-supplied text: a tool name is cut to 100 characters in the log and
   in the "unknown tool" answer, and `unauthorized` / `authorized` events log
   only the request path (bounded, no query string) instead of the raw URL.
+- A bridge log file that already exists (for example created `0644` by an
+  older version under the same pid-based name) is tightened to `0600` the
+  first time the bridge appends to it; a failing chmod is ignored.
+- The request target in the bridge debug log is parsed instead of cut: an
+  absolute-form target (`http://user:pw@host/path?x`) no longer leaks its
+  userinfo or host, only the bounded path is logged. A registered Pi tool
+  name in accepted-call events is cut to 100 characters like the other
+  client-controlled names.
+- The error class shown to the user and written to the error record is
+  bounded and sanitised: only the leading identifier of `error.name`
+  (letters, digits, `_`, `$`, at most 40 characters), `Error` otherwise.
+- A Pi session reset (`openSession()`) or dispose that overlaps the lazy
+  creation of the bridge and process pool no longer dereferences a missing
+  bridge or installs a stale pool: the stale creation closes the bridge it
+  made and fails with a protocol error, and the next turn starts fresh.
 - An MCP request body over 4 MiB is still answered `413` without buffering,
   but a client that keeps sending afterwards is cut off after a one-second
   grace instead of being drained until Node's request timeout.

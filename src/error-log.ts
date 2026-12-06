@@ -9,15 +9,15 @@
  * to stderr or stdout.
  */
 
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /**
  * Permissions of the bridge's log files and of a log directory the bridge
  * creates: debug logs hold full prompts and tool I/O (AGENTS.md §15), so
- * they are owner-only. The mode applies on creation only; a directory or
- * file that already exists is never chmod-ed (it is not the bridge's).
+ * they are owner-only. A log directory that already exists is never chmod-ed
+ * (it is not the bridge's); a bridge log FILE is: see {@link appendLogLine}.
  */
 export const LOG_FILE_MODE = 0o600;
 export const LOG_DIR_MODE = 0o700;
@@ -27,9 +27,25 @@ export function ensureLogDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: LOG_DIR_MODE });
 }
 
-/** Appends one line to a log file, creating it owner-only (0600). */
+/** Log file paths already tightened by this process (one chmod per path). */
+const tightenedLogFiles = new Set<string>();
+
+/**
+ * Appends one line to a bridge log file, creating it owner-only (0600). A
+ * file that already exists (e.g. created 0644 by an older version under the
+ * same pid-based name) is tightened to 0600 once per path and process; a
+ * failing chmod (EPERM, ENOENT, ...) is ignored: log hygiene must never break
+ * the runtime.
+ */
 export function appendLogLine(path: string, line: string): void {
   appendFileSync(path, `${line}\n`, { mode: LOG_FILE_MODE });
+  if (tightenedLogFiles.has(path)) return;
+  tightenedLogFiles.add(path);
+  try {
+    chmodSync(path, LOG_FILE_MODE);
+  } catch {
+    // not ours to fix, or gone in the meantime
+  }
 }
 
 /** Bridge log dir under the home dir, shared by the debug logs and the error log. */
@@ -99,9 +115,20 @@ export function defaultErrorLogDir(): string {
   return join(homedir(), ...BRIDGE_LOG_DIR_PARTS);
 }
 
-/** The class name of an error, or the `typeof` of a non-error — never its message. */
+/** Longest error class name kept in a message or record. */
+const MAX_ERROR_NAME_LENGTH = 40;
+
+/**
+ * A bounded identifier for the class of an error, or the `typeof` of a
+ * non-error — never its message. `error.name` is a free string (a custom
+ * error may set anything), so only its leading identifier run
+ * (`[A-Za-z0-9_$]`, at most 40 chars) is kept; `Error` when there is none.
+ */
 export function errorNameOf(error: unknown): string {
-  if (error instanceof Error) return error.name;
+  if (error instanceof Error) {
+    const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(String(error.name))?.[0] ?? 'Error';
+    return identifier.slice(0, MAX_ERROR_NAME_LENGTH);
+  }
   if (error === null) return 'null';
   return typeof error;
 }

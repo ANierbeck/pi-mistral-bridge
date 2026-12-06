@@ -282,13 +282,28 @@ function loggedName(value: unknown): string | null {
 }
 
 /**
- * The request target as it may appear in a log line: the path only (a query
- * string could carry a secret) and bounded, because the client chooses it.
+ * The request target as it may appear in a log line: the path only and
+ * bounded, because the client chooses it. A query string could carry a
+ * secret, and an absolute-form target (`http://user:pw@host/path`) carries an
+ * authority with possible userinfo: that is parsed away, never logged. A
+ * target that is neither origin-form nor a parsable http(s) URL logs null.
  */
 function loggedPath(url: string | undefined): string | null {
   if (url === undefined) return null;
-  const query = url.indexOf('?');
-  return (query === -1 ? url : url.slice(0, query)).slice(0, MAX_LOGGED_NAME_LENGTH);
+  let path: string;
+  if (url.startsWith('/')) {
+    const query = url.indexOf('?');
+    path = query === -1 ? url : url.slice(0, query);
+  } else {
+    try {
+      const parsed = new URL(url, 'http://placeholder');
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      path = parsed.pathname;
+    } catch {
+      return null;
+    }
+  }
+  return path.slice(0, MAX_LOGGED_NAME_LENGTH);
 }
 
 /**
@@ -464,11 +479,13 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       );
     }
     const callId = computeCallId(state.turn, piToolName, args);
+    // a registered Pi tool name is unbounded too: bounded wherever it is logged
+    const loggedPiToolName = loggedName(piToolName);
 
     const existing = state.pending.get(callId);
     if (existing) {
       // identical repeat while parked: joins the same parked call (ADR-0006)
-      log('duplicate_joined', { scope: state.label, callId, piToolName });
+      log('duplicate_joined', { scope: state.label, callId, piToolName: loggedPiToolName });
       return new Promise<CallToolResult>((resolve) => {
         existing.resolvers.push(resolve);
       });
@@ -476,11 +493,11 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     const cached = state.resolvedCache.get(callId);
     if (cached) {
       // identical repeat after resolution within the same turn: cached result
-      log('cached_result', { scope: state.label, callId, piToolName });
+      log('cached_result', { scope: state.label, callId, piToolName: loggedPiToolName });
       return Promise.resolve(cached);
     }
 
-    log('parked', { scope: state.label, callId, piToolName, turn: state.turn });
+    log('parked', { scope: state.label, callId, piToolName: loggedPiToolName, turn: state.turn });
     return new Promise<CallToolResult>((resolve) => {
       const call: PendingCall = {
         callId,
@@ -491,7 +508,12 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         timer: setTimeout(() => {
           // pre-emptive timeout: Vibe enforces a hard 60 s per-turn budget, so
           // the bridge answers itself at toolPreTimeoutMs (ADR-0006)
-          log('timeout', { scope: state.label, callId, piToolName, toolPreTimeoutMs });
+          log('timeout', {
+            scope: state.label,
+            callId,
+            piToolName: loggedPiToolName,
+            toolPreTimeoutMs,
+          });
           finishCall(
             state,
             call,
@@ -512,7 +534,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       log('released_parked', {
         scope: state.label,
         callId: call.callId,
-        piToolName: call.piToolName,
+        piToolName: loggedName(call.piToolName),
         reason,
       });
       finishCall(state, call, textResult(reason, true));
@@ -541,7 +563,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       log('closed_with_parked_call', {
         scope: state.label,
         callId: call.callId,
-        piToolName: call.piToolName,
+        piToolName: loggedName(call.piToolName),
       });
       finishCall(state, call, textResult(CLOSED_WITH_PARKED_MESSAGE, true));
     }
@@ -614,7 +636,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
           log('resolved', {
             scope: state.label,
             callId: call.callId,
-            piToolName: call.piToolName,
+            piToolName: loggedName(call.piToolName),
             isError: result.isError ?? false,
           });
           finishCall(state, call, {
