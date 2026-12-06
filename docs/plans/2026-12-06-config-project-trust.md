@@ -1,6 +1,7 @@
 # Plan: project config cannot set security-sensitive keys (ADR-0020)
 
-**Status:** done 2026-12-06
+**Status:** done 2026-12-06; review follow-up (Sourcery findings, `debug`
+reclassified, ADR-0021 Proposed) done 2026-12-07
 **Problem:** The project config layer `<cwd>/.pi/mistral-bridge.json` is
 applied by the same `applyLayer` as the global file (src/config.ts). A cloned,
 untrusted repository can therefore set keys that (a) spawn a program
@@ -31,10 +32,10 @@ warn sink wiring).
 | `vibeAcpPath` | global only | **sensitive** | The bridge spawns this path as a program (`src/acp-client.ts` `spawnChild`) → arbitrary code execution from a cloned repo. |
 | `providerAllowedReadPaths` | global only | **sensitive** | Widen the provider-mode read allowlist (`src/provider.ts` passes it as `allowed`) → read access to arbitrary directories. |
 | `askVibe.autoApprove` | global only | **sensitive** | Relaxes permission gating: auto-approves Vibe permission requests in AskVibe mode (`src/ask-vibe.ts`). |
+| `debug` | global only | **sensitive** | Reclassified 2026-12-07 (was marked safe). The debug log holds the raw ACP traffic, i.e. full prompts and tool inputs/outputs; a project file could make the bridge persist session content under the user's home directory. The fixed log path does not make it safe. ADR-0021. |
 | `providerName` | global + project | safe | Names the Pi provider the bridge registers; a collision with a Pi builtin registers nothing and warns (`src/index.ts`). No code execution, no file access, no permission relaxation. |
 | `askVibe.enabled` | global + project | safe | Registers or omits the `ask_vibe` tool. |
 | `askVibe.defaultMode` | global + project | safe | Default AskVibe mode (`ask` / `plan` / `edit`). |
-| `debug` | global + project | safe | Enables the debug log, always under `~/.pi/agent/logs/mistral-bridge/` (fixed home path, AGENTS.md §15). |
 | `processIdleTimeoutMs` | global + project | safe | Pool reaper timeout. |
 | `abortWatchdogMs` | global + project | safe | Abort watchdog timeout. |
 | `discoveryTimeoutMs` | global + project | safe | Discovery timeout. |
@@ -65,3 +66,33 @@ safe are listed above; none were left undecided.
   `npx vitest run`, `npm run test:coverage` (thresholds unchanged),
   `npm run build`.
 - [x] Report: red evidence, diff summary, gate output.
+
+## Review findings (Sourcery, PR #41) and disposition
+
+1. **`debug` is project-settable** — valid. An untrusted repo could switch on
+   debug logging that persists prompts and tool I/O. Fixed: `debug` is
+   global-only (skipped before validation, one warning); key table corrected;
+   recorded in ADR-0021 (Proposed).
+2. **Ignored keys can go unreported** (log write may fail; warnings are not
+   notified in the UI) — not a defect, owner
+   decision 2026-12-07: ignore warnings stay in the error log only (no
+   `ctx.ui.notify`): config loads before a UI context exists, ADR-0013
+   notifies errors only, and ignoring is the safe outcome even if the log
+   write fails. Mitigation: the README names `errors-<pid>.jsonl`.
+3. **Warning message truncated at 200 chars, key after the path** — valid.
+   Fixed: message is now `project config key "<key>" ignored (global-only,
+   ADR-0020): <path>`; a long path cuts the path, not the key. The global
+   limit (`MAX_ERROR_MESSAGE_LENGTH`) is unchanged. Test with a 150-character
+   project path.
+4. **ADR-0020 format differs from the template** (`# ADR-0020:` heading,
+   extended status line) — valid but not fixed in place: ADR-0020 is Accepted
+   and immutable (AGENTS.md §12), and older ADRs (0017, 0019) differ from
+   each other too. ADR-0021 (Proposed) follows the template and records the
+   decisions of findings 1-3 without editing ADR-0020.
+
+### Follow-up tasks (2026-12-07)
+
+- [x] Red-first tests (`debug` ignored in project, global `debug` still
+  applies, long-path message); observed RED, then implemented.
+- [x] `debug` added to the project-ignored keys; message reworded.
+- [x] ADR-0021 + index row; README, CHANGELOG, design-plan pointer updated.

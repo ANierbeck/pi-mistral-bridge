@@ -195,12 +195,19 @@ ignored; invalid values are a hard error that names the file and the key.
 **Trust model.** The project file is repository-controlled input: it may set
 non-sensitive keys, but **not** security-sensitive ones. `vibeAcpPath`
 (spawned as a program), `providerAllowedReadPaths` (widens provider-mode
-file reads) and `askVibe.autoApprove` (auto-approves Vibe permission
-requests) are honoured **only from the global file**. A sensitive key in
-the project file is ignored and produces a warning record in the error log
-(category `config-project-key-ignored`) that names the key and the project
-file path, never the value. See
-[ADR-0020](docs/adr/0020-project-config-cannot-set-sensitive-keys.md).
+file reads), `askVibe.autoApprove` (auto-approves Vibe permission
+requests) and `debug` (persists full prompts and tool inputs/outputs to the
+debug log under your home directory) are honoured **only from the global
+file**. Such a key in the project file is ignored and produces a warning
+record of the form `project config key "<key>" ignored (global-only,
+ADR-0020): <path>`, naming the key and the project file path, never the
+value. **The warning is written to the error log only
+(`~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl`, category
+`config-project-key-ignored`); it is not shown in Pi's UI.** If a project
+setting seems to have no effect, look there. If you used `debug` per project,
+move it to `~/.pi/agent/mistral-bridge.json`. See
+[ADR-0020](docs/adr/0020-project-config-cannot-set-sensitive-keys.md) and
+[ADR-0021](docs/adr/0021-debug-is-a-global-only-config-key.md).
 
 | Key                     | Default       | What it does                                                                                                                                                              |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -209,7 +216,7 @@ file path, never the value. See
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
 | `askVibe.autoApprove`   | `false`       | Auto-approve Vibe permission requests in AskVibe mode. Off by default; without a UI, permission requests are always rejected regardless. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
-| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/` (authorization headers and tokens redacted). Off by default.                          |
+| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/` (authorization headers and tokens redacted). Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
