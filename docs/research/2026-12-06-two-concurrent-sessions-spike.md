@@ -174,3 +174,25 @@ denied calls (2026-12-06 20:02-21:02, five entries). The reject is correct
 behavior (ADR-0006); asking for non-Pi tools at all is only possible
 because the session's MCP tools were never published — the normalization
 bug this branch fixes.
+
+## Glob overlap with user-configured servers (review note, 2026-12-06)
+
+The `VIBE_ENABLED_TOOLS` glob of provider mode is `<family>_[0-9]*_pi__*`
+(`buildEnabledToolsGlobs`, `src/vibe-protocol.ts`; ADR-0019 names the
+per-session server `<family>_<label>`). The glob matches published display
+names, not the bridge's own servers: a Vibe MCP server that the USER
+configured themselves, literally named like a session server (e.g. `pi_1`)
+and exposing a `pi__`-prefixed tool, would also pass the tool allowlist.
+
+Assessment (code review of the 0.3.0 candidate, checked against
+`src/acp-client.ts` / `src/vibe-protocol.ts` at `94f941f`): not exploitable.
+The allowlist only decides what Vibe offers to the model; every tool call
+still reaches the bridge as a `session/request_permission`, which is answered
+`allow_once` only when its toolCallId maps to one of the bridge's own tools of
+that session (name-exact prefix `buildBridgeToolMetaPrefix`), and
+`reject_once` plus an anomaly record otherwise (ADR-0006, AGENTS.md §15). The
+overlap is therefore documented at the glob site, not changed; ADR-0019 is
+Accepted and stays untouched. Not covered by this assessment: a user server
+named EXACTLY like a live session's server (e.g. `pi_1` while session label 1
+exists) is a name clash inside Vibe itself (per-name state, ADR-0019), which
+the bridge cannot tell apart from its own tools by name.

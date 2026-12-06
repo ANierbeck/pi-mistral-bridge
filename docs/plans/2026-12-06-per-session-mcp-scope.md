@@ -13,6 +13,12 @@ docs/research/2026-12-06-two-concurrent-sessions-spike.md. Remaining:
 merge of PR #39.
 Decision record: ADR-0018 (Accepted 2026-12-06).
 
+Update 2026-12-06 (review minors, `docs/plans/2026-12-06-review-minors-0-3-0.md`):
+in provider mode the default scope is never handed to Vibe, so the provider
+now closes its idle listener right after creating the bridge
+(`McpBridge.closeDefaultScope()`); session scopes are unchanged, and no
+ADR-0018 decision changes. AskVibe mode does not use the bridge at all.
+
 ## Problem
 
 Provider-mode turns sometimes reach the bridge with an empty Pi tool list.
