@@ -1,7 +1,7 @@
 # Plan: project config cannot set security-sensitive keys (ADR-0020)
 
 **Status:** done 2026-12-06; review follow-up (Sourcery findings, `debug`
-reclassified, ADR-0021 Proposed) done 2026-12-07
+reclassified, ADR-0021 Accepted 2026-12-07) done 2026-12-07
 **Problem:** The project config layer `<cwd>/.pi/mistral-bridge.json` is
 applied by the same `applyLayer` as the global file (src/config.ts). A cloned,
 untrusted repository can therefore set keys that (a) spawn a program
@@ -72,7 +72,7 @@ safe are listed above; none were left undecided.
 1. **`debug` is project-settable** — valid. An untrusted repo could switch on
    debug logging that persists prompts and tool I/O. Fixed: `debug` is
    global-only (skipped before validation, one warning); key table corrected;
-   recorded in ADR-0021 (Proposed).
+   recorded in ADR-0021 (Accepted 2026-12-07).
 2. **Ignored keys can go unreported** (log write may fail; warnings are not
    notified in the UI) — not a defect, owner
    decision 2026-12-07: ignore warnings stay in the error log only (no
@@ -87,7 +87,7 @@ safe are listed above; none were left undecided.
 4. **ADR-0020 format differs from the template** (`# ADR-0020:` heading,
    extended status line) — valid but not fixed in place: ADR-0020 is Accepted
    and immutable (AGENTS.md §12), and older ADRs (0017, 0019) differ from
-   each other too. ADR-0021 (Proposed) follows the template and records the
+   each other too. ADR-0021 (Accepted 2026-12-07) follows the template and records the
    decisions of findings 1-3 without editing ADR-0020.
 
 ### Follow-up tasks (2026-12-07)
