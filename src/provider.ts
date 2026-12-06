@@ -4,8 +4,10 @@
  * `streamSimple` handler registered via `pi.registerProvider` (src/index.ts):
  *
  * - One loopback MCP bridge per Pi session serves the current Pi tools as
- *   `pi__<tool>` (ADR-0002, AGENTS.md §15); before every prompt the current
- *   `Context.tools` are pushed into it via `setTools`.
+ *   `pi__<tool>` (ADR-0002, AGENTS.md §15) with ONE scope per ACP session
+ *   (ADR-0018): each `session/new` hands Vibe that scope's URL + token, and
+ *   before every prompt the current `Context.tools` are pushed into the
+ *   owning session's scope via `setTools`.
  * - One `VibeProcessPool` per Pi session, keyed by the model alias
  *   (ADR-0007); the alias for a Pi model id comes from the discovery map
  *   (api id → alias, ADR-0005).
@@ -73,6 +75,7 @@ import type { BridgeConfig } from './config.ts';
 import { errorNameOf, resolveErrorSink, type ErrorEvent, type ErrorSink } from './error-log.ts';
 import {
   createMcpBridge,
+  type BridgeScope,
   type BridgeTool,
   type BridgeToolResult,
   type CreateMcpBridgeOptions,
@@ -143,11 +146,27 @@ interface TurnStream {
   checkedContentLength: number;
 }
 
+/** Everything a rebuild needs ({@link MistralProvider.startRebuild} / runRebuild). */
+interface RebuildArgs {
+  model: Model<Api>;
+  context: TranscriptContext;
+  options: SimpleStreamOptions | undefined;
+  stream: AssistantMessageEventStream;
+  key: string;
+  state: SessionState;
+  modelAlias: string;
+  systemPrompt: string;
+  tools: Tool[];
+  decision: FlowDecision;
+}
+
 /** The live ACP counterpart of one Pi session key. */
 interface LiveTurn {
   key: string;
   state: SessionState;
   session: AcpSession;
+  /** The ACP session's MCP scope (ADR-0018): its tools, parked calls, batches. */
+  scope: BridgeScope;
   prompt: AcpPrompt;
   /**
    * Set once the Pi abort signal of this turn fired (attachAbort): a dead turn
@@ -261,6 +280,14 @@ const DEAD_TURN_FAILURE_TEXT =
   'mistral-bridge: the model wrote tool calls as plain text again after one corrective prompt; this turn ends as an error.';
 
 /**
+ * Anomaly when a provider turn arrives with an empty Pi tool list after a
+ * turn that had tools (ADR-0018): the model cannot call Pi tools this turn.
+ * Fixed, content-free text.
+ */
+const PROVIDER_NO_TOOLS_MESSAGE =
+  'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn';
+
+/**
  * The provider-mode runtime: session map + per-Pi-session bridge/pool +
  * turn orchestration. One instance per extension load; `openSession` /
  * `dispose` follow Pi's `session_start` / `session_shutdown` (src/index.ts).
@@ -278,6 +305,18 @@ export class MistralProvider {
    */
   private resourcesPromise: Promise<void> | null = null;
   private readonly live = new Map<string, LiveTurn>();
+  /**
+   * ACP session id → that session's MCP scope (ADR-0018). A scope is closed
+   * with its session, so its token never outlives the session it serves.
+   */
+  private readonly scopes = new Map<string, BridgeScope>();
+  /**
+   * Per-Pi-session-key rebuild serialization (Sourcery #4): maps a key to
+   * the tail promise of its in-flight rebuild chain, so overlapping turns
+   * on one key can no longer each open an ACP session + scope and orphan
+   * the first (ADR-0018).
+   */
+  private readonly rebuildChains = new Map<string, Promise<void>>();
   private disposed = false;
   /** Hooks run by dispose() (e.g. abort an in-flight model discovery). */
   private readonly disposeHooks: Array<() => void> = [];
@@ -380,12 +419,15 @@ export class MistralProvider {
       ...this.options.bridgeOptions,
       logger,
     });
-    this.bridge.onBatch((calls) => this.onBatch(calls));
+    // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
       vibeAcpPath: config.vibeAcpPath,
       processIdleTimeoutMs: config.processIdleTimeoutMs,
       abortWatchdogMs: config.abortWatchdogMs,
       debug: config.debug,
+      // only the server NAME is used here (VIBE_ENABLED_TOOLS allowlist,
+      // ADR-0007); the server itself travels only through each
+      // session/new's own scope (ADR-0018), never through the child env
       mcpServer: this.bridgeServer(),
       // ADR-0014: provider-mode read allowlist from the merged config
       providerReadAllowlist: {
@@ -412,6 +454,8 @@ export class MistralProvider {
     this.pool = null;
     this.bridge = null;
     this.resourcesPromise = null;
+    // bridge.close() answers every scope's parked calls (ADR-0018)
+    this.scopes.clear();
     if (pool) await pool.dispose().catch(() => {});
     if (bridge) await bridge.close().catch(() => {});
   }
@@ -500,14 +544,26 @@ export class MistralProvider {
     const bridge = this.bridge as McpBridge;
     const pool = this.pool as VibeProcessPool;
 
-    // Before each prompt push the current Pi tools into the bridge (ADR-0002).
-    bridge.setTools(tools.map(toBridgeTool));
-
     const signal = options?.signal;
     if (signal?.aborted) {
       state.dirty = true;
       this.endAborted(stream, state, newAssistantMessage(model), 'aborted before the turn started');
       return;
+    }
+
+    // A turn with an EMPTY Pi tool list in a session that previously had
+    // tools (ADR-0018): the model cannot call Pi tools this turn. A first
+    // no-tools turn of a session is not an anomaly (nothing was lost).
+    if (tools.length === 0) {
+      if (state.hadTools) {
+        this.anomaly({
+          severity: 'warning',
+          category: 'provider-no-tools',
+          message: PROVIDER_NO_TOOLS_MESSAGE,
+        });
+      }
+    } else {
+      state.hadTools = true;
     }
 
     if (decision.flow === 'continueToolResults') {
@@ -530,34 +586,49 @@ export class MistralProvider {
       // stream (the old turn's delivered message is never touched again)
       for (const event of live.pendingEvents.splice(0)) this.handleAcpEvent(live, event, model);
       this.attachAbort(live, state, signal);
+      // the session's scope keeps mirroring the CURRENT Pi tool set (ADR-0002)
+      live.scope.setTools(tools.map(toBridgeTool));
       const results = decision.results
         .map((r) => toBridgeResult(batch, r))
         .filter((r): r is BridgeToolResult => r !== null);
-      bridge.deliverResults(results);
+      live.scope.deliverResults(results);
       // New turn scope for the de-dup cache (ADR-0006): a call identical to one
       // of the answered calls must park again in this round and get the fresh
       // result, never the cached one. The turn number is part of the callId
       // hash, so callIds stay unique; repeats INSIDE one round still de-dup.
       // This also bounds the resolvedCache (no per-result retention forever).
-      bridge.newTurn();
+      live.scope.newTurn();
       // a later wave of the same model step that arrived while the old turn
       // was parked becomes the next batch; calls the bridge no longer holds
       // (timed out or released) are skipped, their result would be discarded
-      const lateCalls = live.lateCalls.splice(0).filter((call) => bridge.isPending(call.callId));
+      const lateCalls = live.lateCalls
+        .splice(0)
+        .filter((call) => live.scope.isPending(call.callId));
       if (lateCalls.length > 0) this.emitBatch(live, lateCalls);
       return; // the existing consume loop finishes this stream
     }
 
-    // rebuild + delta start a new user turn on the bridge (ADR-0006 de-dup scope)
-    bridge.newTurn();
-
     if (decision.flow === 'delta') {
       const live = this.live.get(key);
       if (live && live.prompt.isSettled && !live.session.dirty) {
-        // same ACP session, only the new message(s) as the next prompt
+        // same ACP session, only the new message(s) as the next prompt: push
+        // the current tools into the session's scope (ADR-0002) and start a
+        // new de-dup turn on it (ADR-0006)
+        live.scope.setTools(tools.map(toBridgeTool));
+        live.scope.newTurn();
         const input = renderDelta(decision.newMessages);
         const prompt = live.session.prompt(input);
-        this.startTurn(key, state, live.session, prompt, context.messages, stream, model, options);
+        this.startTurn(
+          key,
+          state,
+          live.session,
+          live.scope,
+          prompt,
+          context.messages,
+          stream,
+          model,
+          options
+        );
         return;
       }
       // no usable live session (should not happen after decideFlow): rebuild
@@ -568,23 +639,39 @@ export class MistralProvider {
     await this.startRebuild(args, bridge, pool);
   }
 
-  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + HISTORY_PREAMBLE + transcript. */
+  /**
+   * Serializes rebuilds per Pi session key (Sourcery #4 / ADR-0018): the
+   * next rebuild on a key waits for the previous one, so overlapping turns
+   * can no longer each open an ACP session + scope and orphan the first. A
+   * rejected predecessor is catch-swallowed (it must not poison the chain);
+   * this rebuild's own rejection still propagates to its caller.
+   */
   private async startRebuild(
-    args: {
-      model: Model<Api>;
-      context: TranscriptContext;
-      options: SimpleStreamOptions | undefined;
-      stream: AssistantMessageEventStream;
-      key: string;
-      state: SessionState;
-      modelAlias: string;
-      systemPrompt: string;
-      decision: FlowDecision;
-    },
+    args: RebuildArgs,
     bridge: McpBridge,
     pool: VibeProcessPool
   ): Promise<void> {
-    const { model, context, stream, key, state, modelAlias, systemPrompt, options } = args;
+    const previous = this.rebuildChains.get(args.key) ?? Promise.resolve();
+    const tail = previous.then(
+      () => this.runRebuild(args, bridge, pool),
+      () => this.runRebuild(args, bridge, pool)
+    );
+    this.rebuildChains.set(args.key, tail);
+    try {
+      await tail;
+    } finally {
+      // only the still-stored tail removes itself: a later rebuild owns the map
+      if (this.rebuildChains.get(args.key) === tail) this.rebuildChains.delete(args.key);
+    }
+  }
+
+  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + HISTORY_PREAMBLE + transcript. */
+  private async runRebuild(
+    args: RebuildArgs,
+    bridge: McpBridge,
+    pool: VibeProcessPool
+  ): Promise<void> {
+    const { model, context, stream, key, state, modelAlias, systemPrompt, tools, options } = args;
     const existing = this.live.get(key);
     if (existing) {
       this.live.delete(key);
@@ -593,24 +680,25 @@ export class MistralProvider {
       // Vibe to stop the prompt, then close() cleans up the ACP session
       // (AGENTS.md §15). This prevents a late tool call from the abandoned
       // turn being attributed to the new stream.
-      const bridge = this.bridge as McpBridge;
-      bridge.releaseParked('turn abandoned: steering or model switch (ADR-0003)');
+      existing.scope.releaseParked('turn abandoned: steering or model switch (ADR-0003)');
       await existing.session.cancel().catch(() => {});
       await existing.session.close().catch(() => {});
+    }
+    // close the old ACP session's scope (ADR-0018): its token dies with the
+    // session, so nothing can reach its tool list or parked calls anymore
+    const oldSessionId = state.acpSessionId;
+    if (oldSessionId !== null) {
+      const oldScope = this.scopes.get(oldSessionId);
+      if (oldScope) {
+        this.scopes.delete(oldSessionId);
+        oldScope.close();
+      }
     }
     state.acpSessionId = null;
     state.pendingToolBatch = null;
     state.dirty = false;
-    const proc = await pool.get(modelAlias);
-    const session = await proc.newSession({
-      cwd: this.options.cwd,
-      mcpServer: this.bridgeServer(),
-    });
-    state.acpSessionId = session.sessionId;
-    // the state now belongs to the NEW model alias, so later calls on the same
-    // model delta/continue instead of rebuilding on every call (ADR-0007)
-    state.modelAlias = modelAlias;
-    state.systemPromptDigest = hashText(systemPrompt);
+    // computed before any process, session or scope exists, so nothing that
+    // can throw sits between scope registration and the prompt cleanup below
     const transcript = renderTranscript(context.messages);
     // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
     // model does not imitate the past-tool-call records as text (real-run
@@ -619,16 +707,44 @@ export class MistralProvider {
     const promptText = systemPrompt
       ? `${systemPrompt}\n\n${HISTORY_PREAMBLE}\n\n${transcript}`
       : `${HISTORY_PREAMBLE}\n\n${transcript}`;
+    const proc = await pool.get(modelAlias);
+    // one scope per ACP session (ADR-0018): its own token, tool list and
+    // batch handler; the session/new entry below points Vibe at it
+    const scope = bridge.openScope();
+    let session: AcpSession;
+    try {
+      session = await proc.newSession({
+        cwd: this.options.cwd,
+        mcpServer: { name: bridge.serverName, url: scope.url, token: scope.token },
+      });
+    } catch (error) {
+      // never leak a scope whose ACP session was not created
+      scope.close();
+      throw error;
+    }
+    state.acpSessionId = session.sessionId;
+    this.scopes.set(session.sessionId, scope);
+    scope.onBatch((calls) => this.onBatch(scope, calls));
+    // the session's scope serves the current Pi tools from its first prompt on
+    scope.setTools(tools.map(toBridgeTool));
+    // the state now belongs to the NEW model alias, so later calls on the same
+    // model delta/continue instead of rebuilding on every call (ADR-0007)
+    state.modelAlias = modelAlias;
+    state.systemPromptDigest = hashText(systemPrompt);
     let prompt: AcpPrompt;
     try {
       prompt = session.prompt(promptText);
     } catch (error) {
       // never leak the ACP session when the prompt cannot even start
-      // (closed session / dead child): close it before propagating
+      // (closed session / dead child): close it and its scope, and detach
+      // the state before propagating (Sourcery #1 / ADR-0018)
       await session.close().catch(() => {});
+      scope.close();
+      this.scopes.delete(session.sessionId);
+      state.acpSessionId = null;
       throw error;
     }
-    this.startTurn(key, state, session, prompt, context.messages, stream, model, options);
+    this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);
   }
 
   /** Registers a new (prompt, stream) pair on a live turn and starts its consume loop. */
@@ -636,6 +752,7 @@ export class MistralProvider {
     key: string,
     state: SessionState,
     session: AcpSession,
+    scope: BridgeScope,
     prompt: AcpPrompt,
     contextMessages: readonly Message[],
     stream: AssistantMessageEventStream,
@@ -647,6 +764,7 @@ export class MistralProvider {
       key,
       state,
       session,
+      scope,
       prompt,
       aborted: false,
       current: turnStream,
@@ -854,37 +972,33 @@ export class MistralProvider {
   // ------------------------------------------------------------ batch (park)
 
   /**
-   * A batch of parked MCP calls. A running prompt with an open stream takes
-   * it: Pi toolCall blocks, stream ends with `toolUse`, the ACP prompt stays
-   * parked until the next `streamSimple` delivers the toolResults (ADR-0002).
-   * A later wave of the same model step (it arrived after the batch window,
-   * while the batch is with Pi) is queued on the one parked prompt and
-   * emitted by the continue branch. Otherwise the batch is dropped.
+   * A batch of parked MCP calls of ONE ACP session's scope (ADR-0018): the
+   * scope identifies its own live turn exactly, so a batch is never attributed
+   * to another session's prompt. That turn takes it while its prompt is still
+   * running and its stream open: Pi toolCall blocks, the stream ends with
+   * `toolUse`, the ACP prompt stays parked until the next `streamSimple`
+   * delivers the toolResults (ADR-0002). A later wave of the same model step
+   * (it arrived after the batch window, while the batch is with Pi) is queued
+   * on that turn and emitted by the continue branch. Otherwise the batch is
+   * dropped.
    */
-  private onBatch(calls: readonly ParkedCall[]): void {
-    const live = [...this.live.values()].find((l) => !l.prompt.isSettled && !l.current.ended);
-    if (live) {
-      this.emitBatch(live, calls);
-      return;
+  private onBatch(scope: BridgeScope, calls: readonly ParkedCall[]): void {
+    const live = [...this.live.values()].find((l) => l.scope === scope);
+    if (live && !live.prompt.isSettled) {
+      if (!live.current.ended) {
+        this.emitBatch(live, calls);
+        return;
+      }
+      if (live.state.pendingToolBatch !== null && live.state.pendingToolBatch.length > 0) {
+        live.lateCalls.push(...calls);
+        return;
+      }
     }
-    // MCP calls carry no ACP session id, so a late wave is attributed only
-    // when exactly one prompt is parked on a batch
-    const parked = [...this.live.values()].filter(
-      (l) =>
-        !l.prompt.isSettled &&
-        l.current.ended &&
-        l.state.pendingToolBatch !== null &&
-        l.state.pendingToolBatch.length > 0
-    );
-    if (parked.length === 1) {
-      parked[0].lateCalls.push(...calls);
-      return;
-    }
-    // No running prompt to attach the batch to (e.g. a late call after the
-    // prompt settled, after a steering rebuild released the parked calls, or
-    // with several parked prompts). The calls stay parked in the bridge and
-    // are answered by the pre-emptive tool timeout (toolPreTimeoutMs, ~55 s
-    // against Vibe's 60 s per-turn budget, ADR-0006) — never left hanging.
+    // No running prompt of this scope to attach the batch to (e.g. a late call
+    // after the prompt settled, or after a steering rebuild released the
+    // parked calls). The calls stay parked in the bridge and are answered by
+    // the pre-emptive tool timeout (toolPreTimeoutMs, ~55 s against Vibe's
+    // 60 s per-turn budget, ADR-0006) — never left hanging.
     this.anomaly({
       severity: 'warning',
       category: 'batch-dropped',

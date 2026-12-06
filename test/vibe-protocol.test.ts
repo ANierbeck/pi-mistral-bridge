@@ -11,7 +11,6 @@ import {
   buildBridgeToolMetaPrefix,
   buildMcpDisplayNamePrefix,
   buildProviderProcessEnv,
-  buildVibeMcpServersEnvValue,
   DISABLE_AUTO_APPROVE,
   EXT_NOTIFICATION_CONFIG_CHANGED,
   NEVER_SET_ENV_KEYS,
@@ -57,7 +56,6 @@ describe('VIBE_* env key names (pinned so a Vibe rename fails loudly)', () => {
       DEFAULT_APPROVAL_POLICY: 'VIBE_DEFAULT_APPROVAL_POLICY',
       ENABLE_AUTO_APPROVE: 'VIBE_ENABLE_AUTO_APPROVE',
       ENABLED_TOOLS: 'VIBE_ENABLED_TOOLS',
-      MCP_SERVERS: 'VIBE_MCP_SERVERS',
     });
   });
 
@@ -100,25 +98,10 @@ describe('MCP server wiring', () => {
       headers: [{ name: 'Authorization', value: 'Bearer test-token' }],
     });
   });
-
-  it('builds the VIBE_MCP_SERVERS env value: streamable-http + static bearer, no tool_timeout_sec', () => {
-    const parsed = JSON.parse(buildVibeMcpServersEnvValue(MCP_SERVER)) as unknown[];
-    expect(parsed).toEqual([
-      {
-        transport: 'streamable-http',
-        name: 'pi',
-        url: 'http://127.0.0.1:4711/mcp',
-        auth: { type: 'static', headers: { Authorization: 'Bearer test-token' } },
-      },
-    ]);
-    // Paid run (prompt 1): the hardcoded 60 s program budget fires before any
-    // per-server tool_timeout_sec, so the bridge must not set one.
-    expect('tool_timeout_sec' in (parsed[0] as object)).toBe(false);
-  });
 });
 
 describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
-  it('sets exactly the five VIBE_* vars with the verified values', () => {
+  it('sets exactly the four VIBE_* vars with the verified values, and never VIBE_MCP_SERVERS (ADR-0018)', () => {
     const env = buildProviderProcessEnv({ modelAlias: 'devstral-small', mcpServer: MCP_SERVER });
     expect(Object.keys(env).sort()).toEqual(Object.values(VIBE_ENV).sort() as unknown as string[]);
     expect(env[VIBE_ENV.ACTIVE_MODEL]).toBe('devstral-small');
@@ -127,7 +110,10 @@ describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe(DISABLE_AUTO_APPROVE);
     expect(env[VIBE_ENV.ENABLED_TOOLS]).toBe('["pi_pi__*","read_file"]');
-    expect(JSON.parse(env[VIBE_ENV.MCP_SERVERS])).toHaveLength(1);
+    // no spawn-time VIBE_MCP_SERVERS (ADR-0018): env-configured servers
+    // override same-named ACP mcpServers entries whole, so the entry would
+    // replace every per-session scope with the default (empty) one
+    expect('VIBE_MCP_SERVERS' in env).toBe(false);
   });
 
   it('never contains a forbidden env key (VIBE_HOME)', () => {
@@ -137,11 +123,11 @@ describe('provider-mode process env (ADR-0006 / ADR-0007)', () => {
     }
   });
 
-  it('omits VIBE_ACTIVE_MODEL / VIBE_ENABLED_TOOLS / VIBE_MCP_SERVERS for a discovery-only process (ADR-0005)', () => {
+  it('omits VIBE_ACTIVE_MODEL / VIBE_ENABLED_TOOLS for a discovery-only process, and never sets VIBE_MCP_SERVERS (ADR-0005/0018)', () => {
     const env = buildProviderProcessEnv({});
     expect(env[VIBE_ENV.ACTIVE_MODEL]).toBeUndefined();
     expect(env[VIBE_ENV.ENABLED_TOOLS]).toBeUndefined();
-    expect(env[VIBE_ENV.MCP_SERVERS]).toBeUndefined();
+    expect('VIBE_MCP_SERVERS' in env).toBe(false);
     // the permission policy stays provider-mode even without a bridge server
     expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe(APPROVAL_POLICY_ASK);
     expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe(DISABLE_AUTO_APPROVE);

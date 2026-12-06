@@ -31,6 +31,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md) | Normalized matching and deny-list hardening for the provider read allowlist (amends ADR-0014) | Accepted | Partially amended by [0016](0016-read-allowlist-limited-to-read-file-builtin.md) (the "any `kind === read` tool" limitation is removed); partially amended by [0017](0017-case-insensitive-deny-matching.md) (denied prefixes compared case-insensitively) |
 | [0016](0016-read-allowlist-limited-to-read-file-builtin.md) | Provider read allowlist limited to the `read_file` builtin (amends ADR-0014, narrows ADR-0015) | Accepted | — |
 | [0017](0017-case-insensitive-deny-matching.md) | Case-insensitive deny matching for the provider read allowlist (amends ADR-0015) | Accepted | — |
+| [0018](0018-per-session-mcp-tool-scope.md) | Per-ACP-session MCP tool scope (amends ADR-0002 state model; removes the env-passed `VIBE_MCP_SERVERS` entry documented by ADR-0007) | Proposed | — |
 
 ## Template
 

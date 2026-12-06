@@ -45,6 +45,8 @@ export interface SessionState {
   pendingToolBatch: readonly ParkedCall[] | null;
   /** True after an abort/crash/steering — the next turn must rebuild (ADR-0003). */
   dirty: boolean;
+  /** True once a turn served a non-empty Pi tool list (provider-no-tools anomaly, ADR-0018). */
+  hadTools: boolean;
 }
 
 /** The three turn flows of ADR-0003. */
@@ -72,6 +74,7 @@ export function createSessionState(modelAlias: string): SessionState {
     systemPromptDigest: null,
     pendingToolBatch: null,
     dirty: false,
+    hadTools: false,
   };
 }
 

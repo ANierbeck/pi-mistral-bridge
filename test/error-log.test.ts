@@ -233,9 +233,9 @@ describe('default sink (no sink injected)', () => {
     vi.stubEnv('HOME', home);
     const stderr = vi.spyOn(process.stderr, 'write');
     const provider = new MistralProvider({ config: { ...CONFIG, debug: false }, cwd: home });
-    // no running ACP prompt: the batch is dropped as an anomaly (same private
-    // path the provider tests reach through a cast)
-    (provider as unknown as { onBatch(calls: unknown[]): void }).onBatch([
+    // no live turn of the scope: the batch is dropped as an anomaly (same
+    // private path the provider tests reach through a cast)
+    (provider as unknown as { onBatch(scope: unknown, calls: unknown[]): void }).onBatch({}, [
       { callId: 'c1', piToolName: 'echo', args: { text: 'secret-arg' } },
     ]);
     expect(stderr).not.toHaveBeenCalled();

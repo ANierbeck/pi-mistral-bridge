@@ -5,9 +5,9 @@
  * HTTP so that Vibe can call them while Pi owns the agent loop:
  *
  * - The server listens on 127.0.0.1 only, on a random port, and requires a
- *   per-session random bearer token on every request (AGENTS.md §15). Every
- *   unauthorized request is answered 401 and counted; the token never appears
- *   in any log line (redacted defensively on top).
+ *   random bearer token on every request (AGENTS.md §15). Every unauthorized
+ *   request is answered 401 and counted; no token ever appears in any log
+ *   line (redacted defensively on top).
  * - Stateless per call: Vibe opens a FRESH MCP session for every tool call
  *   (initialize → notifications/initialized → tools/call, each on its own HTTP
  *   exchange; docs/research/2026-11-24-vibe-acp-surface.md, Decision 2), so
@@ -21,7 +21,7 @@
  *   content, images pass through).
  * - Batching: calls arriving within `batchWindowMs` of each other are grouped;
  *   when the window goes quiet the bridge emits ONE batch via `onBatch` (the
- *   provider in T5 turns a batch into Pi toolCalls). Parallel calls from Vibe
+ *   provider turns a batch into Pi toolCalls). Parallel calls from Vibe
  *   arrive within ~15 ms (research Decision 4).
  * - De-dup (ADR-0006): the callId is a deterministic hash of the per-turn
  *   scope + tool name + canonical JSON of the args. A repeat of an identical
@@ -33,8 +33,14 @@
  *   so a parked call unresolved after `toolPreTimeoutMs` (default 55 s) is
  *   answered with an isError "killed at budget" result; a late
  *   `deliverResults` for it is ignored and logged.
- * - `close()` answers all parked calls with an error result and frees the
- *   port; no dangling sockets (AGENTS.md §15).
+ * - Per-session scopes (ADR-0018): one shared listener serves several
+ *   scopes, one per ACP session, each with its OWN token, tool list, turn
+ *   counter and batch handler (`openScope()`). The bearer token selects the
+ *   scope; an unknown or closed scope's token is answered 401, so a scope
+ *   never sees another session's tools, parked calls or batches. The legacy
+ *   bridge surface (this object) is the default scope of the initial tools.
+ * - `close()` answers all parked calls of every scope with an error result
+ *   and frees the port; no dangling sockets (AGENTS.md §15).
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -95,7 +101,7 @@ export interface BridgeToolResult {
 /** Callback receiving one batch of parked calls. */
 export type BatchHandler = (calls: readonly ParkedCall[]) => void;
 
-/** Sink for JSONL debug lines; the token is redacted before it reaches the sink. */
+/** Sink for JSONL debug lines; tokens are redacted before they reach the sink. */
 export type McpBridgeLogger = (line: string) => void;
 
 /** Counters; `unauthorizedRequests` counts the 401s (AGENTS.md §15). */
@@ -103,30 +109,72 @@ export interface BridgeStats {
   unauthorizedRequests: number;
 }
 
+/**
+ * One ACP session's slice of the bridge (ADR-0018): served by the bridge's
+ * shared loopback listener, but with its own token, tool list, turn counter,
+ * parked calls and batch handler. Requests with this scope's token reach only
+ * this scope; after `close()` the token is answered 401.
+ */
+export interface BridgeScope {
+  /** The bridge's loopback URL (shared by all scopes, one port). */
+  readonly url: string;
+  /** This scope's bearer token; required as `Authorization: Bearer <token>`. */
+  readonly token: string;
+  /** Replaces the served tool set of this scope (tools/list mirrors this). */
+  setTools(tools: readonly BridgeTool[]): void;
+  /** Registers this scope's batch handler (replaces a previous one). */
+  onBatch(handler: BatchHandler): void;
+  /** Resolves this scope's parked calls; unknown/late ids are ignored + logged. */
+  deliverResults(results: readonly BridgeToolResult[]): void;
+  /** Starts a new turn in this scope: resets its per-turn de-dup cache (ADR-0006). */
+  newTurn(): void;
+  /** True while the call is parked in this scope. */
+  isPending(callId: string): boolean;
+  /**
+   * Abandons all parked calls of this scope: answers every pending call with
+   * an isError result using the provided `reason`, then clears its queue
+   * (a Pi turn abandoned by steering / rebuild, ADR-0003).
+   */
+  releaseParked(reason: string): void;
+  /**
+   * Answers this scope's parked calls with an error result and unregisters
+   * its token: further requests with it are answered 401. The bridge itself
+   * keeps serving its other scopes.
+   */
+  close(): void;
+}
+
 export interface McpBridge {
   /** Loopback URL to hand to Vibe (`http://127.0.0.1:<port>/mcp`). */
   readonly url: string;
-  /** Per-session bearer token; required as `Authorization: Bearer <token>`. */
+  /** The default scope's bearer token; required as `Authorization: Bearer <token>`. */
   readonly token: string;
   readonly serverName: string;
   readonly stats: BridgeStats;
-  /** Replaces the served tool set (tools/list mirrors this). */
+  /** Replaces the served tool set of the default scope (tools/list mirrors this). */
   setTools(tools: readonly BridgeTool[]): void;
-  /** Registers the batch handler (replaces a previous one). */
+  /** Registers the default scope's batch handler (replaces a previous one). */
   onBatch(handler: BatchHandler): void;
-  /** Resolves parked calls with MCP tool results; unknown/late ids are ignored + logged. */
+  /** Resolves the default scope's parked calls; unknown/late ids are ignored + logged. */
   deliverResults(results: readonly BridgeToolResult[]): void;
-  /** Starts a new turn: resets the per-turn de-dup cache (ADR-0006). */
+  /** Starts a new turn in the default scope: resets its per-turn de-dup cache (ADR-0006). */
   newTurn(): void;
-  /** True while the call is parked, i.e. not yet answered by Pi, the timeout, a release or close. */
+  /** True while the call is parked in the default scope. */
   isPending(callId: string): boolean;
-  /** Answers all parked calls with an error result, closes the server, frees the port. */
+  /**
+   * Opens a new per-session scope (ADR-0018): its own token, tool list
+   * (initially EMPTY — the caller serves tools per session), turn counter,
+   * parked calls and batch handler on the shared listener.
+   */
+  openScope(): BridgeScope;
+  /** Answers all parked calls of every scope with an error result, closes the server, frees the port. */
   close(): Promise<void>;
   /**
-   * Abandons all parked calls: answers every pending call with an isError result
-   * using the provided `reason`, then clears the pending queue. Used when a
-   * Pi turn is abandoned (steering / rebuild) so the old prompt's parked calls
-   * never land in the new stream (AGENTS.md §15, ADR-0003).
+   * Abandons all parked calls of the default scope: answers every pending call
+   * with an isError result using the provided `reason`, then clears the
+   * pending queue. Used when a Pi turn is abandoned (steering / rebuild) so the
+   * old prompt's parked calls never land in the new stream (AGENTS.md §15,
+   * ADR-0003).
    */
   releaseParked(reason: string): void;
 }
@@ -153,8 +201,27 @@ interface PendingCall {
   resolved: boolean;
 }
 
+/** One scope's mutable state (ADR-0018); reached only through its token. */
+interface ScopeState {
+  readonly token: string;
+  /** Assigned once, right after the state object is created. */
+  api: BridgeScope;
+  tools: readonly BridgeTool[];
+  batchHandler: BatchHandler | undefined;
+  turn: number;
+  closed: boolean;
+  readonly pending: Map<string, PendingCall>;
+  readonly resolvedCache: Map<string, CallToolResult>;
+  batchQueue: PendingCall[];
+  batchTimer: NodeJS.Timeout | null;
+}
+
 const REDACTED = '<redacted>';
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
+/** Answer for a call still parked when its scope (or the whole bridge) closes. */
+const CLOSED_WITH_PARKED_MESSAGE = 'MCP bridge closed while the Pi tool was still parked';
+/** Answer for a call that passed auth on a scope that closed before the call could park. */
+const CLOSED_SCOPE_MESSAGE = 'MCP scope closed before the Pi tool call could start';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -194,6 +261,8 @@ export function isAuthorizedToken(header: string | undefined, token: string): bo
  * Creates the loopback MCP bridge for one Pi session: a streamable-HTTP MCP
  * server on 127.0.0.1 with a random port and a random bearer token (AGENTS.md
  * §15), stateless per call (Vibe opens a fresh MCP session per tool call).
+ * The bridge serves the default scope (the initial tools) plus any number of
+ * per-ACP-session scopes opened via `openScope()` (ADR-0018).
  */
 export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Promise<McpBridge> {
   const {
@@ -206,12 +275,16 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
 
   const token = randomBytes(32).toString('hex');
   const stats: BridgeStats = { unauthorizedRequests: 0 };
+  /** Every scope token ever issued (dead ones included): all redacted from logs. */
+  const tokens = new Set<string>();
+  const scopes = new Map<string, ScopeState>();
+  let closed = false;
 
   const log = (event: string, fields: Record<string, unknown> = {}): void => {
     if (!logger) return;
     try {
       let line = JSON.stringify({ t: new Date().toISOString(), ev: event, ...fields });
-      line = line.split(token).join(REDACTED);
+      for (const t of tokens) line = line.split(t).join(REDACTED);
       line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
       logger(line);
     } catch {
@@ -219,46 +292,36 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     }
   };
 
-  let currentTools: readonly BridgeTool[] = [...initialTools];
-  let batchHandler: BatchHandler | undefined;
-  let turn = 0;
-  let closed = false;
-
-  const pending = new Map<string, PendingCall>();
-  const resolvedCache = new Map<string, CallToolResult>();
-  let batchQueue: PendingCall[] = [];
-  let batchTimer: NodeJS.Timeout | null = null;
-
   // ------------------------------------------------------------- park/resume
 
-  function finishCall(call: PendingCall, result: CallToolResult): void {
+  function finishCall(state: ScopeState, call: PendingCall, result: CallToolResult): void {
     if (call.resolved) return;
     call.resolved = true;
     clearTimeout(call.timer);
-    pending.delete(call.callId);
-    resolvedCache.set(call.callId, result);
+    state.pending.delete(call.callId);
+    state.resolvedCache.set(call.callId, result);
     for (const resolve of call.resolvers) resolve(result);
   }
 
-  function queueForBatch(call: PendingCall): void {
-    batchQueue.push(call);
-    if (batchTimer) clearTimeout(batchTimer);
+  function queueForBatch(state: ScopeState, call: PendingCall): void {
+    state.batchQueue.push(call);
+    if (state.batchTimer) clearTimeout(state.batchTimer);
     // quiet window: the timer restarts on every new parked call, so calls
     // arriving within batchWindowMs of each other land in ONE batch
-    batchTimer = setTimeout(() => {
-      batchTimer = null;
-      const calls = batchQueue;
-      batchQueue = [];
-      if (calls.length === 0 || closed) return;
+    state.batchTimer = setTimeout(() => {
+      state.batchTimer = null;
+      const calls = state.batchQueue;
+      state.batchQueue = [];
+      if (calls.length === 0 || state.closed || closed) return;
       const batch: ParkedCall[] = calls.map((c) => ({
         callId: c.callId,
         piToolName: c.piToolName,
         args: c.args,
       }));
       log('batch', { count: batch.length, callIds: batch.map((c) => c.callId) });
-      if (batchHandler) {
+      if (state.batchHandler) {
         try {
-          batchHandler(batch);
+          state.batchHandler(batch);
         } catch (error) {
           // a throwing handler must not crash the timer callback (uncaught
           // exception); the parked calls stay pending and can still be answered
@@ -268,12 +331,24 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     }, batchWindowMs);
   }
 
-  function handleCallTool(name: unknown, args: unknown): Promise<CallToolResult> {
+  function handleCallTool(
+    state: ScopeState,
+    name: unknown,
+    args: unknown
+  ): Promise<CallToolResult> {
     const toolName = typeof name === 'string' ? name : '';
     const piToolName = toolName.startsWith(PI_TOOL_PREFIX)
       ? toolName.slice(PI_TOOL_PREFIX.length)
       : '';
-    if (!piToolName || !currentTools.some((tool) => tool.name === piToolName)) {
+    if (state.closed) {
+      // the call passed auth on a scope that closed in between: answer now
+      // instead of parking it forever (closeScopeState only releases calls
+      // parked before the close; the batch timer drops closed-scope batches
+      // without answering — Sourcery #3)
+      log('call_on_closed_scope', { name: toolName || null });
+      return Promise.resolve(textResult(CLOSED_SCOPE_MESSAGE, true));
+    }
+    if (!piToolName || !state.tools.some((tool) => tool.name === piToolName)) {
       log('unknown_tool', { name: toolName || null });
       return Promise.resolve(
         textResult(
@@ -282,9 +357,9 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         )
       );
     }
-    const callId = computeCallId(turn, piToolName, args);
+    const callId = computeCallId(state.turn, piToolName, args);
 
-    const existing = pending.get(callId);
+    const existing = state.pending.get(callId);
     if (existing) {
       // identical repeat while parked: joins the same parked call (ADR-0006)
       log('duplicate_joined', { callId, piToolName });
@@ -292,14 +367,14 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         existing.resolvers.push(resolve);
       });
     }
-    const cached = resolvedCache.get(callId);
+    const cached = state.resolvedCache.get(callId);
     if (cached) {
       // identical repeat after resolution within the same turn: cached result
       log('cached_result', { callId, piToolName });
       return Promise.resolve(cached);
     }
 
-    log('parked', { callId, piToolName, turn });
+    log('parked', { callId, piToolName, turn: state.turn });
     return new Promise<CallToolResult>((resolve) => {
       const call: PendingCall = {
         callId,
@@ -312,6 +387,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
           // the bridge answers itself at toolPreTimeoutMs (ADR-0006)
           log('timeout', { callId, piToolName, toolPreTimeoutMs });
           finishCall(
+            state,
             call,
             textResult(
               `Pi tool did not finish within ${toolPreTimeoutMs} ms (Vibe enforces a 60 s per-turn budget)`,
@@ -320,28 +396,141 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
           );
         }, toolPreTimeoutMs),
       };
-      pending.set(callId, call);
-      queueForBatch(call);
+      state.pending.set(callId, call);
+      queueForBatch(state, call);
     });
+  }
+
+  function releaseParkedState(state: ScopeState, reason: string): void {
+    for (const call of state.pending.values()) {
+      log('released_parked', { callId: call.callId, piToolName: call.piToolName, reason });
+      finishCall(state, call, textResult(reason, true));
+    }
+    state.pending.clear();
+    state.batchQueue = [];
+    if (state.batchTimer) {
+      clearTimeout(state.batchTimer);
+      state.batchTimer = null;
+    }
+    log('released_all_parked', { reason });
+  }
+
+  /** Closes one scope: answers its parked calls, drops its queued batches, unregisters the token. */
+  function closeScopeState(state: ScopeState): number {
+    if (state.closed) return 0;
+    state.closed = true;
+    scopes.delete(state.token);
+    if (state.batchTimer) {
+      clearTimeout(state.batchTimer);
+      state.batchTimer = null;
+    }
+    state.batchQueue = [];
+    const parked = [...state.pending.values()];
+    for (const call of parked) {
+      log('closed_with_parked_call', { callId: call.callId, piToolName: call.piToolName });
+      finishCall(state, call, textResult(CLOSED_WITH_PARKED_MESSAGE, true));
+    }
+    log('scope_closed', { parked: parked.length });
+    return parked.length;
+  }
+
+  // ------------------------------------------------------------------ scopes
+
+  function openScopeState(initialTools: readonly BridgeTool[], tokenValue: string): ScopeState {
+    const state: ScopeState = {
+      token: tokenValue,
+      api: undefined as unknown as BridgeScope, // assigned right below
+      tools: [...initialTools],
+      batchHandler: undefined,
+      turn: 0,
+      closed: false,
+      pending: new Map(),
+      resolvedCache: new Map(),
+      batchQueue: [],
+      batchTimer: null,
+    };
+    state.api = {
+      url,
+      token: state.token,
+      setTools(next: readonly BridgeTool[]): void {
+        state.tools = [...next];
+        log('tools_updated', { count: state.tools.length, names: state.tools.map((t) => t.name) });
+      },
+      onBatch(handler: BatchHandler): void {
+        state.batchHandler = handler;
+      },
+      deliverResults(results: readonly BridgeToolResult[]): void {
+        for (const result of results) {
+          const call = state.pending.get(result.callId);
+          if (!call) {
+            // late delivery for a timed-out/closed call, or an unknown id: ignored
+            log('delivery_ignored', { callId: result.callId });
+            continue;
+          }
+          log('resolved', {
+            callId: call.callId,
+            piToolName: call.piToolName,
+            isError: result.isError ?? false,
+          });
+          finishCall(state, call, {
+            content: result.content as CallToolResult['content'],
+            isError: result.isError ?? false,
+          });
+        }
+      },
+      newTurn(): void {
+        state.turn += 1;
+        state.resolvedCache.clear();
+        log('new_turn', { turn: state.turn });
+      },
+      isPending(callId: string): boolean {
+        return state.pending.has(callId);
+      },
+      releaseParked(reason: string): void {
+        releaseParkedState(state, reason);
+      },
+      close(): void {
+        closeScopeState(state);
+      },
+    };
+    tokens.add(tokenValue);
+    scopes.set(tokenValue, state);
+    return state;
+  }
+
+  /** The scope for a request's Authorization header, or undefined (→ 401). */
+  function resolveScope(header: string | undefined): ScopeState | undefined {
+    for (const state of scopes.values()) {
+      if (isAuthorizedToken(header, state.token)) return state;
+    }
+    return undefined;
   }
 
   // ------------------------------------------------------------ MCP server
 
   /** One stateless SDK server per HTTP request (fresh MCP session per call). */
-  function buildMcpServer(): McpSdkServer {
+  function buildMcpServer(state: ScopeState): McpSdkServer {
     const server = new McpSdkServer(
       { name: serverName, version: acpClientInfo().version },
       { capabilities: { tools: {} } }
     );
-    server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: currentTools.map((tool) => ({
-        name: `${PI_TOOL_PREFIX}${tool.name}`,
-        description: tool.description ?? '',
-        inputSchema: toInputSchema(tool.parameters),
-      })),
-    }));
+    server.setRequestHandler(ListToolsRequestSchema, () => {
+      if (state.closed) {
+        // the list passed auth on a scope that closed in between: a closed
+        // scope serves no tools (symmetric with handleCallTool)
+        log('list_on_closed_scope');
+        return { tools: [] };
+      }
+      return {
+        tools: state.tools.map((tool) => ({
+          name: `${PI_TOOL_PREFIX}${tool.name}`,
+          description: tool.description ?? '',
+          inputSchema: toInputSchema(tool.parameters),
+        })),
+      };
+    });
     server.setRequestHandler(CallToolRequestSchema, (request) =>
-      handleCallTool(request.params.name, request.params.arguments)
+      handleCallTool(state, request.params.name, request.params.arguments)
     );
     return server;
   }
@@ -350,7 +539,9 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     // Authorization FIRST, before reading the body: an unauthorized request
     // must not make the server consume/buffer its payload (AGENTS.md §15).
     // Constant-time comparison so the token does not leak through timing.
-    if (!isAuthorizedToken(req.headers['authorization'], token)) {
+    // The token selects the scope (ADR-0018): unknown or closed → 401.
+    const scope = resolveScope(req.headers['authorization']);
+    if (!scope) {
       stats.unauthorizedRequests += 1;
       log('unauthorized', { method: req.method, url: req.url, count: stats.unauthorizedRequests });
       res.writeHead(401, { 'content-type': 'application/json' });
@@ -394,7 +585,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       body = undefined;
     }
 
-    const server = buildMcpServer();
+    const server = buildMcpServer(scope);
     // `sessionIdGenerator: undefined` selects stateless mode (the SDK's own doc
     // example); the explicit `undefined` needs a cast under
     // exactOptionalPropertyTypes.
@@ -430,7 +621,8 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   if (!address || typeof address === 'string')
     throw new Error('internal error: no loopback address');
   const url = `http://127.0.0.1:${address.port}/mcp`;
-  log('listening', { url, serverName, tools: currentTools.length });
+  const defaultScope = openScopeState(initialTools, token);
+  log('listening', { url, serverName, tools: initialTools.length });
 
   // -------------------------------------------------------------- public API
 
@@ -439,67 +631,36 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     token,
     serverName,
     stats,
-    setTools(next: readonly BridgeTool[]): void {
-      currentTools = [...next];
-      log('tools_updated', { count: currentTools.length, names: currentTools.map((t) => t.name) });
+    setTools(tools: readonly BridgeTool[]): void {
+      defaultScope.api.setTools(tools);
     },
     onBatch(handler: BatchHandler): void {
-      batchHandler = handler;
+      defaultScope.api.onBatch(handler);
     },
     deliverResults(results: readonly BridgeToolResult[]): void {
-      for (const result of results) {
-        const call = pending.get(result.callId);
-        if (!call) {
-          // late delivery for a timed-out/closed call, or an unknown id: ignored
-          log('delivery_ignored', { callId: result.callId });
-          continue;
-        }
-        log('resolved', {
-          callId: call.callId,
-          piToolName: call.piToolName,
-          isError: result.isError ?? false,
-        });
-        finishCall(call, {
-          content: result.content as CallToolResult['content'],
-          isError: result.isError ?? false,
-        });
-      }
+      defaultScope.api.deliverResults(results);
     },
     newTurn(): void {
-      turn += 1;
-      resolvedCache.clear();
-      log('new_turn', { turn });
+      defaultScope.api.newTurn();
     },
     isPending(callId: string): boolean {
-      return pending.has(callId);
+      return defaultScope.api.isPending(callId);
+    },
+    openScope(): BridgeScope {
+      if (closed) throw new Error('bridge closed: cannot open a new scope');
+      return openScopeState([], randomBytes(32).toString('hex')).api;
     },
     releaseParked(reason: string): void {
-      for (const call of pending.values()) {
-        log('released_parked', { callId: call.callId, piToolName: call.piToolName, reason });
-        finishCall(call, textResult(reason, true));
-      }
-      pending.clear();
-      batchQueue = [];
-      if (batchTimer) {
-        clearTimeout(batchTimer);
-        batchTimer = null;
-      }
-      log('released_all_parked', { reason });
+      defaultScope.api.releaseParked(reason);
     },
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
-      if (batchTimer) {
-        clearTimeout(batchTimer);
-        batchTimer = null;
+      let parked = 0;
+      for (const state of [...scopes.values()]) {
+        parked += closeScopeState(state);
       }
-      batchQueue = [];
-      const parked = [...pending.values()];
-      for (const call of parked) {
-        log('closed_with_parked_call', { callId: call.callId, piToolName: call.piToolName });
-        finishCall(call, textResult('MCP bridge closed while the Pi tool was still parked', true));
-      }
-      log('closed', { parked: parked.length });
+      log('closed', { parked });
       // give the in-flight SSE responses a moment to flush before tearing down
       await new Promise((resolve) => setTimeout(resolve, 25));
       httpServer.closeAllConnections();

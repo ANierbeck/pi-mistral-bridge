@@ -6,6 +6,27 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Fixed
+
+- Provider mode scopes the bridge MCP server per ACP session: each
+  `session/new` announces its own bearer token, tool list and batch
+  handler, so a tool-less auxiliary call in another session can no
+  longer clobber a live session's tools. The spawn-time
+  `VIBE_MCP_SERVERS` entry is removed — Vibe's env layer would
+  override the per-session `mcpServers` entries whole (ADR-0018).
+  Review fixes: closed scopes answer parked tool calls with the
+  parked message, overlapping rebuilds on one session key serialize
+  so no session or scope is orphaned, a prompt that cannot start
+  closes its session scope, `openScope` throws on a closed bridge,
+  and the `provider-no-tools` anomaly is downgraded to `warning`.
+
+### Added
+
+- New error category `provider-no-tools`: a turn that arrives with
+  an empty Pi tool list in a session that had tools is recorded
+  content-free as a warning in the error log (no UI notification)
+  (ADR-0013).
+
 ## 0.2.0 - 2026-12-04
 
 ### Added

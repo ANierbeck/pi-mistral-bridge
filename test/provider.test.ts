@@ -3,7 +3,7 @@
 // fake ACP agent (test/helpers/fake-acp-agent.ts, AGENTS.md §4: no real
 // vibe-acp); the MCP side is the REAL loopback bridge with a real MCP client
 // playing Vibe's role (parallel tool calls arrive as one batch, ADR-0006).
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -27,7 +27,13 @@ import {
 } from '@earendil-works/pi-ai';
 import type { BridgeConfig } from '../src/config.ts';
 import { AcpClientError, QUOTA_ERROR_PREFIX, AUTH_ERROR_HINT } from '../src/acp-client.ts';
-import { createMcpBridge, type CreateMcpBridgeOptions, type McpBridge } from '../src/mcp-bridge.ts';
+import { createFileErrorSink, errorLogFileName } from '../src/error-log.ts';
+import {
+  createMcpBridge,
+  type BridgeScope,
+  type CreateMcpBridgeOptions,
+  type McpBridge,
+} from '../src/mcp-bridge.ts';
 import { MistralProvider } from '../src/provider.ts';
 import { HISTORY_PREAMBLE, renderTranscript } from '../src/transcript.ts';
 import {
@@ -165,6 +171,8 @@ interface ProviderHarness {
   bridgeCount: () => number;
   /** Batches the bridge handed to the provider's batch handler so far. */
   batchCount: () => number;
+  /** Session scopes opened so far, in openScope order (ADR-0018). */
+  scopes: () => BridgeScope[];
   mcpClient: () => Promise<Client>;
   prompts: () => Array<{ method: string; params: any }>;
   sessionNews: () => number;
@@ -188,7 +196,8 @@ function makeProvider(
   let bridge: McpBridge | null = null;
   let bridgeCount = 0;
   let batchCount = 0;
-  let client: Client | null = null;
+  const clientsByToken = new Map<string, Client>();
+  const openedScopes: BridgeScope[] = [];
   const provider = new MistralProvider({
     config: { ...CONFIG, ...configOverrides },
     cwd: CWD,
@@ -205,6 +214,20 @@ function makeProvider(
           batchCount += 1;
           handler(calls);
         });
+      // the provider registers its batch handler on each session scope
+      // (ADR-0018), so counting wraps openScope as well
+      const openScopeOriginal = created.openScope.bind(created);
+      created.openScope = () => {
+        const scope = openScopeOriginal();
+        openedScopes.push(scope);
+        const registerScopeBatchHandler = scope.onBatch.bind(scope);
+        scope.onBatch = (handler) =>
+          registerScopeBatchHandler((calls) => {
+            batchCount += 1;
+            handler(calls);
+          });
+        return scope;
+      };
       bridge = created;
       bridges.push(created);
       return created;
@@ -220,17 +243,19 @@ function makeProvider(
     },
     bridgeCount: () => bridgeCount,
     batchCount: () => batchCount,
+    scopes: () => openedScopes.slice(),
     mcpClient: async () => {
-      if (!client) {
-        const b = bridge!;
-        const transport = new StreamableHTTPClientTransport(new URL(b.url), {
-          requestInit: { headers: { Authorization: `Bearer ${b.token}` } },
-        });
-        client = new Client({ name: 'fake-vibe-mcp', version: '0.0.0' }, { capabilities: {} });
-        await client.connect(transport);
-        clients.push(client);
+      // tools live in per-session scopes (ADR-0018): connect with the token of
+      // the most recent session/new, or the default scope before any session
+      const news = fake.agents.flatMap((a) => a.recorded).filter((r) => r.method === 'session/new');
+      const latest = news[news.length - 1];
+      const token = latest ? bearerOfSessionNew(latest) : bridge!.token;
+      let c = clientsByToken.get(token);
+      if (!c) {
+        c = await connectScopeClient(bridge!.url, token);
+        clientsByToken.set(token, c);
       }
-      return client;
+      return c;
     },
     prompts: () =>
       fake.agents.flatMap((a) => a.recorded).filter((r) => r.method === 'session/prompt'),
@@ -256,6 +281,23 @@ async function collectStream(
   const events: AssistantMessageEvent[] = [];
   for await (const event of stream) events.push(event);
   return { types: events.map((e) => e.type), events, message: await stream.result() };
+}
+
+/** The bearer token of a session/new mcpServers entry (the session's bridge scope, ADR-0018). */
+function bearerOfSessionNew(record: { method: string; params: any }): string {
+  const value = record.params?.mcpServers?.[0]?.headers?.[0]?.value ?? '';
+  return String(value).replace(/^Bearer /, '');
+}
+
+/** Connects a fresh MCP client with an explicit bearer token (a session scope, ADR-0018). */
+async function connectScopeClient(url: string, token: string): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(url), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const client = new Client({ name: 'fake-vibe-mcp', version: '0.0.0' }, { capabilities: {} });
+  await client.connect(transport);
+  clients.push(client);
+  return client;
 }
 
 /** A plain text turn: thinking + two text chunks + usage, then end_turn. */
@@ -748,7 +790,8 @@ describe('MistralProvider.streamSimple: late MCP call waves while a batch is par
       expect(timedOut).toEqual([true, true]);
 
       // Pi finally answers A: the timed-out late call B must not reach Pi
-      const deliverResults = vi.spyOn(h.bridge(), 'deliverResults');
+      // (delivery goes through the session's scope, ADR-0018)
+      const deliverResults = vi.spyOn(h.scopes()[0], 'deliverResults');
       const stream2 = h.provider.streamSimple(
         MODEL,
         contextOf([user('slow tools'), first.message, toolResult(callA.id, 'echo', 'A')]),
@@ -986,7 +1029,7 @@ describe('MistralProvider.streamSimple: late MCP call waves while a batch is par
     }
   });
 
-  it('keeps the anomaly + drop when the late wave cannot be attributed to exactly one parked prompt', async () => {
+  it('attributes a late wave to the parked prompt of its own session even while another session is parked (ADR-0018)', async () => {
     const lateWave = gate();
     let promptCount = 0;
     const h = makeProvider({
@@ -1016,7 +1059,26 @@ describe('MistralProvider.streamSimple: late MCP call waves while a batch is par
 
       lateWave.open();
       await waitFor(() => h.batchCount() === 3, 'late batch');
-      expect(h.anomalies).toEqual(['MCP batch of 1 call(s) with no running ACP prompt — dropped']);
+      // the scope attributes the wave exactly (ADR-0018): no drop anomaly, the
+      // call is queued on pi-1's parked prompt, pi-2's stays untouched
+      expect(h.anomalies).toEqual([]);
+
+      const callOne = first.message.content.find((b) => b.type === 'toolCall');
+      if (callOne?.type !== 'toolCall') throw new Error('no toolCall on the first turn');
+      const continued = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('one'), first.message, toolResult(callOne.id, 'echo', 'one')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(continued.message.stopReason).toBe('toolUse');
+      const late = continued.message.content.filter((b) => b.type === 'toolCall');
+      expect(late).toHaveLength(1);
+      if (late[0].type !== 'toolCall') throw new Error('unreachable');
+      expect(late[0].arguments).toEqual({ text: 'late' });
+      // pi-2's parked prompt was never touched: one prompt per session
+      expect(h.prompts()).toHaveLength(2);
     } finally {
       await h.provider.dispose();
     }
@@ -3122,6 +3184,286 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       );
     } finally {
       await h.provider.dispose();
+    }
+  });
+});
+
+describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () => {
+  it("a turn with tools: [] on session B leaves session A's tool list intact: each ACP session owns its scope", async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      // session A: a normal turn WITH tools
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      // session B: same model alias -> the SAME pooled process (ADR-0007), but
+      // its turn carries an EMPTY Pi tool list (the bug: one shared tool list)
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          normalizeContext({ systemPrompt: SYSTEM_PROMPT, messages: [user('b')], tools: [] }),
+          { sessionId: 'pi-2' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      expect(h.fake.spawns).toHaveLength(1); // both ACP sessions live in one process
+      // each session/new advertised its own scope token
+      const news = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
+      expect(news).toHaveLength(2);
+      const tokenA = bearerOfSessionNew(news[0]);
+      const tokenB = bearerOfSessionNew(news[1]);
+      expect(tokenA).not.toBe(tokenB);
+      // Vibe of session A still sees A's tools after B's empty-tools turn
+      const clientA = await connectScopeClient(h.bridge().url, tokenA);
+      const listed = await clientA.listTools();
+      expect(listed.tools.map((t) => t.name)).toEqual(['pi__echo']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('a rebuild closes the old ACP session scope: its session/new token is answered 401 while the new session serves tools', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      // session A: a first turn creates the live ACP session and its scope
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      const newsA = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
+      expect(newsA).toHaveLength(1);
+      const urlA = newsA[0].params.mcpServers[0].url as string;
+      const tokenA = bearerOfSessionNew(newsA[0]);
+
+      // a model switch rebuilds the session on a second pooled process
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL2, contextOf([user('a'), first.message, user('b')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(second.message.stopReason).toBe('stop');
+      await waitFor(() => h.fake.spawns.length === 2, 'rebuild pool spawn');
+      expect(h.sessionNews()).toBe(2);
+      const newsB = h.fake.agents[1].recorded.filter((r) => r.method === 'session/new');
+      expect(newsB).toHaveLength(1);
+      const tokenB = bearerOfSessionNew(newsB[0]);
+      expect(tokenB).not.toBe(tokenA);
+
+      // the scope of the old session died with it: its token is unknown now
+      const res = await fetch(urlA, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenA}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      await res.text();
+      expect(res.status).toBe(401);
+
+      // the new session's scope still serves its tools
+      const clientB = await connectScopeClient(h.bridge().url, tokenB);
+      const listed = await clientB.listTools();
+      expect(listed.tools.map((t) => t.name)).toEqual(['pi__echo']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('a prompt that cannot start (child crashed between session/new and prompt) closes the session scope: its token is no longer accepted', async () => {
+    const h = makeProvider({
+      promptScript: textTurnScript,
+      // crash the child right after it answered its FIRST session/new: the
+      // client resolves newSession, but the child is already dead, so the
+      // very first session.prompt() throws synchronously
+      onInitialize: async () => {
+        const child = h.fake.children[0];
+        const original = child.stdout.write.bind(child.stdout) as (...args: unknown[]) => boolean;
+        child.stdout.write = ((...args: unknown[]) => {
+          const ok = original(...args);
+          // the ACP SDK writes encoded Uint8Array chunks: decode, do not
+          // rely on String() (a typed array stringifies to digits)
+          const text =
+            typeof args[0] === 'string'
+              ? (args[0] as string)
+              : Buffer.from(args[0] as Uint8Array).toString('utf8');
+          if (text.includes('"sessionId":"sess-1"')) child.crash(1);
+          return ok;
+        }) as unknown as typeof child.stdout.write;
+      },
+    });
+    try {
+      const turn = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      // the prompt never started: the turn ends in an error, not a hang
+      expect(turn.message.stopReason).toBe('error');
+      expect(turn.message.errorMessage).toBeTruthy();
+      const news = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
+      expect(news).toHaveLength(1);
+      const urlA = news[0].params.mcpServers[0].url as string;
+      const tokenA = bearerOfSessionNew(news[0]);
+      // the scope must die with its ACP session: its token is unknown to
+      // the bridge now
+      const res = await fetch(urlA, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      await res.text();
+      expect(res.status).toBe(401);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it("two overlapping turns on one session key serialize their rebuilds: the superseded first session's scope is closed, not leaked", async () => {
+    // Hold the FIRST session/new response back: against the unfixed code
+    // the second rebuild then runs while the first is still inside
+    // session/new, so its cleanup sees no live entry and the superseded
+    // first session is never cancelled - its scope is orphaned. Against
+    // the fix the second rebuild is chained behind the first and nothing
+    // observable happens until the gate opens.
+    let releaseFirstNew!: () => void;
+    const firstNewGate = new Promise<void>((resolve) => {
+      releaseFirstNew = resolve;
+    });
+    let newsSeen = 0;
+    const h = makeProvider({
+      promptScript: textTurnScript,
+      onSessionNew: async () => {
+        newsSeen += 1;
+        if (newsSeen === 1) await firstNewGate;
+      },
+    });
+    try {
+      // Turn A is started for its rebuild's side effect only: its scope
+      // must be superseded by turn B's rebuild, its stream is not consumed.
+      h.provider.streamSimple(MODEL, contextOf([user('a')]), {
+        sessionId: 'pi-1',
+      });
+      const streamB = h.provider.streamSimple(MODEL, contextOf([user('b')]), {
+        sessionId: 'pi-1',
+      });
+      // Unfixed: the second rebuild's session/new arrives while the first
+      // is held (the loop exits early); fixed: it cannot arrive before the
+      // gate opens, so fall through after the bounded wait.
+      const recordedOf = () => h.fake.agents.flatMap((a) => a.recorded);
+      for (
+        let i = 0;
+        i < 30 && recordedOf().filter((r) => r.method === 'session/new').length < 2;
+        i += 1
+      ) {
+        await sleep(10);
+      }
+      // Unfixed: let the un-serialized second turn finish while the first
+      // is still held; fixed: this is just a bounded wait.
+      await sleep(200);
+      releaseFirstNew();
+      const second = await Promise.race([collectStream(streamB), sleep(2_000).then(() => null)]);
+      expect(second).not.toBeNull();
+      expect(second!.message.stopReason).toBe('stop');
+      expect(h.fake.spawns).toHaveLength(1); // one pooled process hosts both rebuilds
+      expect(h.sessionNews()).toBe(2);
+      const recorded = recordedOf();
+      const news = recorded.filter((r) => r.method === 'session/new');
+      // The second rebuild began only after the first fully completed: its
+      // cleanup saw the first turn's live entry, cancelled that session and
+      // only then opened its own.
+      const cancelIdx = recorded.findIndex((r) => r.method === 'session/cancel');
+      expect(cancelIdx).toBeGreaterThan(-1);
+      const secondNewIdx = recorded.map((r) => r.method).lastIndexOf('session/new');
+      expect(cancelIdx).toBeLessThan(secondNewIdx);
+      const ping = async (newsEntry: (typeof news)[number]): Promise<number> => {
+        const res = await fetch(newsEntry.params.mcpServers[0].url as string, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: `Bearer ${bearerOfSessionNew(newsEntry)}`,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        });
+        await res.text();
+        return res.status;
+      };
+      // No orphans: the superseded first session's scope is closed (its
+      // token is rejected) while the current session's scope still works.
+      expect(await ping(news[0])).toBe(401);
+      expect(await ping(news[1])).toBe(200);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
+describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {
+  it('a no-tools turn after a tools turn records a provider-no-tools warning (file only, no UI notify); a first no-tools turn does not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-no-tools-'));
+    const notified: string[] = [];
+    const fake = makeFakeSpawn({ promptScript: textTurnScript });
+    const provider = new MistralProvider({
+      config: { ...CONFIG },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: createFileErrorSink({
+        dir,
+        notify: (message) => {
+          notified.push(message);
+          return true;
+        },
+      }),
+      logDir: dir,
+    });
+    try {
+      // a FIRST turn with no tools (fresh session): no anomaly
+      const zeroth = await collectStream(
+        provider.streamSimple(
+          MODEL,
+          normalizeContext({ systemPrompt: SYSTEM_PROMPT, messages: [user('cold')], tools: [] }),
+          { sessionId: 'aux-1' }
+        )
+      );
+      expect(zeroth.message.stopReason).toBe('stop');
+      expect(notified).toEqual([]);
+
+      // a session that first serves tools...
+      const first = await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'main-1' })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      expect(notified).toEqual([]);
+
+      // ...and then loses them: one content-free warning, file only (ADR-0013)
+      const second = await collectStream(
+        provider.streamSimple(
+          MODEL,
+          normalizeContext({
+            systemPrompt: SYSTEM_PROMPT,
+            messages: [user('hi'), first.message, user('again')],
+            tools: [],
+          }),
+          { sessionId: 'main-1' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+
+      const lines = readFileSync(join(dir, errorLogFileName()), 'utf8').trim().split('\n');
+      const records = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+      const noTools = records.filter((r) => r.category === 'provider-no-tools');
+      expect(noTools).toHaveLength(1);
+      expect(noTools[0].severity).toBe('warning');
+      expect(noTools[0].notified).toBe(false);
+      expect(noTools[0].message).toBe(
+        'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn'
+      );
+      // a warning is recorded to the error log but does not notify the UI (ADR-0013)
+      expect(notified).toEqual([]);
+    } finally {
+      await provider.dispose();
     }
   });
 });

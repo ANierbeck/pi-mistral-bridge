@@ -172,7 +172,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       // the discovery process ran on Vibe's default model with no MCP server
       expect(fake.spawns).toHaveLength(1);
       expect(fake.spawns[0].env[VIBE_ENV.ACTIVE_MODEL]).toBeUndefined();
-      expect(fake.spawns[0].env[VIBE_ENV.MCP_SERVERS]).toBeUndefined();
+      expect('VIBE_MCP_SERVERS' in fake.spawns[0].env).toBe(false);
       const newReq = fake.agents[0].recorded.find((r) => r.method === 'session/new');
       expect(newReq?.params.mcpServers).toEqual([]);
       // ... and was terminated after reading the model option (no orphan)
@@ -498,7 +498,9 @@ describe('extension lifecycle wiring (session_start / session_shutdown)', () => 
       await waitFor(() => fake.spawns.length === 2, 'pool spawn');
       const poolEnv = fake.spawns[1].env;
       expect(poolEnv[VIBE_ENV.ACTIVE_MODEL]).toBe('devstral-small'); // default alias of option 1
-      expect(poolEnv[VIBE_ENV.MCP_SERVERS]).toBeDefined();
+      // no spawn-time VIBE_MCP_SERVERS entry (ADR-0018): scopes travel only
+      // through each session's session/new mcpServers entry
+      expect('VIBE_MCP_SERVERS' in poolEnv).toBe(false);
 
       // session_shutdown disposes the pool (kills every child) — no orphans
       await handlers.get('session_shutdown')!({ type: 'session_shutdown', reason: 'quit' }, {});
