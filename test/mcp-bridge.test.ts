@@ -722,4 +722,64 @@ describe('openScope: per-session scopes (ADR-0018)', () => {
     const { tools } = await clientA.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(['pi__echo', 'pi__read']);
   });
+
+  it('answers a tools/call that passed auth right before its scope closed instead of parking it (call_on_closed_scope)', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    const batches = recordBatches(bridge);
+    const scope = bridge.openScope();
+    scope.setTools(TOOLS);
+
+    // auth is checked the moment the request arrives, but the body is only
+    // completed after scope.close(): handleCallTool then runs on an already
+    // closed scope and must answer immediately instead of parking the call
+    let releaseBody!: () => void;
+    const held = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // the first chunk makes the request reach the bridge and pass auth
+        // while the scope is still open; the rest is held back
+        controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":7,'));
+        releaseBody = () => {
+          controller.enqueue(
+            new TextEncoder().encode(
+              '"method":"tools/call","params":{"name":"pi__echo","arguments":{"text":"late"}}}'
+            )
+          );
+          controller.close();
+        };
+      },
+    });
+    const pending = fetch(bridge.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${scope.token}`,
+      },
+      body: held,
+      duplex: 'half',
+    } as RequestInit);
+
+    await sleep(150); // the request reached the bridge and passed auth
+    scope.close();
+    releaseBody();
+
+    const res = await Promise.race([
+      pending,
+      sleep(2_000).then(() => {
+        throw new Error('the in-flight call never resolved');
+      }),
+    ]);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('MCP bridge closed while the Pi tool was still parked');
+    expect(lines.some((l) => l.includes('call_on_closed_scope'))).toBe(true);
+    expect(batches).toEqual([]); // the call was never parked
+  });
+
+  it('openScope() throws after close(): no new scope on a closed bridge', async () => {
+    const bridge = await makeBridge();
+    await bridge.close();
+    expect(() => bridge.openScope()).toThrow(/closed/);
+  });
 });

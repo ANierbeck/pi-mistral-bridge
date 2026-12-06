@@ -146,6 +146,20 @@ interface TurnStream {
   checkedContentLength: number;
 }
 
+/** Everything a rebuild needs ({@link MistralProvider.startRebuild} / runRebuild). */
+interface RebuildArgs {
+  model: Model<Api>;
+  context: TranscriptContext;
+  options: SimpleStreamOptions | undefined;
+  stream: AssistantMessageEventStream;
+  key: string;
+  state: SessionState;
+  modelAlias: string;
+  systemPrompt: string;
+  tools: Tool[];
+  decision: FlowDecision;
+}
+
 /** The live ACP counterpart of one Pi session key. */
 interface LiveTurn {
   key: string;
@@ -296,6 +310,13 @@ export class MistralProvider {
    * with its session, so its token never outlives the session it serves.
    */
   private readonly scopes = new Map<string, BridgeScope>();
+  /**
+   * Per-Pi-session-key rebuild serialization (Sourcery #4): maps a key to
+   * the tail promise of its in-flight rebuild chain, so overlapping turns
+   * on one key can no longer each open an ACP session + scope and orphan
+   * the first (ADR-0018).
+   */
+  private readonly rebuildChains = new Map<string, Promise<void>>();
   private disposed = false;
   /** Hooks run by dispose() (e.g. abort an in-flight model discovery). */
   private readonly disposeHooks: Array<() => void> = [];
@@ -536,7 +557,7 @@ export class MistralProvider {
     if (tools.length === 0) {
       if (state.hadTools) {
         this.anomaly({
-          severity: 'error',
+          severity: 'warning',
           category: 'provider-no-tools',
           message: PROVIDER_NO_TOOLS_MESSAGE,
         });
@@ -618,20 +639,35 @@ export class MistralProvider {
     await this.startRebuild(args, bridge, pool);
   }
 
-  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + HISTORY_PREAMBLE + transcript. */
+  /**
+   * Serializes rebuilds per Pi session key (Sourcery #4 / ADR-0018): the
+   * next rebuild on a key waits for the previous one, so overlapping turns
+   * can no longer each open an ACP session + scope and orphan the first. A
+   * rejected predecessor is catch-swallowed (it must not poison the chain);
+   * this rebuild's own rejection still propagates to its caller.
+   */
   private async startRebuild(
-    args: {
-      model: Model<Api>;
-      context: TranscriptContext;
-      options: SimpleStreamOptions | undefined;
-      stream: AssistantMessageEventStream;
-      key: string;
-      state: SessionState;
-      modelAlias: string;
-      systemPrompt: string;
-      tools: Tool[];
-      decision: FlowDecision;
-    },
+    args: RebuildArgs,
+    bridge: McpBridge,
+    pool: VibeProcessPool
+  ): Promise<void> {
+    const previous = this.rebuildChains.get(args.key) ?? Promise.resolve();
+    const tail = previous.then(
+      () => this.runRebuild(args, bridge, pool),
+      () => this.runRebuild(args, bridge, pool)
+    );
+    this.rebuildChains.set(args.key, tail);
+    try {
+      await tail;
+    } finally {
+      // only the still-stored tail removes itself: a later rebuild owns the map
+      if (this.rebuildChains.get(args.key) === tail) this.rebuildChains.delete(args.key);
+    }
+  }
+
+  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + HISTORY_PREAMBLE + transcript. */
+  private async runRebuild(
+    args: RebuildArgs,
     bridge: McpBridge,
     pool: VibeProcessPool
   ): Promise<void> {
@@ -698,8 +734,12 @@ export class MistralProvider {
       prompt = session.prompt(promptText);
     } catch (error) {
       // never leak the ACP session when the prompt cannot even start
-      // (closed session / dead child): close it before propagating
+      // (closed session / dead child): close it and its scope, and detach
+      // the state before propagating (Sourcery #1 / ADR-0018)
       await session.close().catch(() => {});
+      scope.close();
+      this.scopes.delete(session.sessionId);
+      state.acpSessionId = null;
       throw error;
     }
     this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);

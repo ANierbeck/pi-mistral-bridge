@@ -3267,10 +3267,140 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       await h.provider.dispose();
     }
   });
+
+  it('a prompt that cannot start (child crashed between session/new and prompt) closes the session scope: its token is no longer accepted', async () => {
+    const h = makeProvider({
+      promptScript: textTurnScript,
+      // crash the child right after it answered its FIRST session/new: the
+      // client resolves newSession, but the child is already dead, so the
+      // very first session.prompt() throws synchronously
+      onInitialize: async () => {
+        const child = h.fake.children[0];
+        const original = child.stdout.write.bind(child.stdout) as (...args: unknown[]) => boolean;
+        child.stdout.write = ((...args: unknown[]) => {
+          const ok = original(...args);
+          // the ACP SDK writes encoded Uint8Array chunks: decode, do not
+          // rely on String() (a typed array stringifies to digits)
+          const text =
+            typeof args[0] === 'string'
+              ? (args[0] as string)
+              : Buffer.from(args[0] as Uint8Array).toString('utf8');
+          if (text.includes('"sessionId":"sess-1"')) child.crash(1);
+          return ok;
+        }) as unknown as typeof child.stdout.write;
+      },
+    });
+    try {
+      const turn = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      // the prompt never started: the turn ends in an error, not a hang
+      expect(turn.message.stopReason).toBe('error');
+      expect(turn.message.errorMessage).toBeTruthy();
+      const news = h.fake.agents[0].recorded.filter((r) => r.method === 'session/new');
+      expect(news).toHaveLength(1);
+      const urlA = news[0].params.mcpServers[0].url as string;
+      const tokenA = bearerOfSessionNew(news[0]);
+      // the scope must die with its ACP session: its token is unknown to
+      // the bridge now
+      const res = await fetch(urlA, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      await res.text();
+      expect(res.status).toBe(401);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it("two overlapping turns on one session key serialize their rebuilds: the superseded first session's scope is closed, not leaked", async () => {
+    // Hold the FIRST session/new response back: against the unfixed code
+    // the second rebuild then runs while the first is still inside
+    // session/new, so its cleanup sees no live entry and the superseded
+    // first session is never cancelled - its scope is orphaned. Against
+    // the fix the second rebuild is chained behind the first and nothing
+    // observable happens until the gate opens.
+    let releaseFirstNew!: () => void;
+    const firstNewGate = new Promise<void>((resolve) => {
+      releaseFirstNew = resolve;
+    });
+    let newsSeen = 0;
+    const h = makeProvider({
+      promptScript: textTurnScript,
+      onSessionNew: async () => {
+        newsSeen += 1;
+        if (newsSeen === 1) await firstNewGate;
+      },
+    });
+    try {
+      // Turn A is started for its rebuild's side effect only: its scope
+      // must be superseded by turn B's rebuild, its stream is not consumed.
+      h.provider.streamSimple(MODEL, contextOf([user('a')]), {
+        sessionId: 'pi-1',
+      });
+      const streamB = h.provider.streamSimple(MODEL, contextOf([user('b')]), {
+        sessionId: 'pi-1',
+      });
+      // Unfixed: the second rebuild's session/new arrives while the first
+      // is held (the loop exits early); fixed: it cannot arrive before the
+      // gate opens, so fall through after the bounded wait.
+      const recordedOf = () => h.fake.agents.flatMap((a) => a.recorded);
+      for (
+        let i = 0;
+        i < 30 && recordedOf().filter((r) => r.method === 'session/new').length < 2;
+        i += 1
+      ) {
+        await sleep(10);
+      }
+      // Unfixed: let the un-serialized second turn finish while the first
+      // is still held; fixed: this is just a bounded wait.
+      await sleep(200);
+      releaseFirstNew();
+      const second = await Promise.race([collectStream(streamB), sleep(2_000).then(() => null)]);
+      expect(second).not.toBeNull();
+      expect(second!.message.stopReason).toBe('stop');
+      expect(h.fake.spawns).toHaveLength(1); // one pooled process hosts both rebuilds
+      expect(h.sessionNews()).toBe(2);
+      const recorded = recordedOf();
+      const news = recorded.filter((r) => r.method === 'session/new');
+      // The second rebuild began only after the first fully completed: its
+      // cleanup saw the first turn's live entry, cancelled that session and
+      // only then opened its own.
+      const cancelIdx = recorded.findIndex((r) => r.method === 'session/cancel');
+      expect(cancelIdx).toBeGreaterThan(-1);
+      const secondNewIdx = recorded.map((r) => r.method).lastIndexOf('session/new');
+      expect(cancelIdx).toBeLessThan(secondNewIdx);
+      const ping = async (newsEntry: (typeof news)[number]): Promise<number> => {
+        const res = await fetch(newsEntry.params.mcpServers[0].url as string, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            authorization: `Bearer ${bearerOfSessionNew(newsEntry)}`,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        });
+        await res.text();
+        return res.status;
+      };
+      // No orphans: the superseded first session's scope is closed (its
+      // token is rejected) while the current session's scope still works.
+      expect(await ping(news[0])).toBe(401);
+      expect(await ping(news[1])).toBe(200);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
 });
 
 describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {
-  it('a no-tools turn after a tools turn records a provider-no-tools error (file + UI notify); a first no-tools turn does not', async () => {
+  it('a no-tools turn after a tools turn records a provider-no-tools warning (file only, no UI notify); a first no-tools turn does not', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-no-tools-'));
     const notified: string[] = [];
     const fake = makeFakeSpawn({ promptScript: textTurnScript });
@@ -3307,7 +3437,7 @@ describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {
       expect(first.message.stopReason).toBe('stop');
       expect(notified).toEqual([]);
 
-      // ...and then loses them: one content-free error, file + UI (ADR-0013)
+      // ...and then loses them: one content-free warning, file only (ADR-0013)
       const second = await collectStream(
         provider.streamSimple(
           MODEL,
@@ -3325,14 +3455,13 @@ describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {
       const records = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
       const noTools = records.filter((r) => r.category === 'provider-no-tools');
       expect(noTools).toHaveLength(1);
-      expect(noTools[0].severity).toBe('error');
-      expect(noTools[0].notified).toBe(true);
+      expect(noTools[0].severity).toBe('warning');
+      expect(noTools[0].notified).toBe(false);
       expect(noTools[0].message).toBe(
         'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn'
       );
-      expect(notified).toEqual([
-        'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn',
-      ]);
+      // a warning is recorded to the error log but does not notify the UI (ADR-0013)
+      expect(notified).toEqual([]);
     } finally {
       await provider.dispose();
     }

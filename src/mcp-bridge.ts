@@ -338,6 +338,14 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     const piToolName = toolName.startsWith(PI_TOOL_PREFIX)
       ? toolName.slice(PI_TOOL_PREFIX.length)
       : '';
+    if (state.closed) {
+      // the call passed auth on a scope that closed in between: answer now
+      // instead of parking it forever (closeScopeState only releases calls
+      // parked before the close; the batch timer drops closed-scope batches
+      // without answering — Sourcery #3)
+      log('call_on_closed_scope', { name: toolName || null });
+      return Promise.resolve(textResult(CLOSED_WITH_PARKED_MESSAGE, true));
+    }
     if (!piToolName || !state.tools.some((tool) => tool.name === piToolName)) {
       log('unknown_tool', { name: toolName || null });
       return Promise.resolve(
@@ -629,6 +637,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       return defaultScope.api.isPending(callId);
     },
     openScope(): BridgeScope {
+      if (closed) throw new Error('bridge closed: cannot open a new scope');
       return openScopeState([], randomBytes(32).toString('hex')).api;
     },
     releaseParked(reason: string): void {

@@ -81,13 +81,31 @@ docs/research/2026-12-03-provider-zero-tool-turns.md.
    same-named ACP `mcpServers` entries whole, so the entry would
    replace every per-session scope. The `VIBE_ENABLED_TOOLS` name
    gating is unchanged (ADR-0018 decision 3).
-3. **Severity of `provider-no-tools`.** Decided (controller, 2026-12-06):
-   `error`, through the existing ADR-0013 anomaly sink and `ctx.ui.notify`
+3. **Severity of `provider-no-tools`.** Decided (controller, 2026-12-06;
+   superseded by decision 4): `error`, through the existing ADR-0013 anomaly sink and `ctx.ui.notify`
    path (rate-limited), so the owner actually sees it in the UI. A first
    turn with no tools in a session never fires it.
 4. **Auxiliary tool-less calls** (compaction, titles) are legitimate. They
    must not trigger the record. It fires only when the same session had
-   tools and the new turn has none. Owner to confirm this rule.
+   tools and the new turn has none. Owner confirmed (2026-12-06),
+   superseding decision 3: the anomaly severity is downgraded to `warning`
+   because legitimate auxiliary empty-tools turns are indistinguishable
+   from a real symptom; revert to `error` if a real symptom is ever
+   observed.
+
+## Verified against
+
+- Repo `main` at `eefc16f` (v0.2.0), branch `fix/per-session-mcp-scope`.
+- vibe-acp 3.1.4 (`vibe-acp --version`). Pi 1.8.0 (`pi --version`).
+- Code lines read: `src/provider.ts` (`streamSimple`, `runTurn` with
+  `setTools`, `createResources`, `onBatch`); `src/mcp-bridge.ts`
+  (`createMcpBridge`, `currentTools`, `setTools`, `handleCallTool`);
+  `src/acp-client.ts` (`newSession` with `mcpServers`, pool `get` by alias);
+  `src/vibe-protocol.ts` (`buildProviderProcessEnv`, `VIBE_MCP_SERVERS`).
+- Not verified: Vibe's behaviour with two concurrent sessions per process
+  (open decision 1); single-session honouring of the per-session
+  `session/new` scope is verified against real vibe-acp 3.1.4
+  (docs/research/2026-12-06-per-session-scope-spike.md).
 
 ## Tasks (red first, AGENTS.md §4)
 
@@ -133,17 +151,3 @@ Each test must be observed RED before the code change:
   in one real Vibe process stays open (bridge-side isolation is
   unit-tested).
 - Debug logs are scanned content-free (ADR-0013).
-
-## Verified against
-
-- Repo `main` at `eefc16f` (v0.2.0), branch `fix/per-session-mcp-scope`.
-- vibe-acp 3.1.4 (`vibe-acp --version`). Pi 1.8.0 (`pi --version`).
-- Code lines read: `src/provider.ts` (`streamSimple`, `runTurn` with
-  `setTools`, `createResources`, `onBatch`); `src/mcp-bridge.ts`
-  (`createMcpBridge`, `currentTools`, `setTools`, `handleCallTool`);
-  `src/acp-client.ts` (`newSession` with `mcpServers`, pool `get` by alias);
-  `src/vibe-protocol.ts` (`buildProviderProcessEnv`, `VIBE_MCP_SERVERS`).
-- Not verified: Vibe's behaviour with two concurrent sessions per process
-  (open decision 1); single-session honouring of the per-session
-  `session/new` scope is verified against real vibe-acp 3.1.4
-  (docs/research/2026-12-06-per-session-scope-spike.md).

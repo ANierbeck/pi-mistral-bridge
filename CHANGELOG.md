@@ -14,6 +14,11 @@ Semantic Versioning.
   longer clobber a live session's tools. The spawn-time
   `VIBE_MCP_SERVERS` entry is removed — Vibe's env layer would
   override the per-session `mcpServers` entries whole (ADR-0018).
+  Review fixes: closed scopes answer parked tool calls with the
+  parked message, overlapping rebuilds on one session key serialize
+  so no session or scope is orphaned, a prompt that cannot start
+  closes its session scope, `openScope` throws on a closed bridge,
+  and the `provider-no-tools` anomaly is downgraded to `warning`.
 
 ### Added
 

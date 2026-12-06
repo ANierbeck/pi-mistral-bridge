@@ -106,6 +106,12 @@ export interface FakeBehavior {
   failInitialize?: boolean | undefined;
   /** When set, the fake agent's initialize handler awaits this first (lets a test dispose mid-start). */
   onInitialize?: (() => Promise<void>) | undefined;
+  /**
+   * Awaited inside the `session/new` handler before the response is built:
+   * lets a test hold one session/new response back so overlapping turns can
+   * be driven deterministically (rebuild serialization, ADR-0018).
+   */
+  onSessionNew?: (() => Promise<void>) | undefined;
   /** The `sessionId` the fake hands out; default 'sess-1'. */
   sessionId?: string | undefined;
   /** The `model` config-option entries of `session/new` (alias = value, API id = description). */
@@ -160,6 +166,7 @@ export function startFakeAgent(opts: FakeAgentOptions): FakeAgent {
     })
     .onRequest(acp.AGENT_METHODS.session_new, async ({ params }) => {
       recorded.push({ method: 'session/new', params });
+      await behavior.onSessionNew?.();
       const sessionId = nextSessionId();
       const response: acp.NewSessionResponse = {
         sessionId,
