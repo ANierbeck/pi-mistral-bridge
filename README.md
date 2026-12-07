@@ -199,9 +199,9 @@ prefix for quota errors. See
   provider runs under `mistral` inside the bridge's process, so its provider
   mapping is not used for those turns. Turns without a thinking-level
   override are not affected. Not verified against such a configuration; see ADR-0024.
-- **Turns are verified against `vibe-acp` 3.1.4 only.** On 3.2.1 only the
-  handshake and model discovery were checked (see "Verified against" below);
-  prompt turns, tool calls and thinking-level switches on 3.2.x are unverified.
+- **Thinking levels other than `off` are unverified on `vibe-acp` 3.2.x.** A
+  small paid run on 3.2.1 covered plain turns, one tool call and the usage
+  reading (see "Verified against" below); no run asked a model to think.
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
@@ -310,9 +310,12 @@ to anything under Vibe's own directory.
   Behaviour of other Vibe versions is unverified.
 - `vibe-acp` **3.2.1** (2026-12-07): `initialize` and `session/new` succeed and
   report each model's `_meta.thinking_levels` in the form the bridge reads
-  (ADR-0024), so model discovery works. Only this was checked: no prompt, tool
-  call or thinking-level turn ran against 3.2.1 (that needs the owner-approved
-  paid run, AGENTS.md §4).
+  (ADR-0024), so model discovery works. A paid run of 3 prompts on one model
+  ([2026-12-07 run](docs/research/2026-12-07-vibe-3-2-1-paid-turn-run.md))
+  passed: plain turns, one tool call over the MCP bridge, and `usage.totalTokens`
+  equal to Vibe's context reading (ADR-0026). Not verified on 3.2.x: a thinking
+  level other than `off`, aborts, parallel sessions and
+  `_meta.lastTurnTotalTokens` (unit-tested only).
 - Pi 1.8.0, `@agentclientprotocol/sdk` 2.9.1, `@modelcontextprotocol/sdk`
   1.32.2, Node.js >= 22.19.
 
