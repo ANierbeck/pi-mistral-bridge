@@ -37,6 +37,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0021](0021-debug-is-a-global-only-config-key.md) | `debug` is a global-only config key (extends ADR-0020) | Accepted (2026-12-07) | — |
 | [0022](0022-askvibe-default-mode-is-global-only.md) | `askVibe.defaultMode` may only be tightened by the project config (extends ADR-0020/0021) | Accepted (2026-12-07) | — |
 | [0023](0023-rebuild-prompt-names-pi-tool-paths.md) | The rebuild prompt names the path of every Pi tool (extends ADR-0002/0006) | Proposed | — |
+| [0024](0024-thinking-level-per-process-via-vibe-models.md) | Thinking level per process via `VIBE_MODELS` (extends ADR-0007) | Proposed | — |
 
 ## Template
 

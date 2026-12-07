@@ -178,6 +178,13 @@ prefix for quota errors. See
   with a "did not finish within `<n>` ms" result (see Provider mode above).
 - **AskVibe `plan` mode no longer exists on `vibe-acp` >= 3.0** and falls
   back to `ask` (likewise `edit` falls back `accept-edits` → `ask`).
+- **Thinking-level turns assume Vibe's default provider.** A turn that runs at
+  a Pi-chosen thinking level starts its `vibe-acp` process with a
+  `VIBE_MODELS` entry that names Vibe's built-in `mistral` provider
+  (ADR-0024). A catalog alias that your own Vibe TOML maps to another
+  provider runs under `mistral` inside the bridge's process, so its provider
+  mapping is not used for those turns. Turns without a thinking-level
+  override are not affected. Not verified against such a configuration; see ADR-0024.
 - **Verified against `vibe-acp` 3.1.4 only** (see "Verified against" below);
   other Vibe versions are unverified.
 

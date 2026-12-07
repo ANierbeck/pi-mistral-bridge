@@ -48,6 +48,7 @@ import {
   PROVIDER_ENABLED_BUILTIN_TOOLS,
   sanitizeInheritedEnv,
   type BridgeMcpServer,
+  type ThinkingOverride,
 } from './vibe-protocol.ts';
 import {
   BRIDGE_LOG_DIR_PARTS,
@@ -920,6 +921,8 @@ export interface VibeAcpProcessOptions {
    * (ADR-0005): Vibe runs on its own default model.
    */
   modelAlias?: string | undefined;
+  /** The thinking level this process runs at, as a `VIBE_MODELS` entry (ADR-0024). */
+  thinking?: ThinkingOverride | undefined;
   vibeAcpPath: string;
   cwd?: string | undefined;
   /**
@@ -1029,7 +1032,11 @@ export class VibeAcpProcess {
     const env = sanitizeInheritedEnv(process.env);
     Object.assign(
       env,
-      buildProviderProcessEnv({ modelAlias: options.modelAlias, mcpServer: options.mcpServer })
+      buildProviderProcessEnv({
+        modelAlias: options.modelAlias,
+        mcpServer: options.mcpServer,
+        thinking: options.thinking,
+      })
     );
     // Real invariant (AGENTS.md §14): the bridge never SETS a
     // NEVER_SET_ENV_KEY on the child. An inherited `VIBE_HOME` (the user's
@@ -1345,7 +1352,10 @@ export interface VibeProcessPoolOptions {
 }
 
 interface PoolEntry {
+  /** The pool key (see {@link poolKey}). */
   alias: string;
+  /** The model alias, or {@link DEFAULT_MODEL_POOL_KEY}: one child per base (ADR-0024). */
+  base: string;
   process: VibeAcpProcess;
   idleTimer: NodeJS.Timeout;
 }
@@ -1366,6 +1376,15 @@ function sanitizeFileBase(alias: string): string {
  * `processIdleTimeoutMs` idle, killed on dispose. A crashed entry is dropped
  * so the next `get` respawns.
  */
+/**
+ * The pool key of one child: the alias alone, or a JSON pair when a thinking
+ * level is fixed for the process (ADR-0024). The pair cannot collide with an
+ * alias that happens to contain the level's text.
+ */
+export function poolKey(base: string, thinking: ThinkingOverride | undefined): string {
+  return thinking ? JSON.stringify([base, thinking.level]) : base;
+}
+
 export class VibeProcessPool {
   private readonly entries = new Map<string, PoolEntry>();
   /** In-flight spawns by alias: concurrent `get`s share one spawn (no racing `entries.set`). */
@@ -1391,9 +1410,15 @@ export class VibeProcessPool {
    * {@link DEFAULT_MODEL_POOL_KEY} entry — a process on Vibe's own default
    * model (no `VIBE_ACTIVE_MODEL`), used by the AskVibe pool (ADR-0004/0007).
    */
-  async get(modelAlias: string | undefined): Promise<VibeAcpProcess> {
-    const key = modelAlias ?? DEFAULT_MODEL_POOL_KEY;
+  async get(modelAlias: string | undefined, thinking?: ThinkingOverride): Promise<VibeAcpProcess> {
+    // the thinking level is fixed per process (ADR-0024), so it is part of the key
+    const base = modelAlias ?? DEFAULT_MODEL_POOL_KEY;
+    const key = poolKey(base, thinking);
     if (this.disposed) throw new AcpClientError('protocol', 'VibeProcessPool is disposed');
+    // one child per model alias: a different thinking level replaces the child (ADR-0024)
+    for (const [otherKey, other] of this.entries) {
+      if (otherKey !== key && other.base === base) this.retire(otherKey);
+    }
     const existing = this.entries.get(key);
     if (existing) {
       if (existing.process.alive) {
@@ -1404,7 +1429,7 @@ export class VibeProcessPool {
     }
     // Concurrent gets of the same key share one in-flight spawn, so a
     // racing second `entries.set` can never orphan the first child.
-    const proc = await (this.pending.get(key) ?? this.startPending(key, modelAlias));
+    const proc = await (this.pending.get(key) ?? this.startPending(key, modelAlias, thinking));
     if (this.disposed) {
       // dispose() ran while the start was in flight: never register into a
       // disposed pool — terminate the fresh child and fail (AGENTS.md §15).
@@ -1416,6 +1441,7 @@ export class VibeProcessPool {
     if (this.entries.get(key)?.process === proc) return proc; // a concurrent get already registered it
     const entry: PoolEntry = {
       alias: key,
+      base: modelAlias ?? DEFAULT_MODEL_POOL_KEY,
       process: proc,
       idleTimer: setTimeout(() => this.reap(key), this.options.processIdleTimeoutMs),
     };
@@ -1427,9 +1453,14 @@ export class VibeProcessPool {
   }
 
   /** Starts one spawn for `key` and records it in {@link pending} until it settles. */
-  private startPending(key: string, modelAlias: string | undefined): Promise<VibeAcpProcess> {
+  private startPending(
+    key: string,
+    modelAlias: string | undefined,
+    thinking: ThinkingOverride | undefined
+  ): Promise<VibeAcpProcess> {
     const p = VibeAcpProcess.start({
       modelAlias,
+      thinking,
       vibeAcpPath: this.options.vibeAcpPath,
       cwd: this.options.cwd,
       mcpServer: this.options.mcpServer,
@@ -1465,6 +1496,16 @@ export class VibeProcessPool {
     }
     this.drop(alias);
     void entry.process.terminate('idle-reaper').catch(() => {
+      // already dead
+    });
+  }
+
+  /** Stops and drops a pooled child that a newer thinking level of the same alias replaces. */
+  private retire(key: string): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.drop(key);
+    void entry.process.terminate('thinking level replaced').catch(() => {
       // already dead
     });
   }
