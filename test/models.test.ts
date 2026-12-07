@@ -408,6 +408,27 @@ describe('ModelCatalog background refresh (ADR-0007: aliases volatile, re-read t
     }
   });
 
+  it('keeps credentials out of the recorded discovery error', async () => {
+    // a spawn that throws with a credential in its message: the raw text must not
+    // reach the catalog's recorded outcome (the doctor displays it)
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { catalog } = makeCatalog(fake, {
+      spawnChild: () => {
+        throw new Error('spawn rejected: token=s3cr3t-value-42');
+      },
+    });
+    try {
+      await catalog.refresh();
+      expect(catalog.lastDiscovery?.ok).toBe(false);
+      expect(catalog.lastDiscovery?.error).toContain('spawn rejected');
+      expect(catalog.lastDiscovery?.error).not.toContain('s3cr3t-value-42');
+    } finally {
+      catalog.dispose();
+    }
+  });
+
   it('does not record a failure for the abort caused by dispose()', async () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],

@@ -29,6 +29,10 @@ Semantic Versioning.
   `<family>_[0-9]*_pi__*` (was `<server>_pi__*`), matching the per-session
   server names `<family>_<n>` and nothing else (ADR-0019).
 
+- A failed background model refresh is reported as an error (not a warning):
+  it keeps the previous model list, and ADR-0013 shows errors in the UI, so
+  the stale list is visible. The doctor reports the failure too.
+
 ### Fixed
 
 - Provider mode: a Pi assistant message now carries the usage of the last
@@ -163,6 +167,12 @@ Semantic Versioning.
 - A discovery result is published to Pi before the catalog commits it, so a
   throwing publication (`registerProvider`) is retried on the next discovery
   instead of leaving Pi with a list the catalog believes it published.
+
+- Diagnostic output and the recorded discovery error also redact `token=`,
+  `api_key:`, `password=` and `sk-…` style credentials, not only Bearer
+  tokens. The discovery error is redacted when it is stored, not only when shown.
+- The doctor says "not run" instead of "still running" when a provider-name
+  collision left no catalog.
 
 ### Added
 

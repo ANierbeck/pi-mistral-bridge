@@ -17,13 +17,14 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import {
   GLOBAL_CONFIG_PATH_PARTS,
   PROJECT_CONFIG_PATH_PARTS,
   type BridgeConfig,
 } from './config.ts';
+import { writeCommandOutput } from './command-output.ts';
+import { safeDiagnosticText } from './diagnostic-text.ts';
 import type { DiscoveryOutcome } from './models.ts';
 
 /** Command names (Pi resolves them as `/mistral-bridge.doctor` …). */
@@ -123,6 +124,17 @@ function doctorHint(input: DoctorReportInput): string | null {
 }
 
 /** The `/mistral-bridge.doctor` report (sanitized: no token, no prompt, no history). */
+/**
+ * The doctor's discovery line. With no catalog (provider-name collision) nothing
+ * ran, so "not run" is said instead of "still running" (AGENTS.md §6).
+ */
+function discoveryLine(input: DoctorReportInput, now: number): string {
+  if (input.discovery === null && input.notRegisteredReason !== undefined) {
+    return 'not run — nothing was registered';
+  }
+  return formatDiscovery(input.discovery, now);
+}
+
 export function formatDoctorReport(input: DoctorReportInput): string {
   const now = input.now ?? Date.now();
   const { config } = input;
@@ -145,7 +157,7 @@ export function formatDoctorReport(input: DoctorReportInput): string {
       `discovery ${config.discoveryTimeoutMs} ms, startup ${config.startupDiscoveryTimeoutMs} ms, ` +
       `idle ${config.processIdleTimeoutMs} ms, refresh ${config.modelRefreshIntervalMs} ms`,
     `node: ${input.nodeVersion}`,
-    `discovery: ${formatDiscovery(input.discovery, now)}`,
+    `discovery: ${discoveryLine(input, now)}`,
     `models: ${input.models.length} registered`,
   ];
   for (const model of input.models.slice(0, MAX_MODELS_IN_REPORT)) {
@@ -181,28 +193,6 @@ export function formatModelList(
 /** Severity of one command report shown through Pi's `ui.notify`. */
 export type BridgeMessageType = 'info' | 'warning' | 'error';
 
-/**
- * Terminal-safe diagnostics text. Config files, model names and discovery
- * errors are untrusted input: escape sequences would be interpreted by a
- * headless terminal, and an error message may echo an `Authorization` header.
- */
-export function safeDiagnosticText(text: string): string {
-  // stripVTControlCharacters removes ANSI sequences; leftover C0/C1 control
-  // characters (BEL, backspace, …) are neutralized in a codepoint loop (a
-  // regex over that range trips no-control-regex) while tabs and newlines stay.
-  let clean = '';
-  for (const char of stripVTControlCharacters(text)) {
-    const code = char.codePointAt(0) ?? 0;
-    const printable =
-      char === '\n' ||
-      char === '\r' ||
-      char === '\t' ||
-      !(code < 0x20 || (code >= 0x7f && code <= 0x9f));
-    clean += printable ? char : '?';
-  }
-  return clean.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>');
-}
-
 /** Sends one command report on the channel Pi's mode provides. */
 function emit(
   ctx: Pick<ExtensionCommandContext, 'hasUI' | 'ui'>,
@@ -227,7 +217,7 @@ export function registerBridgeCommands(
   pi: ExtensionAPI,
   options: RegisterBridgeCommandsOptions
 ): void {
-  const write = options.write ?? ((text: string): void => void process.stdout.write(text));
+  const write = options.write ?? writeCommandOutput;
   const home = options.home ?? homedir();
   const nodeVersion = options.nodeVersion ?? process.version;
 

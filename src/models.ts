@@ -51,6 +51,7 @@ import {
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
 import { errorNameOf, resolveErrorSink, type ErrorSink } from './error-log.ts';
+import { safeDiagnosticText } from './diagnostic-text.ts';
 import { MODEL_OPTION_META_THINKING_LEVELS } from './vibe-protocol.ts';
 
 /** Pi's builtin provider name that the bridge must never register or shadow (AGENTS.md §6). */
@@ -301,6 +302,11 @@ export interface ModelCatalogOptions {
 
 /** One-line description of a thrown value (never `[object Object]`). */
 function describeError(error: unknown): string {
+  // stored for the doctor: redacted here, so no credential is kept in memory
+  return safeDiagnosticText(rawErrorText(error));
+}
+
+function rawErrorText(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;
   try {
@@ -414,8 +420,10 @@ export class ModelCatalog {
     } catch (error) {
       this.recordDiscovery(error);
       if (!this.disposed) {
+        // an error, not a warning: ADR-0013 shows errors in the UI, and the user
+        // must see that the list is stale (the list itself keeps working)
         this.onAnomaly({
-          severity: 'warning',
+          severity: 'error',
           category: 'model-catalog',
           message: `model refresh failed — keeping the previous model list (${errorNameOf(error)})`,
         });

@@ -1344,9 +1344,13 @@ export class VibeAcpProcess {
    * of the error escaping the event loop (AGENTS.md §15).
    */
   handleChildError(error: Error): void {
-    this.onAnomaly(
-      `vibe-acp child error: ${error.message} — marking the process dead (AGENTS.md §15)`
-    );
+    // only the error code: the message can carry a path, and records stay content-free (ADR-0013)
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown';
+    this.onAnomaly({
+      severity: 'error',
+      category: 'vibe-child-error',
+      message: `vibe-acp child process error (${code}) — marking the process dead (AGENTS.md §15)`,
+    });
     this.markDead(null, null, 'child-error');
   }
 

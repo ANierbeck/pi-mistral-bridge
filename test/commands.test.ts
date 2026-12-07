@@ -16,11 +16,11 @@ import {
   formatModelList,
   MAX_MODELS_IN_REPORT,
   registerBridgeCommands,
-  safeDiagnosticText,
   type CommandCatalog,
   type DiagnosticsModel,
 } from '../src/commands.ts';
 import type { BridgeConfig } from '../src/config.ts';
+import { safeDiagnosticText } from '../src/diagnostic-text.ts';
 import type { DiscoveryOutcome } from '../src/models.ts';
 
 const CWD = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-cmd-cwd-'));
@@ -38,6 +38,8 @@ const CONFIG: BridgeConfig = {
   discoveryTimeoutMs: 30_000,
   startupDiscoveryTimeoutMs: 10_000,
   modelRefreshIntervalMs: 1_800_000,
+  providerAllowedReadPaths: [],
+  providerDeniedReadPaths: [],
 };
 
 interface FakeCommand {
@@ -289,6 +291,34 @@ describe('safeDiagnosticText', () => {
     expect(safeDiagnosticText('Authorization: Bearer abc.def-123')).toBe(
       'Authorization: Bearer <redacted>'
     );
+  });
+
+  it('redacts key=value and key: value credentials, and sk- style keys', () => {
+    const text = safeDiagnosticText(
+      'token=abc123 api_key: hunter2 password=pw-9 key sk-proj-ABCDEF1234567890'
+    );
+    expect(text).not.toMatch(/abc123|hunter2|pw-9|sk-proj-ABCDEF/);
+    expect(text).toContain('token=<redacted>');
+    expect(text).toContain('api_key: <redacted>');
+    expect(text).toContain('<redacted>');
+  });
+});
+
+describe('doctor discovery line after a provider-name collision', () => {
+  it('says the discovery was not run instead of still running', () => {
+    const report = formatDoctorReport({
+      config: CONFIG,
+      cwd: CWD,
+      home: HOME,
+      models: [],
+      aliasByApiId: new Map(),
+      discovery: null,
+      notRegisteredReason: 'collides with a provider Pi already registers',
+      nodeVersion: 'v22.19.0',
+      now: NOW,
+    });
+    expect(report).toContain('discovery: not run');
+    expect(report).not.toContain('still running');
   });
 });
 
