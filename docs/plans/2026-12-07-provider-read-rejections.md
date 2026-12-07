@@ -57,8 +57,11 @@ but does not hide builtin definitions, `src/vibe-protocol.ts`).
    commands, edits and writes with the matching `pi__` tools (`pi__bash`,
    `pi__edit`, `pi__write`), which are available as MCP tools. The builtin
    `read_file` only reads the working directory and a few allowlisted
-   locations; for any other path use `pi__read`, and after a denied read
-   retry with `pi__read` instead of giving up. The sentence names tool
+   locations; for an ordinary file elsewhere use `pi__read`, and a refused credential,
+   session or log read is intentional and must not be worked around (PR #44
+   review: the hint must not steer around the ADR-0014 deny list). Tools are
+   named by suffix (`…pi__bash`) because each session publishes them under
+   its own server prefix (ADR-0019). The sentence names tool
    categories, not the session's tool list, because Pi's tool names can
    differ per session. This is prompt text, inside ADR-0001/§14.
 2. **Allow Pi's git package directory by default.** Add `~/.pi/agent/git` to

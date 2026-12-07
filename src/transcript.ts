@@ -73,7 +73,7 @@ export const HISTORY_PREAMBLE =
  * (AGENTS.md §9).
  */
 export const PROVIDER_TOOL_GUIDANCE =
-  "Tool availability in this session: Vibe's own `bash`, `edit`, `write_file` and process tools are switched off — every call to them fails with \"denied by approval policy\", so do not call them. Run shell commands, edits and file writes with this Pi session's MCP tools instead (for example `pi__bash`, `pi__edit`, `pi__write` when the session has them). Vibe's `read_file` only reads inside the working directory and a few allowlisted locations; to read any other path, or after a denied read, use `pi__read`.";
+  "Tool availability in this session: Vibe's own `bash`, `edit`, `write_file` and process tools are switched off — every call to them fails with \"denied by approval policy\", so do not call them. Run shell commands, edits and file writes with this Pi session's MCP tools instead: the tools whose names end in `pi__bash`, `pi__edit` and `pi__write`. Vibe's `read_file` only reads inside the working directory and a few allowlisted locations; to read an ordinary file elsewhere use the tool ending in `pi__read`. A refused read of a credential, session or log file is intentional — do not work around it.";
 
 /**
  * Canonical JSON (recursively sorted object keys) so identical values hash

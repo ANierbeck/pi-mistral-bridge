@@ -397,11 +397,17 @@ describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () 
     for (const builtin of ['`bash`', '`edit`', '`write_file`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(builtin);
     }
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/process tools/);
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/switched off/);
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not call them/i);
     for (const piTool of ['`pi__bash`', '`pi__edit`', '`pi__write`', '`pi__read`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(piTool);
     }
+    // session-prefixed MCP names: the hint matches by suffix, never a bare callable name
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/names end in/);
+    // a refused sensitive read must not be steered around (review finding)
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not work around it/);
+    expect(PROVIDER_TOOL_GUIDANCE).not.toMatch(/after a denied read/);
     // read_file: only inside cwd + allowlist, pi__read otherwise
     expect(PROVIDER_TOOL_GUIDANCE).toContain('`read_file`');
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/working directory/);
