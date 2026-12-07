@@ -35,7 +35,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0019](0019-unique-mcp-server-name-per-acp-session.md) | Unique MCP server name per ACP session (amends ADR-0007 and ADR-0018) | Accepted (2026-12-06) | — |
 | [0020](0020-project-config-cannot-set-sensitive-keys.md) | Project config cannot set security-sensitive keys | Accepted (2026-12-06) | Partially amended by [0021](0021-debug-is-a-global-only-config-key.md) (`debug` is global-only) |
 | [0021](0021-debug-is-a-global-only-config-key.md) | `debug` is a global-only config key (extends ADR-0020) | Accepted (2026-12-07) | — |
-| [0022](0022-askvibe-default-mode-is-global-only.md) | `askVibe.defaultMode` may only be tightened by the project config (extends ADR-0020/0021) | Proposed (2026-12-07) | — |
+| [0022](0022-askvibe-default-mode-is-global-only.md) | `askVibe.defaultMode` may only be tightened by the project config (extends ADR-0020/0021) | Accepted (2026-12-07) | — |
 
 ## Template
 
