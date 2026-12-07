@@ -28,9 +28,15 @@ tokens for one command.
 
 ## Open decisions
 
-- The section is rendered at rebuild only. A tool set that changes without a
-  system-prompt change keeps the old section until the next rebuild.
+- Resolved in the review round (ADR-0023): the section is rendered at rebuild,
+  and a change of the served tool set (`toolSetDigest`) now triggers a rebuild,
+  so the section never goes stale on the delta path.
 
 ## Verified against
 
 Vibe 3.2.0, Pi 1.7.0, base `2b13a0a`.
+
+Not checked: the installed vibe-acp is 3.1.4, so the prompt effect (token counts,
+first-call behaviour) was not re-measured here; the numbers in the commit message are
+the PR author's live runs on 3.2.0. `spikes/catch-up-paid.ts` still builds its prompts
+without the guide by design (throw-away spike, not shipped, replays the pre-guide prompt).

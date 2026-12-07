@@ -105,7 +105,7 @@ import {
   renderTranscript,
 } from './transcript.ts';
 import { sessionMcpServerName, type BridgeMcpServer } from './vibe-protocol.ts';
-import { renderToolGuide } from './tool-guide.ts';
+import { renderToolGuide, toolSetDigest } from './tool-guide.ts';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -553,6 +553,7 @@ export class MistralProvider {
       messages: context.messages,
       modelAlias,
       systemPrompt,
+      toolsDigest: toolSetDigest(tools),
     });
     void this.runTurn({
       model,
@@ -788,6 +789,7 @@ export class MistralProvider {
     // model delta/continue instead of rebuilding on every call (ADR-0007)
     state.modelAlias = modelAlias;
     state.systemPromptDigest = hashText(systemPrompt);
+    state.toolsDigest = toolSetDigest(tools);
     let prompt: AcpPrompt;
     try {
       prompt = session.prompt(promptText);

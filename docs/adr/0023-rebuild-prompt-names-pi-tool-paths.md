@@ -42,3 +42,10 @@ preamble, transcript. The preamble points at the guide.
   builtin calls.
 - Negative: a few hundred prompt tokens per rebuild; the guide must change if
   Vibe renames the programmatic path.
+
+### Review-round amendments (2026-12-07, still Proposed)
+
+- A change of the served Pi tool set triggers a rebuild (`toolSetDigest` in `decideFlow`), so the guide cannot go stale on the delta path.
+- Tool names and property keys come from extensions and servers. A tool whose name or property keys cannot be written inside a code span is not listed; the guide says how many were left out. Bracket access is used for function names that are not identifiers.
+- Enum and const literals escape backticks (`\u0060`); required arguments of the example carry placeholder values.
+- A session without tools still gets the section ("This session serves no Pi tools."), so the history preamble's pointer stays valid.
