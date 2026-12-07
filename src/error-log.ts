@@ -67,7 +67,8 @@ export type ErrorCategory =
   | 'provider-name-collision'
   | 'provider-no-tools'
   | 'config-unknown-key'
-  | 'config-project-key-ignored';
+  | 'config-project-key-ignored'
+  | 'usage-implausible';
 
 export interface ErrorEvent {
   severity: ErrorSeverity;
