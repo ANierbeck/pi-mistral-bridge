@@ -405,12 +405,16 @@ export const USAGE_UPDATE_COST = 'cost';
 /**
  * `usage_update._meta` token counters (`agent.py:1768-1800`):
  * promptTokens, completionTokens, cachedTokens (cached read tokens, 3.0.1+),
- * totalTokens, steps. These counters are CUMULATIVE per ACP session (3.1.4:
- * they grow by one full context per model call and restart at `session/new`),
- * and `promptTokens` INCLUDES `cachedTokens`; the bridge reports the delta of
- * consecutive snapshots as one step's usage (src/acp-client.ts `stepUsage`).
- * `usage_update.size` (same notification, no `_meta`) is
- * the active model's context window (ADR-0005 capability source).
+ * totalTokens, steps, lastTurnTotalTokens (3.2.0+). These counters are
+ * CUMULATIVE per ACP session (3.1.4: they grow by one full context per model
+ * call and restart at `session/new`), and `promptTokens` INCLUDES
+ * `cachedTokens`; the bridge reports the delta of consecutive snapshots as one
+ * step's spend (src/acp-client.ts `stepUsage`). `totalTokens` is Vibe's
+ * `session_total_llm_tokens`, a session counter that climbs past the window on
+ * its own: the context reading is `usage_update.used` (ACP: "tokens currently
+ * in context") or, repeated in `_meta`, `lastTurnTotalTokens` (ADR-0026).
+ * `usage_update.size` (same notification, no `_meta`) is the active model's
+ * context window (ADR-0005 capability source).
  */
 export const USAGE_UPDATE_META = Object.freeze({
   promptTokens: 'promptTokens',
@@ -418,6 +422,7 @@ export const USAGE_UPDATE_META = Object.freeze({
   cachedTokens: 'cachedTokens',
   totalTokens: 'totalTokens',
   steps: 'steps',
+  lastTurnTotalTokens: 'lastTurnTotalTokens',
 } as const);
 
 /**

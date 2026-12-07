@@ -507,7 +507,7 @@ describe('prompt: streaming, event mapping, result', () => {
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
-        totalTokens: 105,
+        totalTokens: 100,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       expect(usage.contextSize).toBe(200_000);
@@ -518,7 +518,7 @@ describe('prompt: streaming, event mapping, result', () => {
       expect(result.usage.input).toBe(75);
       expect(result.usage.output).toBe(20);
       expect(result.usage.cacheRead).toBe(5);
-      expect(result.usage.totalTokens).toBe(105);
+      expect(result.usage.totalTokens).toBe(100);
       expect(result.usage.cost).toEqual({
         input: 0,
         output: 0,
@@ -1973,6 +1973,138 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);
+    }
+  });
+});
+
+describe('usage: totalTokens is the context reading (ADR-0026)', () => {
+  /** A usage_update with cumulative counters, the context reading `used` and optional `lastTurnTotalTokens`. */
+  const update = (
+    prompt: number,
+    completion: number,
+    cached: number,
+    used: number,
+    lastTurn?: number
+  ): acp.SessionUpdate => ({
+    sessionUpdate: 'usage_update',
+    used,
+    size: 400_000,
+    _meta: {
+      promptTokens: prompt,
+      completionTokens: completion,
+      cachedTokens: cached,
+      totalTokens: prompt + completion,
+      steps: 1,
+      ...(lastTurn !== undefined ? { lastTurnTotalTokens: lastTurn } : {}),
+    },
+  });
+
+  const script =
+    (updates: acp.SessionUpdate[], response?: Record<string, number>): PromptScript =>
+    async (params, agent) => {
+      for (const u of updates) await sendUpdate(agent, params.sessionId, u);
+      return {
+        stopReason: 'end_turn',
+        ...(response ? { [PROMPT_RESPONSE_USAGE]: response } : {}),
+      };
+    };
+
+  const usagesOf = (events: any[]): any[] =>
+    events.filter((e) => e.type === 'usage').map((e) => e.usage);
+
+  it('reports usage_update.used as totalTokens, not the delta of the session counter', async () => {
+    // the second update covers two model calls: the counter moved by 79_879,
+    // while the context holds 40_000
+    const h = makePool({
+      promptScript: script([
+        update(37_535, 1_125, 30_000, 38_660),
+        update(115_695, 2_844, 98_000, 40_000),
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events, result } = await collect(session.prompt('go'));
+      expect(usagesOf(events).map((u) => u.totalTokens)).toEqual([38_660, 40_000]);
+      expect(result.usage.totalTokens).toBe(40_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('caps input + cacheRead at the reading, cached part first, so a multi-call interval cannot read as an overflow', async () => {
+    const h = makePool({
+      promptScript: script([
+        update(37_535, 1_125, 30_000, 38_660),
+        update(115_695, 2_844, 98_000, 40_000), // spend: prompt 78_160, cached 68_000
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events } = await collect(session.prompt('go'));
+      const [first, second] = usagesOf(events);
+      // one call: its prompt is part of the reading, not capped
+      expect([first.input, first.cacheRead]).toEqual([7_535, 30_000]);
+      expect(second.input + second.cacheRead).toBeLessThanOrEqual(40_000);
+      expect([second.input, second.cacheRead, second.output]).toEqual([0, 40_000, 1_719]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('takes _meta.lastTurnTotalTokens as the reading when used is 0', async () => {
+    const h = makePool({ promptScript: script([update(37_535, 1_125, 30_000, 0, 41_000)]) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events } = await collect(session.prompt('go'));
+      expect(usagesOf(events)[0].totalTokens).toBe(41_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('keeps the counter delta as totalTokens when Vibe sent no reading at all', async () => {
+    const h = makePool({ promptScript: script([update(37_535, 1_125, 30_000, 0)]) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events } = await collect(session.prompt('go'));
+      expect(usagesOf(events)[0].totalTokens).toBe(38_660);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('a prompt that streams no usage_update reports the last reading, with its prompt side capped', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) {
+          await sendUpdate(agent, params.sessionId, update(37_535, 1_125, 30_000, 38_660));
+          return { stopReason: 'end_turn' };
+        }
+        // prompt 2: no update; the cumulative response moved on by several calls
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]: {
+            totalTokens: 118_000,
+            inputTokens: 115_000,
+            outputTokens: 3_000,
+            cachedReadTokens: 90_000,
+          },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      const second = await collect(session.prompt('again'));
+      expect(second.result.usage.totalTokens).toBe(38_660);
+      expect(second.result.usage.input + second.result.usage.cacheRead).toBeLessThanOrEqual(38_660);
+    } finally {
+      await h.pool.dispose();
     }
   });
 });

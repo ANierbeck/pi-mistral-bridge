@@ -1,6 +1,6 @@
 # Plan: `usage.totalTokens` carries the context reading (partial merge of PR #28)
 
-- **Status**: approved 2026-12-07 (owner decision in session: take over the parts
+- **Status**: in progress (implemented, PR open) — approved 2026-12-07 (owner decision in session: take over the parts
   of external PR #28 that are missing on `main`, then close #28 as partially
   merged with a documentation comment)
 - **Problem**: after PR #45/#46, `main` reports per-step *deltas* of Vibe's
@@ -16,8 +16,8 @@
   `mapUsageUpdate` already maps `contextUsed: update.used`; use it (fallback
   `_meta.lastTurnTotalTokens` on 3.2.0+) as the step's `totalTokens` when
   positive, cap the prompt spend at the reading; the prompt-response path
-  (no `usage_update` seen) uses the last reading likewise. New ADR-0023
-  (renumbered from PR #28's ADR-0014 — 0014 is taken on `main`), CHANGELOG
+  (no `usage_update` seen) uses the last reading likewise. New ADR-0026
+  (renumbered from PR #28's ADR-0014; 0014 and 0023–0025 are taken on `main`), CHANGELOG
   entry, red-first tests (§4). After this PR merges, close PR #28 with a
   comment documenting what was taken over and what stays open.
 - **Open decisions**: none blocking. `lastTurnTotalTokens` is inert on the
@@ -43,7 +43,7 @@
    `USAGE_UPDATE_META`, update the comment block), `src/acp-client.ts`
    (`mapUsageUpdate` reading fallback, `stepUsage` signature + reading/cap
    logic, usage_update handler, prompt-response path).
-3. Docs: new `docs/adr/0023-usage-total-tokens-is-the-context-reading.md`
+3. Docs: new `docs/adr/0026-usage-total-tokens-is-the-context-reading.md`
    (Proposed; content adapted from PR #28's ADR-0014, citing PR #28 as the
    source of the partial merge), index entry in `docs/adr/README.md`,
    CHANGELOG 0.3.0 entry. All in English (§3).
