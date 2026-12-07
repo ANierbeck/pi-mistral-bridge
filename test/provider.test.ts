@@ -36,7 +36,7 @@ import {
   type McpBridge,
 } from '../src/mcp-bridge.ts';
 import { MistralProvider } from '../src/provider.ts';
-import { HISTORY_PREAMBLE, renderTranscript } from '../src/transcript.ts';
+import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
 import {
   PROMPT_RESPONSE_USAGE,
   TOOL_CALL_META_TOOL_NAME,
@@ -494,11 +494,14 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       const text1 = h.prompts()[0].params.prompt[0].text as string;
       // (a) the rebuild prompt carries the history preamble
       expect(text1).toContain(HISTORY_PREAMBLE);
+      // the tool hint: Vibe's gated builtins always fail, use the pi__ tools
+      expect(text1).toContain(PROVIDER_TOOL_GUIDANCE);
       // (b) exactly after the system prompt and before the first [user] line
       expect(text1).toBe(
-        `${SYSTEM_PROMPT}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${SYSTEM_PROMPT}\n\n${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
-      expect(text1.indexOf(SYSTEM_PROMPT)).toBeLessThan(text1.indexOf(HISTORY_PREAMBLE));
+      expect(text1.indexOf(SYSTEM_PROMPT)).toBeLessThan(text1.indexOf(PROVIDER_TOOL_GUIDANCE));
+      expect(text1.indexOf(PROVIDER_TOOL_GUIDANCE)).toBeLessThan(text1.indexOf(HISTORY_PREAMBLE));
       expect(text1.indexOf(HISTORY_PREAMBLE)).toBeLessThan(text1.indexOf('[user]\n'));
       // the transcript itself carries the delimited past-tool records — and
       // never the old `[tool pi__…]` shape the model imitated as text in a
@@ -523,12 +526,13 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       const text2 = h.prompts()[1].params.prompt[0].text as string;
       expect(text2).toBe('more');
       expect(text2).not.toContain(HISTORY_PREAMBLE);
+      expect(text2).not.toContain(PROVIDER_TOOL_GUIDANCE);
     } finally {
       await h.provider.dispose();
     }
   });
 
-  it('rebuild with an EMPTY system prompt sends exactly HISTORY_PREAMBLE + transcript (preamble first, no leading blank lines)', async () => {
+  it('rebuild with an EMPTY system prompt sends exactly tool guidance + HISTORY_PREAMBLE + transcript (guidance first, no leading blank lines)', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
     try {
       const messages: Message[] = [
@@ -552,9 +556,11 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(first.message.stopReason).toBe('stop');
       expect(h.prompts()).toHaveLength(1);
       const text1 = h.prompts()[0].params.prompt[0].text as string;
-      // exactly the preamble + transcript: no system prompt, no leading "\n\n"
-      expect(text1).toBe(`${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`);
-      expect(text1.startsWith(HISTORY_PREAMBLE)).toBe(true);
+      // exactly guidance + preamble + transcript: no system prompt, no leading "\n\n"
+      expect(text1).toBe(
+        `${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+      );
+      expect(text1.startsWith(PROVIDER_TOOL_GUIDANCE)).toBe(true);
       expect(text1).not.toContain(SYSTEM_PROMPT);
     } finally {
       await h.provider.dispose();
