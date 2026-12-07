@@ -1352,7 +1352,10 @@ export interface VibeProcessPoolOptions {
 }
 
 interface PoolEntry {
+  /** The pool key (see {@link poolKey}). */
   alias: string;
+  /** The model alias, or {@link DEFAULT_MODEL_POOL_KEY}: one child per base (ADR-0024). */
+  base: string;
   process: VibeAcpProcess;
   idleTimer: NodeJS.Timeout;
 }
@@ -1373,6 +1376,15 @@ function sanitizeFileBase(alias: string): string {
  * `processIdleTimeoutMs` idle, killed on dispose. A crashed entry is dropped
  * so the next `get` respawns.
  */
+/**
+ * The pool key of one child: the alias alone, or a JSON pair when a thinking
+ * level is fixed for the process (ADR-0024). The pair cannot collide with an
+ * alias that happens to contain the level's text.
+ */
+export function poolKey(base: string, thinking: ThinkingOverride | undefined): string {
+  return thinking ? JSON.stringify([base, thinking.level]) : base;
+}
+
 export class VibeProcessPool {
   private readonly entries = new Map<string, PoolEntry>();
   /** In-flight spawns by alias: concurrent `get`s share one spawn (no racing `entries.set`). */
@@ -1401,8 +1413,12 @@ export class VibeProcessPool {
   async get(modelAlias: string | undefined, thinking?: ThinkingOverride): Promise<VibeAcpProcess> {
     // the thinking level is fixed per process (ADR-0024), so it is part of the key
     const base = modelAlias ?? DEFAULT_MODEL_POOL_KEY;
-    const key = thinking ? `${base}@thinking=${thinking.level}` : base;
+    const key = poolKey(base, thinking);
     if (this.disposed) throw new AcpClientError('protocol', 'VibeProcessPool is disposed');
+    // one child per model alias: a different thinking level replaces the child (ADR-0024)
+    for (const [otherKey, other] of this.entries) {
+      if (otherKey !== key && other.base === base) this.retire(otherKey);
+    }
     const existing = this.entries.get(key);
     if (existing) {
       if (existing.process.alive) {
@@ -1425,6 +1441,7 @@ export class VibeProcessPool {
     if (this.entries.get(key)?.process === proc) return proc; // a concurrent get already registered it
     const entry: PoolEntry = {
       alias: key,
+      base: modelAlias ?? DEFAULT_MODEL_POOL_KEY,
       process: proc,
       idleTimer: setTimeout(() => this.reap(key), this.options.processIdleTimeoutMs),
     };
@@ -1479,6 +1496,16 @@ export class VibeProcessPool {
     }
     this.drop(alias);
     void entry.process.terminate('idle-reaper').catch(() => {
+      // already dead
+    });
+  }
+
+  /** Stops and drops a pooled child that a newer thinking level of the same alias replaces. */
+  private retire(key: string): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.drop(key);
+    void entry.process.terminate('thinking level replaced').catch(() => {
       // already dead
     });
   }

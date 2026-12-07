@@ -23,6 +23,7 @@ import {
   QUOTA_ERROR_PREFIX,
   VibeAcpProcess,
   VibeProcessPool,
+  poolKey,
   bridgeToolRequestName,
   classifyAcpError,
   debugLogFileName,
@@ -2114,6 +2115,33 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       expect(implausible).toHaveLength(1);
       expect(implausible[0]?.severity).toBe('warning');
       expect(implausible[0]?.message).not.toMatch(/\d/);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+describe('VibeProcessPool thinking keys (ADR-0024)', () => {
+  it('keys a fixed thinking level so no alias string can collide with it', () => {
+    expect(poolKey('devstral-small', undefined)).toBe('devstral-small');
+    expect(poolKey('a@thinking=high', undefined)).not.toBe(
+      poolKey('a', { apiId: 'api-a', level: 'high' })
+    );
+  });
+
+  it('stops the child of an alias when its thinking level changes: one child per alias', async () => {
+    const h = makePool();
+    try {
+      const first = await h.pool.get('devstral-small');
+      const second = await h.pool.get('devstral-small', {
+        apiId: 'devstral-small-latest',
+        level: 'high',
+      });
+      expect(second).not.toBe(first);
+      await tick();
+      await tick();
+      expect(first.alive).toBe(false);
+      expect(second.alive).toBe(true);
     } finally {
       await h.pool.dispose();
     }

@@ -708,3 +708,28 @@ describe('ModelCatalog thinking levels from the model option (ADR-0024)', () => 
     }
   });
 });
+
+describe('thinking_levels: explicit empty list (ADR-0024)', () => {
+  it('keeps an explicit empty thinking_levels list, so the static reasoning fallback does not apply', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [
+        {
+          value: 'alias-one',
+          name: 'Model One',
+          description: 'api-id-one',
+          _meta: { thinking_levels: [] },
+        },
+      ],
+    });
+    const { catalog } = makeCatalog(fake, {
+      builtinModels: () => [{ id: 'api-id-one', reasoning: true, contextWindow: 200_000 }],
+    });
+    try {
+      const models = await catalog.discover();
+      expect(models[0]).toMatchObject({ id: 'api-id-one', reasoning: false });
+      expect(models[0].thinkingLevelMap).toBeUndefined();
+    } finally {
+      catalog.dispose();
+    }
+  });
+});

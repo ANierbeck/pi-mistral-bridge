@@ -112,14 +112,18 @@ export function thinkingLevelMapFor(
   ) as Record<PiThinkingLevel, string | null>;
 }
 
-/** The thinking levels on one model option's `_meta`, if it carries a list of strings. */
+/**
+ * The thinking levels on one model option's `_meta`, if it carries a list of
+ * strings. An explicit empty list is kept: it says the model has no levels, so
+ * the static reasoning fallback does not apply (ADR-0024).
+ */
 function thinkingLevelsFromOption(option: acp.SessionConfigSelectOption): string[] | undefined {
   const meta = (option as unknown as Record<string, unknown>)._meta;
   if (!isPlainObject(meta)) return undefined;
   const levels = meta[MODEL_OPTION_META_THINKING_LEVELS];
   if (!Array.isArray(levels)) return undefined;
   const strings = levels.filter((level): level is string => typeof level === 'string');
-  return strings.length > 0 ? strings : undefined;
+  return strings;
 }
 
 /** Capability metadata of one model; every field optional, merged by precedence. */
