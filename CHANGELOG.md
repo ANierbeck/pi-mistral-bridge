@@ -174,6 +174,13 @@ Semantic Versioning.
 - The doctor says "not run" instead of "still running" when a provider-name
   collision left no catalog.
 
+- Provider-mode `usage.totalTokens` is the context reading (`usage_update.used`,
+  or `_meta.lastTurnTotalTokens` on Vibe 3.2.0+) instead of the counter change, so
+  Pi's compaction and footer follow the real context (ADR-0026, from PR #28).
+  `input + cacheRead` is capped at the reading, and a prompt without a
+  `usage_update` reports the last reading. Without any reading the previous
+  per-step value stays.
+
 ### Added
 
 - New error category `provider-no-tools`: a turn that arrives with

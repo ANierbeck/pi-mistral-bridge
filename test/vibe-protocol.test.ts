@@ -209,6 +209,7 @@ describe('Vibe-specific ACP _meta / extension surfaces (pinned literals)', () =>
       cachedTokens: 'cachedTokens',
       totalTokens: 'totalTokens',
       steps: 'steps',
+      lastTurnTotalTokens: 'lastTurnTotalTokens',
     });
   });
 

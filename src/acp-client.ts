@@ -303,6 +303,8 @@ function mapUsageUpdate(update: acp.UsageUpdate): {
   usage: Usage;
   /** False when the update carries no token counters (`_meta.promptTokens`): it must not move the baseline. */
   hasCounters: boolean;
+  /** Tokens in context now (ADR-0026): `used`, else `_meta.lastTurnTotalTokens`, else 0 (unknown). */
+  reading: number;
   contextSize: number;
   contextUsed: number;
 } {
@@ -315,9 +317,21 @@ function mapUsageUpdate(update: acp.UsageUpdate): {
       num(meta[USAGE_UPDATE_META.cachedTokens]),
       num(meta[USAGE_UPDATE_META.totalTokens])
     ),
+    reading: contextReading(update.used, meta),
     contextSize: update.size,
     contextUsed: update.used,
   };
+}
+
+/**
+ * Tokens currently in context (ADR-0026): ACP's `used`; `_meta.lastTurnTotalTokens`
+ * (Vibe 3.2.0+) repeats it and covers a `0` that Vibe sends before it has
+ * measured a call. 0 means unknown. Never the session counter `_meta.totalTokens`.
+ */
+function contextReading(used: unknown, meta: Record<string, unknown>): number {
+  if (num(used) > 0) return num(used);
+  const lastTurn = num(meta[USAGE_UPDATE_META.lastTurnTotalTokens]);
+  return lastTurn > 0 ? lastTurn : 0;
 }
 
 // ------------------------------------------------------------- event mapping
@@ -600,6 +614,8 @@ export class AcpSession {
    */
   private usageBaseline: Usage = toUsage(0, 0, 0, 0);
   private lastStepUsage: Usage | null = null;
+  /** The last context reading Vibe sent, kept across prompts (ADR-0026); 0 = none seen yet. */
+  private lastReading = 0;
   /** True once a usage_update of the ACTIVE prompt was mapped (the response usage is then ignored). */
   private stepSeenInPrompt = false;
   private usageWarned = false;
@@ -696,7 +712,7 @@ export class AcpSession {
       const usage =
         this.stepSeenInPrompt && this.lastStepUsage
           ? this.lastStepUsage
-          : this.stepUsage(mapWireUsage(rawUsage, null), undefined);
+          : this.stepUsage(mapWireUsage(rawUsage, null), undefined, this.lastReading);
       prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
@@ -819,7 +835,7 @@ export class AcpSession {
    * taken as it is. One content-free warning when a step is larger than the
    * context window the same update reports (counter semantics changed).
    */
-  private stepUsage(cumulative: Usage, contextSize: number | undefined): Usage {
+  private stepUsage(cumulative: Usage, contextSize: number | undefined, reading: number): Usage {
     const base = this.usageBaseline;
     const reset =
       cumulative.input < base.input ||
@@ -835,7 +851,20 @@ export class AcpSession {
     if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
       return this.repeatLastStep();
     }
-    const step = toUsage(Math.max(0, prompt - cached), completion, cached, total);
+    // ADR-0026: Pi reads `totalTokens` as the context size and `input + cacheRead`
+    // as the size of one request. The reading replaces the counter delta, and an
+    // interval that covers several calls is capped at it (cached part first).
+    // Without any reading the delta stays, as before.
+    if (reading > 0) this.lastReading = reading;
+    const cap = this.lastReading > 0 ? this.lastReading : Number.POSITIVE_INFINITY;
+    const cacheRead = Math.min(cached, cap);
+    const input = Math.max(0, Math.min(prompt, cap) - cacheRead);
+    const step = toUsage(
+      input,
+      completion,
+      cacheRead,
+      this.lastReading > 0 ? this.lastReading : total
+    );
     this.lastStepUsage = step;
     this.stepSeenInPrompt = true;
     if (!this.usageWarned && contextSize !== undefined && contextSize > 0 && total > contextSize) {
@@ -923,7 +952,7 @@ export class AcpSession {
         return {
           type: 'usage',
           usage: mapped.hasCounters
-            ? this.stepUsage(mapped.usage, mapped.contextSize)
+            ? this.stepUsage(mapped.usage, mapped.contextSize, mapped.reading)
             : this.repeatLastStep(),
           contextSize: mapped.contextSize,
           contextUsed: mapped.contextUsed,
