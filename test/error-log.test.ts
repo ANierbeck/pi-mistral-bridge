@@ -20,6 +20,7 @@ import {
   errorLogFileName,
   errorNameOf,
   appendLogLine,
+  sanitiseMessage,
 } from '../src/error-log.ts';
 import { MistralProvider } from '../src/provider.ts';
 
@@ -319,5 +320,18 @@ describe.skipIf(process.platform === 'win32')('error log file permissions (F6)',
     } finally {
       process.umask(previousUmask);
     }
+  });
+});
+
+describe('release review: stored error messages are redacted (ADR-0013, ADR-0025)', () => {
+  it('redacts an environment-style credential assignment before it is stored', () => {
+    const stored = sanitiseMessage('config MISTRAL_API_KEY=abc123secretvalue rejected');
+    expect(stored).not.toContain('abc123secretvalue');
+    expect(stored).toContain('<redacted>');
+  });
+
+  it('redacts a quoted JSON credential value before it is stored', () => {
+    const stored = sanitiseMessage('reply {"api_key": "abc123secretvalue"}');
+    expect(stored).not.toContain('abc123secretvalue');
   });
 });

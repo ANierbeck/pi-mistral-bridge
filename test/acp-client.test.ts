@@ -22,6 +22,7 @@ import {
   AcpDebugLog,
   QUOTA_ERROR_PREFIX,
   VibeAcpProcess,
+  killLiveChildren,
   VibeProcessPool,
   poolKey,
   bridgeToolRequestName,
@@ -2371,5 +2372,67 @@ describe('VibeProcessPool thinking keys (ADR-0024)', () => {
     } finally {
       await h.pool.dispose();
     }
+  });
+});
+
+describe('release review: child lifecycle never leaves a vibe-acp running (AGENTS.md §15)', () => {
+  it('a child error after startup kills the child, not only marks the process dead', async () => {
+    const fake = makeFakeSpawn();
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-child-error-'));
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'child-error',
+    });
+    fake.children[0].emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    expect(fake.children[0].killedWith).toContain('SIGKILL');
+    await proc.terminate('test done');
+  });
+
+  it('killLiveChildren SIGKILLs a child that was marked dead but is still running', async () => {
+    const fake = makeFakeSpawn();
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-live-children-'));
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'live-children',
+    });
+    const child = fake.children[0];
+    // a child that ignores SIGTERM: the watchdog marks the process dead, but it lives on
+    child.kill = (signal = 'SIGTERM'): boolean => {
+      child.killedWith.push(signal);
+      return true;
+    };
+    proc.killNow();
+    killLiveChildren();
+    expect(child.killedWith).toEqual(['SIGTERM', 'SIGKILL']);
+  });
+
+  it('the abort hook is dropped when the child exits, so a long-lived signal keeps no listener', async () => {
+    const fake = makeFakeSpawn();
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-abort-listener-'));
+    const abort = new AbortController();
+    const removeSpy = vi.spyOn(abort.signal, 'removeEventListener');
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'abort-listener',
+      signal: abort.signal,
+    });
+    expect(removeSpy).not.toHaveBeenCalledWith('abort', expect.any(Function));
+    await proc.terminate('test done');
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 });

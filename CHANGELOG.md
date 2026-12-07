@@ -35,6 +35,22 @@ Semantic Versioning.
 
 ### Fixed
 
+- A vibe-acp child that reports an `error` event after startup (for example
+  EPIPE) is killed, not only marked dead: a child that keeps running used to
+  outlive its dropped pool entry. The process-exit hook now SIGKILLs every
+  child that has not exited, including one the watchdog already marked dead
+  (AGENTS.md §15).
+- The abort hook of a vibe-acp child is removed when the child exits, so a
+  long-lived signal does not keep a listener per process. An abort while the
+  child lives still kills it (discovery timeouts).
+- An unauthorized MCP request is answered with `connection: close`: its body is
+  never read, and the socket is no longer kept open until Node's request timeout.
+- A later listener error on a bridge scope is logged (`listener_error`) instead
+  of an unhandled `error` event.
+- Stored error messages are redacted before they are written or truncated; the
+  redaction also covers env-style names (`MISTRAL_API_KEY=…`) and quoted JSON
+  credential values. A pre-existing log file is tightened before its first write.
+
 - A mid-session change of the Pi tool set (e.g. an extension swapping Pi's tool list,
   issue #40) is recorded as a content-free `provider-tool-set-changed` warning in
   `errors-<pid>.jsonl` (ADR-0027). The rebuild itself came with ADR-0023; regression

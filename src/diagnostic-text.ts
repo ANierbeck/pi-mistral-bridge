@@ -23,8 +23,9 @@ export function safeDiagnosticText(text: string): string {
     clean
       .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>')
       // `token=…`, `api_key: …`, `password=…`; `Bearer` values were handled above
+      // a prefix such as `MISTRAL_` or a quote around the name does not hide it
       .replace(
-        /\b(api[_-]?key|access[_-]?token|token|secret|password|authorization)(\s*[=:]\s*)(?!<redacted>)(?!Bearer\s)\S+/gi,
+        /([A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?token|token|secret|password|authorization))(["']?\s*[=:]\s*)(?!<redacted>)(?!Bearer\s)\S+/gi,
         '$1$2<redacted>'
       )
       // provider-style secret keys (e.g. `sk-…`)
