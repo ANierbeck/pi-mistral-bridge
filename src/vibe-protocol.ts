@@ -196,14 +196,20 @@ export function sessionMcpServerName(family: string, label: number): string {
  * (fnmatch: a digit after the family underscore). The underscore is
  * deliberate: Vibe normalizes server names in display names, and only an
  * underscore survives that unchanged (see {@link sessionMcpServerName}).
- * Only the bridge's own `pi__` tools match (ADR-0006). Known, accepted
+ * Only `pi__` tools of such servers match (ADR-0006). Known, accepted
  * overlap: a USER-configured Vibe MCP server literally named like a session
- * server (e.g. `pi_1` with a `pi__`-prefixed tool) would match the glob too.
- * Not exploitable: a permission request is allowed only for a toolCallId that
- * maps to one of THIS session's bridge tools (`buildBridgeToolMetaPrefix`,
- * name-exact), every other request is rejected and logged (ADR-0006,
- * AGENTS.md §15); see docs/research/2026-12-06-two-concurrent-sessions-spike.md
- * ("Glob overlap with user-configured servers"). The
+ * server (e.g. `pi_1` with a `pi__`-prefixed tool) matches the glob too.
+ * What holds: a permission request is answered `allow_once` only when its
+ * toolCallId maps to a tool whose server name is exactly THIS session's
+ * (`buildBridgeToolMetaPrefix`); a request for any other server name is
+ * rejected and logged (ADR-0006, AGENTS.md §15), so a differently named
+ * user server never gets `allow_once`. What does NOT hold: a user server
+ * named EXACTLY like a live session's server (e.g. `pi_1` while that session
+ * has label 1) is indistinguishable from the bridge's own tools by name and
+ * WOULD receive `allow_once` for that session. This is a name clash inside
+ * Vibe itself (per-name state, ADR-0019), not a regression; see
+ * docs/research/2026-12-06-two-concurrent-sessions-spike.md ("Glob overlap
+ * with user-configured servers"). The
  * {@link PROVIDER_ENABLED_BUILTIN_TOOLS} follow by plain name:
  * `["<family>_[0-9]*_pi__*", "read_file"]` (ADR-0011).
  */

@@ -2125,6 +2125,65 @@ describe('MistralProvider: resource creation overlapped by openSession() (S5)', 
   );
 });
 
+describe('MistralProvider: resource creation check-and-assign is atomic (C1)', () => {
+  // The stale check and the field assignments in createResources must have no
+  // await between them. openSession() is fired a few microtasks after
+  // closeDefaultScope() settles, which lands in a gap if one exists; the exact
+  // tick depends on the implementation, so every hop count is tried.
+  it.each([0, 1, 2, 3, 4])(
+    'openSession() %i microtask(s) after closeDefaultScope() never leaves a stale bridge or pool installed',
+    async (hops) => {
+      const fake = makeFakeSpawn({ promptScript: textTurnScript });
+      let firstClosed = false;
+      const created: McpBridge[] = [];
+      let provider!: MistralProvider;
+      provider = new MistralProvider({
+        config: CONFIG,
+        cwd: CWD,
+        aliasByApiId: ALIAS_BY_API_ID,
+        spawnChild: fake.spawnChild,
+        onAnomaly: () => {},
+        logDir: LOG_DIR,
+        createBridge: async (options: CreateMcpBridgeOptions) => {
+          const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+          bridges.push(bridge);
+          created.push(bridge);
+          if (created.length === 1) {
+            const originalCloseDefaultScope = bridge.closeDefaultScope.bind(bridge);
+            bridge.closeDefaultScope = async () => {
+              await originalCloseDefaultScope();
+              let chain: Promise<void> = Promise.resolve();
+              for (let i = 0; i < hops; i += 1) chain = chain.then(() => undefined);
+              void chain.then(() => {
+                void provider.openSession();
+              });
+            };
+            const originalClose = bridge.close.bind(bridge);
+            bridge.close = async () => {
+              firstClosed = true;
+              await originalClose();
+            };
+          }
+          return bridge;
+        },
+      });
+      const state = provider as unknown as { bridge: unknown; pool: unknown };
+      try {
+        const first = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+        await collectStream(first); // settles either way (stale failure or served turn)
+        await sleep(20); // let the background openSession() teardown finish
+        // the reset must win: either the first creation was stale (nothing installed)
+        // or its resources were installed and then disposed by the reset
+        expect(state.bridge).toBeNull();
+        expect(state.pool).toBeNull();
+        expect(firstClosed).toBe(true);
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
+});
+
 describe('MistralProvider: default scope listener (F8)', () => {
   it('closes the idle default scope listener in provider mode, while the session scope serves', async () => {
     const h = makeProvider({ promptScript: textTurnScript });

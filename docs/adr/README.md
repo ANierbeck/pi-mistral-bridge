@@ -31,10 +31,11 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0015](0015-normalized-allowlist-matching-and-deny-list-hardening.md) | Normalized matching and deny-list hardening for the provider read allowlist (amends ADR-0014) | Accepted | Partially amended by [0016](0016-read-allowlist-limited-to-read-file-builtin.md) (the "any `kind === read` tool" limitation is removed); partially amended by [0017](0017-case-insensitive-deny-matching.md) (denied prefixes compared case-insensitively) |
 | [0016](0016-read-allowlist-limited-to-read-file-builtin.md) | Provider read allowlist limited to the `read_file` builtin (amends ADR-0014, narrows ADR-0015) | Accepted | — |
 | [0017](0017-case-insensitive-deny-matching.md) | Case-insensitive deny matching for the provider read allowlist (amends ADR-0015) | Accepted | — |
-| [0018](0018-per-session-mcp-tool-scope.md) | Per-ACP-session MCP tool scope (amends ADR-0002 state model; removes the env-passed `VIBE_MCP_SERVERS` entry documented by ADR-0007) | Accepted (2026-12-06) | Partially amended by [0019](0019-unique-mcp-server-name-per-acp-session.md) (`session/new` carries a per-session MCP server name) |
+| [0018](0018-per-session-mcp-tool-scope.md) | Per-ACP-session MCP tool scope (amends ADR-0002 state model; removes the env-passed `VIBE_MCP_SERVERS` entry documented by ADR-0007) | Accepted (2026-12-06) | Partially amended by [0019](0019-unique-mcp-server-name-per-acp-session.md) (`session/new` carries a per-session MCP server name); note: ADR-0018 lists two concurrent sessions as unverified, they were verified by run 7, see [0019](0019-unique-mcp-server-name-per-acp-session.md) |
 | [0019](0019-unique-mcp-server-name-per-acp-session.md) | Unique MCP server name per ACP session (amends ADR-0007 and ADR-0018) | Accepted (2026-12-06) | — |
 | [0020](0020-project-config-cannot-set-sensitive-keys.md) | Project config cannot set security-sensitive keys | Accepted (2026-12-06) | Partially amended by [0021](0021-debug-is-a-global-only-config-key.md) (`debug` is global-only) |
 | [0021](0021-debug-is-a-global-only-config-key.md) | `debug` is a global-only config key (extends ADR-0020) | Accepted (2026-12-07) | — |
+| [0022](0022-askvibe-default-mode-is-global-only.md) | `askVibe.defaultMode` may only be tightened by the project config (extends ADR-0020/0021) | Proposed (2026-12-07) | — |
 
 ## Template
 
