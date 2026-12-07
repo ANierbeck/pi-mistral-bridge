@@ -499,8 +499,10 @@ describe('prompt: streaming, event mapping, result', () => {
         content: [{ type: 'text', text: 'hi' }],
       });
       // usage_update: tokens incl. cached, cost forced to 0, context size/used surfaced
+      // (cumulative counters of a fresh session = the first step; `input`
+      // excludes the cached tokens that promptTokens includes)
       expect(usage.usage).toEqual({
-        input: 80,
+        input: 75,
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
@@ -512,7 +514,7 @@ describe('prompt: streaming, event mapping, result', () => {
 
       // prompt response: stopReason + usage from the unstable response field
       expect(result.stopReason).toBe('end_turn');
-      expect(result.usage.input).toBe(80);
+      expect(result.usage.input).toBe(75);
       expect(result.usage.output).toBe(20);
       expect(result.usage.cacheRead).toBe(5);
       expect(result.usage.totalTokens).toBe(105);
@@ -1876,6 +1878,244 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);
+    }
+  });
+});
+
+describe('usage: per-step values from cumulative usage_update counters', () => {
+  /** One usage_update with cumulative `_meta` counters (Vibe 3.1.4: per ACP session). */
+  const cumulative = (
+    prompt: number,
+    completion: number,
+    cached: number,
+    used: number,
+    size = 400_000
+  ): acp.SessionUpdate => ({
+    sessionUpdate: 'usage_update',
+    used,
+    size,
+    _meta: {
+      promptTokens: prompt,
+      completionTokens: completion,
+      cachedTokens: cached,
+      totalTokens: prompt + completion,
+      steps: 1,
+    },
+  });
+
+  const stepScript =
+    (updates: acp.SessionUpdate[]): PromptScript =>
+    async (params, agent) => {
+      for (const update of updates) await sendUpdate(agent, params.sessionId, update);
+      const last = (updates[updates.length - 1] as { _meta?: Record<string, number> } | undefined)
+        ?._meta;
+      return {
+        stopReason: 'end_turn',
+        // the prompt response carries the CUMULATIVE counters too
+        [PROMPT_RESPONSE_USAGE]: {
+          totalTokens: last?.totalTokens ?? 0,
+          inputTokens: last?.promptTokens ?? 0,
+          outputTokens: last?.completionTokens ?? 0,
+          cachedReadTokens: last?.cachedTokens ?? 0,
+        },
+      };
+    };
+
+  it('maps each usage_update to the usage of the last model call (input excludes cached) and keeps it for repeated updates', async () => {
+    // shaped like a real session: the context grows by ~0.5-1.5k per step while
+    // the cumulative promptTokens grow by one full context per step
+    const h = makePool({
+      promptScript: stepScript([
+        cumulative(37_535, 1_125, 30_000, 38_660),
+        cumulative(37_535, 1_125, 30_000, 38_660), // repeated, identical
+        cumulative(76_257, 1_619, 60_000, 39_216),
+        cumulative(115_695, 2_844, 98_000, 40_663),
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events, result } = await collect(session.prompt('go'));
+      const usages = events.filter((e) => e.type === 'usage').map((e) => (e as any).usage);
+      const view = (u: any) => [u.input, u.cacheRead, u.output, u.totalTokens];
+      expect(usages.map(view)).toEqual([
+        [7_535, 30_000, 1_125, 38_660],
+        [7_535, 30_000, 1_125, 38_660],
+        [8_722, 30_000, 494, 39_216],
+        [1_438, 38_000, 1_225, 40_663],
+      ]);
+      // the cumulative prompt-response counters must not overwrite the step usage
+      expect(view(result.usage)).toEqual([1_438, 38_000, 1_225, 40_663]);
+      expect(result.usage.cost.total).toBe(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('starts every ACP session from a zero baseline and treats a decreasing counter as a reset', async () => {
+    const h = makePool({
+      promptScript: stepScript([
+        cumulative(20_000, 500, 0, 20_500),
+        cumulative(900, 50, 0, 950), // counter went DOWN: reset, take as-is
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const first = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const a = await collect(first.prompt('go'));
+      expect(a.result.usage.totalTokens).toBe(950);
+      expect(a.result.usage.input).toBe(900);
+      // a fresh ACP session starts at 0 again: its first update is a full value
+      const second = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const b = await collect(second.prompt('go'));
+      expect(
+        b.events.filter((e) => e.type === 'usage').map((e) => (e as any).usage.totalTokens)
+      ).toEqual([20_500, 950]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('falls back to the prompt-response usage when no usage_update arrived', async () => {
+    const h = makePool({
+      promptScript: async () => ({
+        stopReason: 'end_turn',
+        [PROMPT_RESPONSE_USAGE]: {
+          totalTokens: 105,
+          inputTokens: 80,
+          outputTokens: 20,
+          cachedReadTokens: 5,
+        },
+      }),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect([result.usage.input, result.usage.cacheRead, result.usage.output]).toEqual([
+        75, 5, 20,
+      ]);
+      expect(result.usage.totalTokens).toBe(105);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('a prompt whose only usage_update repeats the previous snapshot keeps the last step (not the cumulative response)', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        // prompt 1: one real update; prompt 2: the very same snapshot again,
+        // while the cumulative RESPONSE counters moved on by one more call
+        await sendUpdate(agent, params.sessionId, cumulative(37_535, 1_125, 30_000, 38_660));
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]:
+            fake.promptCount === 1
+              ? {
+                  totalTokens: 38_660,
+                  inputTokens: 37_535,
+                  outputTokens: 1_125,
+                  cachedReadTokens: 30_000,
+                }
+              : {
+                  totalTokens: 77_320,
+                  inputTokens: 75_070,
+                  outputTokens: 2_250,
+                  cachedReadTokens: 60_000,
+                },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const first = await collect(session.prompt('go'));
+      const second = await collect(session.prompt('again'));
+      expect(first.result.usage.totalTokens).toBe(38_660);
+      expect(second.result.usage.totalTokens).toBe(38_660);
+      expect(second.result.usage.input).toBe(7_535);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('a usage_update without token counters does not reset the baseline', async () => {
+    const noCounters: acp.SessionUpdate = { sessionUpdate: 'usage_update', used: 1, size: 400_000 };
+    const h = makePool({
+      promptScript: stepScript([
+        cumulative(37_535, 1_125, 30_000, 38_660),
+        noCounters,
+        cumulative(76_257, 1_619, 60_000, 39_216),
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events } = await collect(session.prompt('go'));
+      const totals = events
+        .filter((e) => e.type === 'usage')
+        .map((e) => (e as any).usage.totalTokens);
+      expect(totals).toEqual([38_660, 38_660, 39_216]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('without usage_updates the cumulative response counters are differenced against the session baseline', async () => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => ({
+        stopReason: 'end_turn',
+        // cumulative per ACP session: prompt 2 = prompt 1 + one more call
+        [PROMPT_RESPONSE_USAGE]:
+          fake.promptCount === 1
+            ? { totalTokens: 105, inputTokens: 80, outputTokens: 20, cachedReadTokens: 5 }
+            : { totalTokens: 215, inputTokens: 170, outputTokens: 45, cachedReadTokens: 12 },
+      }),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      const second = await collect(session.prompt('again'));
+      expect([second.result.usage.input, second.result.usage.cacheRead]).toEqual([83, 7]);
+      expect([second.result.usage.output, second.result.usage.totalTokens]).toEqual([25, 110]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('does not warn when only the CUMULATIVE total exceeds the window but every step is small', async () => {
+    const steps = Array.from({ length: 15 }, (_, i) =>
+      cumulative(30_000 * (i + 1), 100 * (i + 1), 0, 30_000, 400_000)
+    );
+    const h = makePool({ promptScript: stepScript(steps) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.anomalyEvents.filter((e) => e.category === 'usage-implausible')).toHaveLength(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('writes one content-free warning when a step is larger than the reported context window', async () => {
+    const h = makePool({
+      promptScript: stepScript([
+        cumulative(500_000, 1_000, 0, 10_000, 400_000),
+        cumulative(1_000_000, 2_000, 0, 10_500, 400_000),
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      const implausible = h.anomalyEvents.filter((e) => e.category === 'usage-implausible');
+      expect(implausible).toHaveLength(1);
+      expect(implausible[0]?.severity).toBe('warning');
+      expect(implausible[0]?.message).not.toMatch(/\d/);
+    } finally {
+      await h.pool.dispose();
     }
   });
 });

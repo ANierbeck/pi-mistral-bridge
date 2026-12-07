@@ -295,11 +295,14 @@ function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
 
 function mapUsageUpdate(update: acp.UsageUpdate): {
   usage: Usage;
+  /** False when the update carries no token counters (`_meta.promptTokens`): it must not move the baseline. */
+  hasCounters: boolean;
   contextSize: number;
   contextUsed: number;
 } {
   const meta = isPlainObject(update._meta) ? update._meta : {};
   return {
+    hasCounters: typeof meta[USAGE_UPDATE_META.promptTokens] === 'number',
     usage: toUsage(
       num(meta[USAGE_UPDATE_META.promptTokens]),
       num(meta[USAGE_UPDATE_META.completionTokens]),
@@ -583,7 +586,17 @@ export class AcpSession {
   private readonly toolCalls = new Map<string, ToolCallInfo>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
-  private lastUsage: Usage | null = null;
+  /**
+   * `usage_update._meta` and the prompt-response `usage` are CUMULATIVE per ACP
+   * session (Vibe 3.1.4); the bridge reports the usage of the last model call
+   * (a delta against this baseline) so Pi sees the real context size instead
+   * of a sum that grows by a full context per step.
+   */
+  private usageBaseline: Usage = toUsage(0, 0, 0, 0);
+  private lastStepUsage: Usage | null = null;
+  /** True once a usage_update of the ACTIVE prompt was mapped (the response usage is then ignored). */
+  private stepSeenInPrompt = false;
+  private usageWarned = false;
   private closed = false;
 
   constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
@@ -658,6 +671,7 @@ export class AcpSession {
       typeof input === 'string' ? [{ type: 'text', text: input }] : input;
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
+    this.stepSeenInPrompt = false;
     void this.runPrompt(prompt, blocks);
     return prompt;
   }
@@ -669,10 +683,15 @@ export class AcpSession {
         prompt: blocks,
       });
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
-      prompt.finish({
-        stopReason: response.stopReason,
-        usage: mapWireUsage(rawUsage, this.lastUsage),
-      });
+      // the response counters are cumulative like the usage_updates (they grow
+      // across the prompts of one ACP session, checked in the debug logs): the
+      // last step seen on the stream wins; only a prompt without any
+      // usage_update derives its step from the response, as a delta
+      const usage =
+        this.stepSeenInPrompt && this.lastStepUsage
+          ? this.lastStepUsage
+          : this.stepUsage(mapWireUsage(rawUsage, null), undefined);
+      prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
     } finally {
@@ -755,9 +774,48 @@ export class AcpSession {
     }
     const event = this.mapUpdate(update);
     if (!event) return;
-    if (event.type === 'usage') this.lastUsage = event.usage;
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
     this.activePrompt?.push(event);
+  }
+
+  /**
+   * Usage of the last model call from a cumulative snapshot: the difference to
+   * the previous snapshot of this ACP session (`input` excludes the cached
+   * tokens that `promptTokens` includes). An unchanged snapshot (Vibe repeats
+   * updates) keeps the previous step; a decreasing counter is a reset and is
+   * taken as it is. One content-free warning when a step is larger than the
+   * context window the same update reports (counter semantics changed).
+   */
+  private stepUsage(cumulative: Usage, contextSize: number | undefined): Usage {
+    const base = this.usageBaseline;
+    const reset =
+      cumulative.input < base.input ||
+      cumulative.output < base.output ||
+      cumulative.cacheRead < base.cacheRead ||
+      cumulative.totalTokens < base.totalTokens;
+    const from = reset ? toUsage(0, 0, 0, 0) : base;
+    const prompt = cumulative.input - from.input;
+    const completion = cumulative.output - from.output;
+    const cached = cumulative.cacheRead - from.cacheRead;
+    const total = cumulative.totalTokens - from.totalTokens;
+    this.usageBaseline = cumulative;
+    if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
+      return this.repeatLastStep();
+    }
+    const step = toUsage(Math.max(0, prompt - cached), completion, cached, total);
+    this.lastStepUsage = step;
+    this.stepSeenInPrompt = true;
+    if (!this.usageWarned && contextSize !== undefined && contextSize > 0 && total > contextSize) {
+      this.usageWarned = true;
+      this.process.reportUsageImplausible();
+    }
+    return step;
+  }
+
+  /** An unchanged or counter-less snapshot: the previous step stays (and counts as seen for this prompt). */
+  private repeatLastStep(): Usage {
+    if (this.lastStepUsage) this.stepSeenInPrompt = true;
+    return this.lastStepUsage ?? toUsage(0, 0, 0, 0);
   }
 
   private mapUpdate(update: acp.SessionUpdate): AcpSessionEvent | null {
@@ -831,7 +889,9 @@ export class AcpSession {
         const mapped = mapUsageUpdate(update);
         return {
           type: 'usage',
-          usage: mapped.usage,
+          usage: mapped.hasCounters
+            ? this.stepUsage(mapped.usage, mapped.contextSize)
+            : this.repeatLastStep(),
           contextSize: mapped.contextSize,
           contextUsed: mapped.contextUsed,
         };
@@ -1140,6 +1200,16 @@ export class VibeAcpProcess {
    * below runs. Every request is answered — never left pending (a pending
    * request makes `session/cancel` hang on Vibe 3.1.4).
    */
+  /** One content-free warning: a model call reported more tokens than the context window (ADR-0013). */
+  reportUsageImplausible(): void {
+    this.onAnomaly({
+      severity: 'warning',
+      category: 'usage-implausible',
+      message:
+        'a model call reported more tokens than the context window — usage counters may have changed meaning',
+    });
+  }
+
   private handlePermissionRequest(
     params: acp.RequestPermissionRequest
   ): acp.RequestPermissionResponse | Promise<acp.RequestPermissionResponse> {

@@ -99,6 +99,7 @@ import {
 } from './session-map.ts';
 import {
   HISTORY_PREAMBLE,
+  PROVIDER_TOOL_GUIDANCE,
   findImitatedToolCallText,
   renderDelta,
   renderTranscript,
@@ -708,7 +709,7 @@ export class MistralProvider {
     }
   }
 
-  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + HISTORY_PREAMBLE + transcript. */
+  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + PROVIDER_TOOL_GUIDANCE + HISTORY_PREAMBLE + transcript. */
   private async runRebuild(
     args: RebuildArgs,
     bridge: McpBridge,
@@ -749,9 +750,12 @@ export class MistralProvider {
     // model does not imitate the past-tool-call records as text (real-run
     // finding after an abort-triggered rebuild, ADR-0003; record shape and
     // detection per ADR-0010).
+    // PROVIDER_TOOL_GUIDANCE comes first: Vibe's gated builtins (bash, edit,
+    // write_file, ...) stay visible to the model and always fail (ADR-0006/0011).
+    const framing = `${PROVIDER_TOOL_GUIDANCE}\n\n${HISTORY_PREAMBLE}`;
     const promptText = systemPrompt
-      ? `${systemPrompt}\n\n${HISTORY_PREAMBLE}\n\n${transcript}`
-      : `${HISTORY_PREAMBLE}\n\n${transcript}`;
+      ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
+      : `${framing}\n\n${transcript}`;
     const proc = await pool.get(modelAlias);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
     // and batch handler; the session/new entry below points Vibe at it under

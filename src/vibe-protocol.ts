@@ -371,7 +371,11 @@ export const USAGE_UPDATE_COST = 'cost';
 /**
  * `usage_update._meta` token counters (`agent.py:1768-1800`):
  * promptTokens, completionTokens, cachedTokens (cached read tokens, 3.0.1+),
- * totalTokens, steps. `usage_update.size` (same notification, no `_meta`) is
+ * totalTokens, steps. These counters are CUMULATIVE per ACP session (3.1.4:
+ * they grow by one full context per model call and restart at `session/new`),
+ * and `promptTokens` INCLUDES `cachedTokens`; the bridge reports the delta of
+ * consecutive snapshots as one step's usage (src/acp-client.ts `stepUsage`).
+ * `usage_update.size` (same notification, no `_meta`) is
  * the active model's context window (ADR-0005 capability source).
  */
 export const USAGE_UPDATE_META = Object.freeze({
