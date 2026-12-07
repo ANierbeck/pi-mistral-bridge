@@ -66,6 +66,7 @@ export type ErrorCategory =
   | 'discovery-slow'
   | 'provider-name-collision'
   | 'provider-no-tools'
+  | 'provider-tool-set-changed'
   | 'config-unknown-key'
   | 'config-project-key-ignored'
   | 'usage-implausible'

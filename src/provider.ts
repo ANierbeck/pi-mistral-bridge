@@ -301,6 +301,14 @@ const PROVIDER_NO_TOOLS_MESSAGE =
   'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn';
 
 /**
+ * Anomaly when the non-empty Pi tool set of a session changes between turns
+ * (ADR-0027): the ACP session is rebuilt so Vibe sees the current tools.
+ * Fixed, content-free text (no tool names).
+ */
+const PROVIDER_TOOL_SET_CHANGED_MESSAGE =
+  'the Pi tool set changed mid-session — the ACP session was rebuilt so Vibe sees the current tools';
+
+/**
  * The provider-mode runtime: session map + per-Pi-session bridge/pool +
  * turn orchestration. One instance per extension load; `openSession` /
  * `dispose` follow Pi's `session_start` / `session_shutdown` (src/index.ts).
@@ -626,6 +634,20 @@ export class MistralProvider {
     // A turn with an EMPTY Pi tool list in a session that previously had
     // tools (ADR-0018): the model cannot call Pi tools this turn. A first
     // no-tools turn of a session is not an anomaly (nothing was lost).
+    // A different non-empty tool set than the ACP session was opened with
+    // (ADR-0027): decideFlow rebuilds (ADR-0023); say so, because the cause
+    // (e.g. an extension swapping Pi's tool list) is otherwise invisible.
+    if (
+      tools.length > 0 &&
+      state.toolsDigest !== null &&
+      state.toolsDigest !== toolSetDigest(tools)
+    ) {
+      this.anomaly({
+        severity: 'warning',
+        category: 'provider-tool-set-changed',
+        message: PROVIDER_TOOL_SET_CHANGED_MESSAGE,
+      });
+    }
     if (tools.length === 0) {
       if (state.hadTools) {
         this.anomaly({

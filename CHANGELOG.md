@@ -35,6 +35,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- A mid-session change of the Pi tool set (e.g. an extension swapping Pi's tool list,
+  issue #40) is recorded as a content-free `provider-tool-set-changed` warning in
+  `errors-<pid>.jsonl` (ADR-0027). The rebuild itself came with ADR-0023; regression
+  tests now cover a swap between turns and with a parked tool batch.
 - Provider mode: a Pi assistant message now carries the usage of the last
   model call instead of Vibe's cumulative per-session counters. One Vibe
   prompt spans many Pi turns, so the old numbers grew by a full context per

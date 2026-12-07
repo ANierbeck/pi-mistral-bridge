@@ -40,6 +40,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0024](0024-thinking-level-per-process-via-vibe-models.md) | Thinking level per process via `VIBE_MODELS` (extends ADR-0007) | Proposed | — |
 | [0025](0025-diagnostics-commands-and-warning-routing.md) | Diagnostics commands and warning routing (`/mistral-bridge.doctor`, `/mistral-bridge.models`, session notifier) | Proposed | — |
 | [0026](0026-usage-total-tokens-is-the-context-reading.md) | `usage.totalTokens` carries the context reading, not Vibe's session counter (builds on the per-step usage design) | Proposed | — |
+| [0027](0027-tool-set-change-warning.md) | A mid-session change of the Pi tool set is recorded as a warning (issue #40) | Proposed | — |
 
 ## Template
 
