@@ -418,9 +418,10 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
         { type: 'thinking', thinking: 'let me think' },
         { type: 'text', text: 'Hello world' },
       ]);
-      // usage from the ACP side incl. cached tokens; cost forced to 0 (ADR-0003)
+      // usage of the last model call from the ACP side; `input` excludes the
+      // cached tokens (80 prompt tokens incl. 5 cached); cost forced to 0 (ADR-0003)
       expect(first.message.usage).toEqual({
-        input: 80,
+        input: 75,
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
@@ -3057,7 +3058,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       // usage of the most recent ACP result (the second dead response) —
       // never unset on a dead/dead-again turn
       expect(first.message.usage).toEqual({
-        input: 80,
+        input: 75,
         output: 20,
         cacheRead: 5,
         cacheWrite: 0,
@@ -3374,7 +3375,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       // response's (stale for the corrective part)
       const snapshot = structuredClone(first.message.usage);
       expect(snapshot.totalTokens).toBe(105);
-      expect(snapshot.input).toBe(80);
+      expect(snapshot.input).toBe(75);
       expect(snapshot.output).toBe(20);
 
       // teardown settles the corrective prompt with different usage; the

@@ -2,8 +2,10 @@
 
 ## Status
 
-proposed — 2026-12-07. Waiting for the owner's approval of the solution and
-the open decisions.
+in progress — 2026-12-07. Approved by the owner 2026-12-07 ("Mir gefallen die
+Pläne"); open decisions taken as recommended (last step only, per-step
+deltas, no ADR). Tasks 1-5 implemented on `fix/provider-usage-per-step`; task 6
+(integration check) waits for the owner's approval of a run.
 
 ## Problem
 
