@@ -1040,6 +1040,26 @@ function describeExit(exit: { code: number | null; signal: string | null } | nul
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Every spawned child that has not exited yet (AGENTS.md §15). The pool's
+ * process-exit hook kills them all, including children whose process was
+ * already marked dead (watchdog, child error) and are therefore no longer in
+ * the pool.
+ */
+const liveChildren = new Set<VibeChildProcess>();
+
+/** SIGKILLs every child still running. Called from the pool's process-exit hook. */
+export function killLiveChildren(): void {
+  for (const child of liveChildren) {
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // already gone
+    }
+  }
+}
+
 /** One spawned `vibe-acp` process and its ACP connection. */
 export class VibeAcpProcess {
   readonly modelAlias: string | undefined;
@@ -1110,6 +1130,8 @@ export class VibeAcpProcess {
     }
     const spawnChild = options.spawnChild ?? defaultSpawnChild;
     const child = spawnChild(options.vibeAcpPath, [], env, options.cwd);
+    liveChildren.add(child);
+    child.once('exit', () => liveChildren.delete(child));
     // A spawn failure (missing `vibe-acp`, EACCES) arrives asynchronously as a
     // child 'error' event. An unhandled 'error' on an EventEmitter is thrown
     // out of the event loop and would take the Pi host down, so during startup
@@ -1138,7 +1160,12 @@ export class VibeAcpProcess {
         child.kill('SIGKILL');
       };
       if (options.signal.aborted) onAbort();
-      else options.signal.addEventListener('abort', onAbort, { once: true });
+      else {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+        // the hook only matters while this child lives: drop it at exit so a
+        // long-lived signal does not keep one listener per process (AGENTS.md §15)
+        child.once('exit', () => options.signal?.removeEventListener('abort', onAbort));
+      }
     }
     try {
       const debugLog = options.debug
@@ -1381,6 +1408,14 @@ export class VibeAcpProcess {
       message: `vibe-acp child process error (${code}) — marking the process dead (AGENTS.md §15)`,
     });
     this.markDead(null, null, 'child-error');
+    // an EPIPE does not stop the child: kill it, or it outlives the dropped pool entry (AGENTS.md §15)
+    if (this.child.exitCode === null && this.child.signalCode === null) {
+      try {
+        this.child.kill('SIGKILL');
+      } catch {
+        // already gone
+      }
+    }
   }
 
   private markDead(code: number | null, signal: string | null, reason: string): void {
@@ -1507,6 +1542,7 @@ export class VibeProcessPool {
     // No orphans (AGENTS.md §15): SIGKILL every child when the Pi process exits.
     this.exitHook = (): void => {
       for (const entry of this.entries.values()) entry.process.killSync();
+      killLiveChildren();
     };
     process.on('exit', this.exitHook);
   }

@@ -12,6 +12,7 @@
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { safeDiagnosticText } from './diagnostic-text.ts';
 
 /**
  * Permissions of the bridge's log files and of a log directory the bridge
@@ -38,14 +39,17 @@ const tightenedLogFiles = new Set<string>();
  * the runtime.
  */
 export function appendLogLine(path: string, line: string): void {
-  appendFileSync(path, `${line}\n`, { mode: LOG_FILE_MODE });
-  if (tightenedLogFiles.has(path)) return;
-  tightenedLogFiles.add(path);
-  try {
-    chmodSync(path, LOG_FILE_MODE);
-  } catch {
-    // not ours to fix, or gone in the meantime
+  // tighten a pre-existing file BEFORE the first write, so content never lands in a
+  // world-readable file (the chmod runs once per path and process)
+  if (!tightenedLogFiles.has(path)) {
+    tightenedLogFiles.add(path);
+    try {
+      chmodSync(path, LOG_FILE_MODE);
+    } catch {
+      // not ours to fix, or not created yet (the append below creates it 0600)
+    }
   }
+  appendFileSync(path, `${line}\n`, { mode: LOG_FILE_MODE });
 }
 
 /** Bridge log dir under the home dir, shared by the debug logs and the error log. */
@@ -143,7 +147,11 @@ const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /** Strips control characters and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. */
 export function sanitiseMessage(message: string): string {
-  return message.replace(CONTROL_CHARS_RE, '').slice(0, MAX_ERROR_MESSAGE_LENGTH);
+  // redact before truncating, so a cut cannot leave the start of a credential
+  return safeDiagnosticText(message.replace(CONTROL_CHARS_RE, '')).slice(
+    0,
+    MAX_ERROR_MESSAGE_LENGTH
+  );
 }
 
 /**

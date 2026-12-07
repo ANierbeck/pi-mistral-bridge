@@ -362,10 +362,10 @@ function textResult(text: string, isError: boolean): CallToolResult {
 }
 
 /**
- * Constant-time bearer-token check for the Authorization header: compare the
- * buffers only after a byte-length check (timingSafeEqual throws on length
- * mismatch), so neither the length nor the content leaks through timing
- * (AGENTS.md §15).
+ * Bearer-token check for the Authorization header. The content is compared with
+ * timingSafeEqual; the byte-length check before it returns early, so the length
+ * of the expected value can be inferred by timing. That length is fixed and
+ * public (`Bearer ` plus a 64-hex token), the token itself is not (AGENTS.md §15).
  */
 export function isAuthorizedToken(header: string | undefined, token: string): boolean {
   if (typeof header !== 'string') return false;
@@ -730,6 +730,13 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
           server.off('error', reject);
+          // a later listener error must not be an unhandled 'error' event (Pi host crash)
+          server.on('error', (error: Error) =>
+            log('listener_error', {
+              scope: state.label,
+              code: (error as NodeJS.ErrnoException).code ?? 'unknown',
+            })
+          );
           resolve();
         });
       });
@@ -824,7 +831,9 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
         url: loggedPath(req.url),
         count: stats.unauthorizedRequests,
       });
-      res.writeHead(401, { 'content-type': 'application/json' });
+      // `connection: close`: the body of an unauthorized request is never read, and
+      // without it Node keeps the socket open until its request timeout (AGENTS.md §15)
+      res.writeHead(401, { 'content-type': 'application/json', connection: 'close' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
       return;
     }

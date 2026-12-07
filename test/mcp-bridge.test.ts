@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 // Unit tests for src/mcp-bridge.ts (T4). The MCP side is exercised with a REAL
 // MCP client from @modelcontextprotocol/sdk over loopback HTTP only (AGENTS.md
 // §4): the bridge under test is a real 127.0.0.1 server, the client is the
@@ -1291,5 +1292,32 @@ describe('content-free MCP request logging per scope', () => {
     );
     socket.destroy();
     await closing;
+  });
+});
+
+describe('release review: unauthorized requests do not keep the connection (AGENTS.md §15)', () => {
+  it('a 401 tells the client to close the connection, so an unread body is not kept alive', async () => {
+    const bridge = await makeBridge({}, []);
+    try {
+      const answer = await new Promise<{
+        code: number | undefined;
+        connection: string | undefined;
+      }>((resolve, reject) => {
+        const req = httpRequest(
+          bridge.url,
+          { method: 'POST', headers: { 'content-type': 'application/json' } },
+          (res) => {
+            res.resume();
+            resolve({ code: res.statusCode, connection: res.headers.connection });
+          }
+        );
+        req.on('error', reject);
+        req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }));
+      });
+      expect(answer.code).toBe(401);
+      expect(answer.connection).toBe('close');
+    } finally {
+      await bridge.close();
+    }
   });
 });
