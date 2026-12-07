@@ -51,5 +51,10 @@ Option 2, proposed.
   level; the user's Vibe config is untouched.
 - Negative: changing the level costs a rebuild. The provider name is Vibe's
   default; a user mapping a catalog alias to another provider loses that
-  mapping inside the bridge's process.
+  mapping inside the bridge's process. This is a known, accepted limitation
+  (owner decision, 2026-12-07, merging PR #48): it is documented in the README
+  under Limitations. It is not verified against such a configuration: no such
+  account was available, and Vibe's model option carries no provider. The
+  limitation is only in effect for turns with a thinking-level override; turns
+  without one start with no `VIBE_MODELS` entry at all.
 - Follow-up: switch to a session-only ACP option if Vibe adds one.
