@@ -3005,6 +3005,94 @@ describe('MistralProvider.streamSimple: review T5 #16 test gaps (ADR-0002/0003)'
 
 // --------------------------------------------- dead turns (ADR-0010)
 
+describe('MistralProvider.streamSimple: tool-list collapse mid-session (issue #40)', () => {
+  const OBSERVER_TOOL: Tool = {
+    name: 'record_observations',
+    description: 'Record observations',
+    parameters: { type: 'object', properties: {} },
+  };
+
+  it('opens a fresh ACP session when Pi swaps its tool list, so the advertised and served tools agree', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')], [TOOLS[0], READ_TOOL]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(h.sessionNews()).toBe(1);
+
+      // an observational-memory phase makes Pi expose only its own tool
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('hi'), first.message, user('again')], [OBSERVER_TOOL]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      // a delta turn on the old session would keep advertising echo/read that the
+      // registry no longer serves ("Unknown tool"); the swap forces a rebuild
+      expect(h.sessionNews()).toBe(2);
+      const client = await h.mcpClient();
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+        'pi__record_observations',
+      ]);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('a collapse while a tool batch is parked releases the parked calls and rebuilds, even with every toolResult present', async () => {
+    const parked: ParkedResult[] = [];
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount !== 1) return { stopReason: 'end_turn' };
+        await sendToolCallUpdate(agent, params.sessionId, 'effect-1', { text: 'a' });
+        const client = await h.mcpClient();
+        const r = (await client.callTool({
+          name: 'pi__echo',
+          arguments: { text: 'a' },
+        })) as { content: Array<{ text?: string }>; isError?: boolean };
+        parked.push({ isError: r.isError, text: r.content[0]?.text });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run')], [TOOLS[0], READ_TOOL]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      expect(call?.type).toBe('toolCall');
+
+      // the batch is answered completely, but Pi now exposes only its own tool
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf(
+            [
+              user('run'),
+              first.message,
+              toolResult(call?.type === 'toolCall' ? call.id : '', 'echo', 'out'),
+            ],
+            [OBSERVER_TOOL]
+          ),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      expect(h.sessionNews()).toBe(2);
+      expect(parked).toHaveLength(1);
+      expect(parked[0].isError).toBe(true);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', () => {
   /** Line-initial imitated tool call — the dead-turn shape (ADR-0010). */
   const DEAD_TEXT = '[tool pi__echo {"text":"hi"}]';
@@ -3875,6 +3963,79 @@ describe('MistralProvider: provider-no-tools anomaly (ADR-0018)', () => {
         'provider turn arrived with an empty Pi tool list after a turn with tools — the model cannot call Pi tools this turn'
       );
       // a warning is recorded to the error log but does not notify the UI (ADR-0013)
+      expect(notified).toEqual([]);
+    } finally {
+      await provider.dispose();
+    }
+  });
+});
+
+describe('MistralProvider: provider-tool-set-changed anomaly (issue #40, ADR-0027)', () => {
+  const OBSERVER: Tool = {
+    name: 'record_observations',
+    description: 'Record observations',
+    parameters: { type: 'object', properties: {} },
+  };
+
+  it("records one content-free warning (file only) when a session's non-empty tool set changes, none when it stays the same", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-tool-set-'));
+    const notified: string[] = [];
+    const fake = makeFakeSpawn({ promptScript: textTurnScript });
+    const provider = new MistralProvider({
+      config: { ...CONFIG },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: createFileErrorSink({
+        dir,
+        notify: (message) => {
+          notified.push(message);
+          return true;
+        },
+      }),
+      logDir: dir,
+    });
+    const recordsOf = (): Record<string, unknown>[] => {
+      try {
+        return readFileSync(join(dir, errorLogFileName()), 'utf8')
+          .trim()
+          .split('\n')
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+          .filter((r) => r.category === 'provider-tool-set-changed');
+      } catch {
+        return [];
+      }
+    };
+    try {
+      const first = await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'main-1' })
+      );
+      // the same tools again: nothing to report
+      const same = await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('hi'), first.message, user('again')]), {
+          sessionId: 'main-1',
+        })
+      );
+      expect(recordsOf()).toEqual([]);
+
+      const changed = await collectStream(
+        provider.streamSimple(
+          MODEL,
+          contextOf(
+            [user('hi'), first.message, user('again'), same.message, user('x')],
+            [OBSERVER]
+          ),
+          { sessionId: 'main-1' }
+        )
+      );
+      expect(changed.message.stopReason).toBe('stop');
+      const records = recordsOf();
+      expect(records).toHaveLength(1);
+      expect(records[0].severity).toBe('warning');
+      expect(records[0].notified).toBe(false);
+      expect(records[0].message).toBe(
+        'the Pi tool set changed mid-session — the ACP session was rebuilt so Vibe sees the current tools'
+      );
       expect(notified).toEqual([]);
     } finally {
       await provider.dispose();
