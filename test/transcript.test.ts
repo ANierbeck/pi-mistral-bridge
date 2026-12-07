@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_TRANSCRIPT_CHARS,
   HEAD_TRUNCATED_MARKER,
   HISTORY_PREAMBLE,
+  PROVIDER_TOOL_GUIDANCE,
   TRUNCATED_MARKER,
   canonicalJson,
   digestMessages,
@@ -385,6 +386,25 @@ describe('HISTORY_PREAMBLE (rebuild prompt framing, ADR-0003)', () => {
     expect(HISTORY_PREAMBLE).toMatch(/[Nn]ever write a tool call as text/);
     expect(HISTORY_PREAMBLE).toMatch(/call it through the normal tool-calling interface/);
     expect(HISTORY_PREAMBLE).toContain('logged without a result');
+  });
+});
+
+describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () => {
+  it('tells the model that Vibe shell/edit/write/process builtins always fail and names the pi__ tools to use instead', () => {
+    expect(typeof PROVIDER_TOOL_GUIDANCE).toBe('string');
+    expect(PROVIDER_TOOL_GUIDANCE).not.toContain('\n');
+    expect(PROVIDER_TOOL_GUIDANCE.length).toBeLessThanOrEqual(900);
+    for (const builtin of ['`bash`', '`edit`', '`write_file`']) {
+      expect(PROVIDER_TOOL_GUIDANCE).toContain(builtin);
+    }
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/switched off/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not call them/i);
+    for (const piTool of ['`pi__bash`', '`pi__edit`', '`pi__write`', '`pi__read`']) {
+      expect(PROVIDER_TOOL_GUIDANCE).toContain(piTool);
+    }
+    // read_file: only inside cwd + allowlist, pi__read otherwise
+    expect(PROVIDER_TOOL_GUIDANCE).toContain('`read_file`');
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/working directory/);
   });
 });
 

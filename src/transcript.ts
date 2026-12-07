@@ -62,6 +62,20 @@ export const HISTORY_PREAMBLE =
   "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Sections like `--- past tool call pi__<name> ---` … `--- end past tool call ---` and `--- past tool result pi__<name> (<id>) ---` … `--- end past tool result ---` are records of already executed tool calls — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it through the normal tool-calling interface (this Pi session's tools are available as MCP tools with the `pi__` prefix). Respond to the last `[user]` message in the log.";
 
 /**
+ * Tool hint the provider puts before {@link HISTORY_PREAMBLE} in every
+ * REBUILD prompt (src/provider.ts). Vibe keeps its own builtin definitions
+ * visible to the model while the bridge gates them off (ADR-0006/0011), so a
+ * model reaches for `bash`, `edit` or `write_file` first and every call fails
+ * with "denied by approval policy" — hundreds of denied calls in real logs,
+ * and builds that stall. The hint names what is gated and the `pi__` tools to
+ * use instead; it lists tool categories, not the session's tool list (Pi's
+ * tool set differs per session). One short paragraph, no model names
+ * (AGENTS.md §9).
+ */
+export const PROVIDER_TOOL_GUIDANCE =
+  "Tool availability in this session: Vibe's own `bash`, `edit`, `write_file` and process tools are switched off — every call to them fails with \"denied by approval policy\", so do not call them. Run shell commands, edits and file writes with this Pi session's MCP tools instead (for example `pi__bash`, `pi__edit`, `pi__write` when the session has them). Vibe's `read_file` only reads inside the working directory and a few allowlisted locations; to read any other path, or after a denied read, use `pi__read`.";
+
+/**
  * Canonical JSON (recursively sorted object keys) so identical values hash
  * and serialize identically (ADR-0006 de-dup ids, ADR-0003 digests).
  */
