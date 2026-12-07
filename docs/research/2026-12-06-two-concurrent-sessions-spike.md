@@ -110,6 +110,12 @@ for the tool — if turn 2 emits a `tool_call`, the hypothesis holds.
 
 ## Run 6 and the normalization finding
 
+Run 6 is `spikes/verify-warmup-turn.ts` (throwaway, AGENTS.md §4/§17): one
+scope and one ACP session with one tool, a plain first turn ("warm-up") and
+then a second turn asking for the tool, to test whether a warm-up turn changes
+tool discovery. Its only recorded result is this section (run 6, below); no
+separate findings document exists.
+
 Run 6 (warmup spike, 2 prompts, 76,267 tokens, one session, turn 1 trivial,
 turn 2 asking for the tool) failed with zero tool calls in **both** turns,
 although `tools_listed` happened before turn 1. The "discovery pending /
@@ -185,14 +191,24 @@ configured themselves, literally named like a session server (e.g. `pi_1`)
 and exposing a `pi__`-prefixed tool, would also pass the tool allowlist.
 
 Assessment (code review of the 0.3.0 candidate, checked against
-`src/acp-client.ts` / `src/vibe-protocol.ts` at `94f941f`): not exploitable.
-The allowlist only decides what Vibe offers to the model; every tool call
-still reaches the bridge as a `session/request_permission`, which is answered
-`allow_once` only when its toolCallId maps to one of the bridge's own tools of
-that session (name-exact prefix `buildBridgeToolMetaPrefix`), and
-`reject_once` plus an anomaly record otherwise (ADR-0006, AGENTS.md §15). The
-overlap is therefore documented at the glob site, not changed; ADR-0019 is
-Accepted and stays untouched. Not covered by this assessment: a user server
-named EXACTLY like a live session's server (e.g. `pi_1` while session label 1
-exists) is a name clash inside Vibe itself (per-name state, ADR-0019), which
-the bridge cannot tell apart from its own tools by name.
+`src/acp-client.ts` / `src/vibe-protocol.ts` at `94f941f`; wording made
+precise in the gating re-review, 2026-12-07). The allowlist only decides what
+Vibe offers to the model; every tool call still reaches the bridge as a
+`session/request_permission`, which is answered `allow_once` only when its
+toolCallId maps to a tool of exactly that session's server (name-exact prefix
+`buildBridgeToolMetaPrefix`), and `reject_once` plus an anomaly record
+otherwise (ADR-0006, AGENTS.md §15).
+
+- **Guaranteed:** a permission request for a server name that is not this
+  session's server is rejected and logged. A user server with any other name
+  (e.g. `my_server`, or `pi_2` while this session is `pi_1`) never gets
+  `allow_once`, even if its tool matches the glob.
+- **Not guaranteed:** a user server named EXACTLY like a live session's
+  server (e.g. `pi_1` exposing `pi__x` while that session has label 1) is
+  indistinguishable from the bridge's own tools by name and WOULD receive
+  `allow_once` for that session. This is a name clash inside Vibe itself
+  (per-name MCP state, ADR-0019), not a regression of 0.3.0, and the bridge
+  cannot tell the two apart.
+
+The overlap is documented at the glob site, not changed; ADR-0019 is Accepted
+and stays untouched.

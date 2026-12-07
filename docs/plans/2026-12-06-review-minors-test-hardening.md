@@ -32,14 +32,7 @@ empty). Outputs are in the measurements document.
 | F12 | `'closed'` reason test | ordered by `sleep(30/30/50)` | wait on `scope_closed` / `unauthorized` events with `vi.waitFor` and a barrier request |
 | S7 | "bounds a client-supplied tool name" | asserted only total answer length < 1000 | assert the echoed name is exactly the 100-char prefix; mutation (cap raised to 700) is red |
 
-### Tasks
-
-- [x] F10 hardening (mutation check)
-- [x] S6 hardening (mutation check)
-- [x] F11 title
-- [x] F12 hardening (mutation check)
-- [x] S7 hardening (mutation check)
-- [x] Gates: tsc, lint, format:check, vitest, coverage, build
+The task list is under "Tasks" below, after Verified against.
 
 ## Open decisions
 
@@ -52,3 +45,12 @@ exists, so S6 uses a raw socket (details in the measurements document).
   Code read: `src/mcp-bridge.ts`, `test/mcp-bridge.test.ts`.
 - ADR-0013, ADR-0018 (Accepted, not edited).
 - Not verified against a real `vibe-acp` (no paid run for this batch).
+
+## Tasks
+
+- [x] F10 hardening (mutation check)
+- [x] S6 hardening (mutation check)
+- [x] F11 title
+- [x] F12 hardening (mutation check)
+- [x] S7 hardening (mutation check)
+- [x] Gates: tsc, lint, format:check, vitest, coverage, build

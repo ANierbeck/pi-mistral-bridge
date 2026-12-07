@@ -336,6 +336,15 @@ function applyLayer(
                     `${ASK_VIBE_MODES.join(' | ')}, got ${JSON.stringify(subValue)}`
                 );
               }
+              // ADR-0022: the project file may only tighten the default mode
+              if (
+                layer === 'project' &&
+                ASK_VIBE_MODE_STRICTNESS[subValue] <
+                  ASK_VIBE_MODE_STRICTNESS[ask.defaultMode ?? 'ask']
+              ) {
+                warnProjectKeyIgnored(warn, path, `askVibe.${subKey}`, PROJECT_TIGHTEN_ONLY);
+                continue;
+              }
               ask.defaultMode = subValue;
               break;
             }
@@ -371,17 +380,40 @@ const PROJECT_SENSITIVE_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Strictness of an AskVibe mode, higher is stricter (ADR-0022): `edit` maps
+ * to Vibe's accept-edits policy, which auto-approves edit effects; `ask` asks
+ * for every effect; `plan` is read-only (a `plan` request falls back to `ask`
+ * on vibe-acp >= 3.0, `resolveEffectiveVibeModeId`).
+ */
+const ASK_VIBE_MODE_STRICTNESS: Readonly<Record<AskVibeMode, number>> = {
+  edit: 0,
+  ask: 1,
+  plan: 2,
+};
+
+/** Reason text of the ignore warning for keys the project file may only tighten (ADR-0022). */
+const PROJECT_TIGHTEN_ONLY = 'project may only tighten, ADR-0022';
+
+/** Reason text of the ignore warning for global-only keys (ADR-0020). */
+const PROJECT_GLOBAL_ONLY = 'global-only, ADR-0020';
+
+/**
  * Warns that a security-sensitive key in the project file is ignored
  * (ADR-0020): the key and the project file path, never the value. The key
  * comes first and the path last because the error log truncates messages
  * (`MAX_ERROR_MESSAGE_LENGTH`): a long project path must cut the path, not
  * the key.
  */
-function warnProjectKeyIgnored(warn: ErrorSink, path: string, key: string): void {
+function warnProjectKeyIgnored(
+  warn: ErrorSink,
+  path: string,
+  key: string,
+  reason: string = PROJECT_GLOBAL_ONLY
+): void {
   warn({
     severity: 'warning',
     category: 'config-project-key-ignored',
-    message: `project config key "${key}" ignored (global-only, ADR-0020): ${path}`,
+    message: `project config key "${key}" ignored (${reason}): ${path}`,
   });
 }
 

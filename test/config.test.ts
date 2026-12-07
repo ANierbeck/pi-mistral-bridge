@@ -222,7 +222,8 @@ describe('config validation', () => {
   it('accepts all documented askVibe modes', () => {
     for (const defaultMode of ['ask', 'plan', 'edit'] as const) {
       const { home, cwd } = makeSandbox();
-      writeProject(cwd, JSON.stringify({ askVibe: { defaultMode } }));
+      // global file: a project 'edit' is ignored (ADR-0022, tested below)
+      writeGlobal(home, JSON.stringify({ askVibe: { defaultMode } }));
       expect(load(cwd, home).askVibe.defaultMode).toBe(defaultMode);
     }
   });
@@ -584,12 +585,12 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
 
   it('ignores a wrong-typed debug in the project file before validation (warning, no throw)', () => {
     const { home, cwd } = makeSandbox();
-    writeProject(cwd, JSON.stringify({ debug: 'yes' }));
+    writeProject(cwd, JSON.stringify({ debug: 'sentinel-debug-value' }));
     const warnings: string[] = [];
     const config = load(cwd, home, warnings);
     expect(config.debug).toBe(false);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).not.toContain('yes');
+    expect(warnings[0]).not.toContain('sentinel-debug-value');
   });
 
   it('keeps debug: true from the global file when the project file sets debug: false', () => {
@@ -635,6 +636,77 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
     const keptPath = recorded.slice(prefix.length);
     expect(keptPath.length).toBeGreaterThan(0);
     expect(projectPath.startsWith(keptPath)).toBe(true);
+  });
+
+  describe('askVibe.defaultMode in the project file may only tighten (ADR-0022)', () => {
+    const projectPathOf = (cwd: string): string => join(cwd, '.pi', 'mistral-bridge.json');
+
+    it("ignores a project 'edit' (Vibe accept-edits) over the built-in default, naming the key and path but never the value", () => {
+      const { home, cwd } = makeSandbox();
+      writeProject(cwd, JSON.stringify({ askVibe: { defaultMode: 'edit' } }));
+      const events: ErrorEvent[] = [];
+      const config = loadConfig(cwd, { home, env: {}, onWarn: (event) => events.push(event) });
+      expect(config.askVibe.defaultMode).toBe('ask');
+      expect(events.map((event) => [event.severity, event.category])).toEqual([
+        ['warning', 'config-project-key-ignored'],
+      ]);
+      expect(events[0].message).toContain('"askVibe.defaultMode"');
+      expect(events[0].message).toContain(projectPathOf(cwd));
+      expect(events[0].message).not.toContain('"edit"');
+    });
+
+    it("ignores a project 'edit' over a global 'ask' and over a global 'plan'", () => {
+      for (const globalMode of ['ask', 'plan']) {
+        const { home, cwd } = makeSandbox();
+        writeGlobal(home, JSON.stringify({ askVibe: { defaultMode: globalMode } }));
+        writeProject(cwd, JSON.stringify({ askVibe: { defaultMode: 'edit' } }));
+        const warnings: string[] = [];
+        const config = load(cwd, home, warnings);
+        expect(config.askVibe.defaultMode).toBe(globalMode);
+        expect(warnings).toHaveLength(1);
+      }
+    });
+
+    it("ignores a project 'ask' over a global 'plan' (less strict than the global choice)", () => {
+      const { home, cwd } = makeSandbox();
+      writeGlobal(home, JSON.stringify({ askVibe: { defaultMode: 'plan' } }));
+      writeProject(cwd, JSON.stringify({ askVibe: { defaultMode: 'ask' } }));
+      const warnings: string[] = [];
+      expect(load(cwd, home, warnings).askVibe.defaultMode).toBe('plan');
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"askVibe.defaultMode"');
+    });
+
+    it('lets the project tighten: plan over the default, plan or ask over a global edit, no warning', () => {
+      const cases: Array<[string | undefined, string]> = [
+        [undefined, 'plan'],
+        ['edit', 'ask'],
+        ['edit', 'plan'],
+        ['plan', 'plan'],
+      ];
+      for (const [globalMode, projectMode] of cases) {
+        const { home, cwd } = makeSandbox();
+        if (globalMode) writeGlobal(home, JSON.stringify({ askVibe: { defaultMode: globalMode } }));
+        writeProject(cwd, JSON.stringify({ askVibe: { defaultMode: projectMode } }));
+        const warnings: string[] = [];
+        expect(load(cwd, home, warnings).askVibe.defaultMode).toBe(projectMode);
+        expect(warnings).toEqual([]);
+      }
+    });
+
+    it("still honours a global 'edit' with no project file", () => {
+      const { home, cwd } = makeSandbox();
+      writeGlobal(home, JSON.stringify({ askVibe: { defaultMode: 'edit' } }));
+      const warnings: string[] = [];
+      expect(load(cwd, home, warnings).askVibe.defaultMode).toBe('edit');
+      expect(warnings).toEqual([]);
+    });
+
+    it('still rejects an invalid project defaultMode value with a hard error', () => {
+      const { home, cwd } = makeSandbox();
+      writeProject(cwd, JSON.stringify({ askVibe: { defaultMode: 'yolo' } }));
+      expect(() => load(cwd, home, [])).toThrow(/askVibe\.defaultMode/);
+    });
   });
 
   it('still lets non-sensitive keys in the project file override the global file', () => {

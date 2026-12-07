@@ -2132,6 +2132,64 @@ describe('MistralProvider: resource creation overlapped by openSession() (S5)', 
   );
 });
 
+describe('MistralProvider: resource creation check-and-assign is atomic (C1)', () => {
+  // The stale check and the field assignments in createResources must have no
+  // await between them. openSession() is fired a few microtasks after
+  // closeDefaultScope() settles, which lands in a gap if one exists; the exact
+  // tick depends on the implementation, so every hop count is tried.
+  it.each([0, 1, 2, 3, 4])(
+    'openSession() %i microtask(s) after closeDefaultScope() never leaves a stale bridge or pool installed',
+    async (hops) => {
+      const fake = makeFakeSpawn({ promptScript: textTurnScript });
+      let firstClosed = false;
+      const created: McpBridge[] = [];
+      const provider: MistralProvider = new MistralProvider({
+        config: CONFIG,
+        cwd: CWD,
+        aliasByApiId: ALIAS_BY_API_ID,
+        spawnChild: fake.spawnChild,
+        onAnomaly: () => {},
+        logDir: LOG_DIR,
+        createBridge: async (options: CreateMcpBridgeOptions) => {
+          const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+          bridges.push(bridge);
+          created.push(bridge);
+          if (created.length === 1) {
+            const originalCloseDefaultScope = bridge.closeDefaultScope.bind(bridge);
+            bridge.closeDefaultScope = async () => {
+              await originalCloseDefaultScope();
+              let chain: Promise<void> = Promise.resolve();
+              for (let i = 0; i < hops; i += 1) chain = chain.then(() => undefined);
+              void chain.then(() => {
+                void provider.openSession();
+              });
+            };
+            const originalClose = bridge.close.bind(bridge);
+            bridge.close = async () => {
+              firstClosed = true;
+              await originalClose();
+            };
+          }
+          return bridge;
+        },
+      });
+      const state = provider as unknown as { bridge: unknown; pool: unknown };
+      try {
+        const first = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+        await collectStream(first); // settles either way (stale failure or served turn)
+        await sleep(20); // let the background openSession() teardown finish
+        // the reset must win: either the first creation was stale (nothing installed)
+        // or its resources were installed and then disposed by the reset
+        expect(state.bridge).toBeNull();
+        expect(state.pool).toBeNull();
+        expect(firstClosed).toBe(true);
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
+});
+
 describe('MistralProvider: default scope listener (F8)', () => {
   it('closes the idle default scope listener in provider mode, while the session scope serves', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
@@ -2226,6 +2284,73 @@ describe.skipIf(process.platform === 'win32')(
     });
   }
 );
+
+describe('MistralProvider: debug logger lifetime', () => {
+  function makeDebugProvider(
+    logDir: string,
+    gateCreateBridge?: { reached: () => void; gate: Promise<void> }
+  ): MistralProvider {
+    return new MistralProvider({
+      config: { ...CONFIG, debug: true },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: makeFakeSpawn({ promptScript: textTurnScript }).spawnChild,
+      onAnomaly: () => {},
+      logDir,
+      createBridge: async (options: CreateMcpBridgeOptions) => {
+        if (gateCreateBridge) {
+          gateCreateBridge.reached();
+          await gateCreateBridge.gate;
+        }
+        const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+        bridges.push(bridge);
+        return bridge;
+      },
+    });
+  }
+
+  it('a stale resource creation leaves no debug logger behind', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-stale-logger-'));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached!: () => void;
+    const reachedGate = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const provider = makeDebugProvider(logDir, { reached, gate });
+    const state = provider as unknown as { debugLogger: unknown };
+    try {
+      const stale = provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      await reachedGate; // the creation is parked inside createBridge
+      await provider.openSession(); // the resources are reset meanwhile
+      release();
+      const result = await collectStream(stale);
+      expect(result.message.errorMessage).toContain('resources were reset during startup');
+      expect(state.debugLogger).toBeUndefined();
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('openSession() and dispose() drop the debug logger of the discarded bridge', async () => {
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-dropped-logger-'));
+    const provider = makeDebugProvider(logDir);
+    const state = provider as unknown as { debugLogger: unknown };
+    try {
+      await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(state.debugLogger).toBeTypeOf('function');
+      await provider.openSession();
+      expect(state.debugLogger).toBeUndefined();
+    } finally {
+      await provider.dispose();
+    }
+    expect(state.debugLogger).toBeUndefined();
+  });
+});
 
 describe('MistralProvider: session_scope debug event', () => {
   it('links the ACP session id to the scope label in the bridge debug log, content-free', async () => {
@@ -3633,20 +3758,16 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       const streamB = h.provider.streamSimple(MODEL, contextOf([user('b')]), {
         sessionId: 'pi-1',
       });
-      // Unfixed: the second rebuild's session/new arrives while the first
-      // is held (the loop exits early); fixed: it cannot arrive before the
-      // gate opens, so fall through after the bounded wait.
+      // Positive wait: the first rebuild is held inside its session/new.
+      await vi.waitFor(() => expect(newsSeen).toBe(1));
+      // Negative wait, bounded to 200 ms and documented as such: absence has
+      // no event to wait for. Unfixed, the second rebuild's session/new
+      // arrives while the first is held and this wait resolves, failing the
+      // assertion; fixed, it cannot arrive before the gate opens.
+      await expect(
+        vi.waitFor(() => expect(newsSeen).toBe(2), { timeout: 200, interval: 10 })
+      ).rejects.toThrow();
       const recordedOf = () => h.fake.agents.flatMap((a) => a.recorded);
-      for (
-        let i = 0;
-        i < 30 && recordedOf().filter((r) => r.method === 'session/new').length < 2;
-        i += 1
-      ) {
-        await sleep(10);
-      }
-      // Unfixed: let the un-serialized second turn finish while the first
-      // is still held; fixed: this is just a bounded wait.
-      await sleep(200);
       releaseFirstNew();
       const second = await Promise.race([collectStream(streamB), sleep(2_000).then(() => null)]);
       expect(second).not.toBeNull();

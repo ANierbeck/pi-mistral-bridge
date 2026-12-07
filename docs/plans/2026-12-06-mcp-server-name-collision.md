@@ -2,11 +2,14 @@
 
 ## Status
 
-done — 2026-12-06. Fix "unique server name per session" implemented on
-`feat/listener-per-scope` (Work item D, ADR-0019 Accepted); the owner-approved
-real run 7 verified it end-to-end (PASS: both scopes called only their own
-tool, `unauthorizedRequests=0`; docs/research/2026-12-06-two-concurrent-sessions-spike.md).
-Blocks a release of `main` after PR #38 (see Problem, "Release impact").
+done — 2026-12-06 (corrected 2026-12-07). The fix "unique server name per
+session" (Work item D, ADR-0019 Accepted) is merged in PR #39 (merge commit
+`94f941f`) and was verified end-to-end by the owner-approved real run 7
+(PASS: both scopes called only their own tool, `unauthorizedRequests=0`;
+docs/research/2026-12-06-two-concurrent-sessions-spike.md). The release
+block named in the original Problem is lifted. Solution step 2 (local
+reproduction of the mechanism without allowance) was not done; run 7
+verifies the fix, not the mechanism (see Verified against).
 Related: ADR-0018 (accepted), plan `2026-12-06-per-session-mcp-scope.md`,
 research `docs/research/2026-12-06-two-concurrent-sessions-spike.md`.
 
@@ -49,10 +52,11 @@ all in either session. Cause unknown: the published name is
 `fnmatch`, so the filter does not explain it. The bridge did not log
 `initialize`/`tools/list` yet, so it is open whether Vibe connected at all.
 
-Release impact: `0.2.0` used the env-level server (one shared server, no name
-collision) and is not affected. `main` since PR #38 is affected. `main` must
-not be released until this is fixed or mitigated (AGENTS.md §1: the owner
-decides, but this is a known regression).
+Release impact (as written when the problem was found): `0.2.0` used the
+env-level server (one shared server, no name collision) and is not affected;
+`main` since PR #38 was affected and must not have been released until this
+was fixed or mitigated (AGENTS.md §1: the owner decides). Resolved: the fix
+is merged in PR #39 (see Status).
 
 ## Solution
 
@@ -78,6 +82,54 @@ Work in order; every step ends with a stop-and-decide gate.
    two concurrent sessions in one process, each calls its own tool; plus a
    sequential case (session A, then B, then A again) because that is the
    common failure path.
+
+## Open decisions
+
+1. **Fix strategy.** Options, recommendation first:
+   - **Unique server name per ACP session** (e.g. `pi_<n>`), gating glob
+     covering all of them. Smallest change, keeps the shared process. Depends
+     on Vibe keeping state strictly per name, and run 3 is unexplained, so it
+     needs step 1/2 evidence first. The glob must stay as strict as today
+     (ADR-0006/0015/0016: only the bridge's own tools); prefix match on a
+     reserved prefix, not a bare `*`.
+   - **One vibe-acp process per ACP session.** Strongest isolation (all
+     process-wide state separate), independent of Vibe internals. Costs one
+     process start and memory per session and changes ADR-0007 (one process
+     per model alias). Idle shutdown already exists in the pool.
+   - **At most one live ACP session per process** (close the previous one when
+     a new key arrives). Cheap, but a returning main session must rebuild its
+     whole history (ADR-0003 cost), and truly concurrent sessions still
+     collide. Rejected as primary fix; possible interim mitigation.
+   Controller recommendation: unique names if step 1/2 confirm the name-keyed
+   state and explain run 3; otherwise process-per-session.
+   **Resolved (2026-12-06):** unique server name per ACP session, ADR-0019
+   (Accepted); verified by run 7.
+2. **Interim mitigation for `main`.** Whether to ship the "one live session
+   per process" mitigation (or revert PR #38's env removal) before the real
+   fix, if a release is wanted earlier. Owner decision.
+   **Resolved:** moot, no interim mitigation was shipped; the real fix
+   (decision 1) is merged in PR #39.
+3. **Allowance for step 5.** Needs a new owner go with budget (6 prompts are
+   already spent on this topic).
+   **Resolved (2026-12-06):** the owner approved run 7 (2 prompts, 64,887
+   tokens); it passed. The sequential case (session A, B, A again) named in
+   step 5 was not run separately.
+
+## Verified against
+
+- Repo: branch `feat/listener-per-scope` at `e9836a8` (PR #39), `main` at
+  `769d852`; vibe-acp 3.1.4.
+- Checked by reading: `app_server/_mcp_auth.py:173-183` and `:288-299`,
+  `core/tools/mcp/registry.py:455-470` (controller); the remaining line
+  references come from a scout report and were not re-read.
+- Still not verified: that the name-keyed mechanism is the exact cause
+  (run 7 verifies the fix end-to-end, not the mechanism); why run 3
+  produced no tool call; the exact failure text Vibe reports for the lost
+  call; whether the registry (`core/tools/manager.py:136`) is per session.
+- Work item D: implemented on top of `9ca33f9`; verified by unit tests
+  against the in-process fake agent and by the owner-approved real run 7
+  (2026-12-06, PASS — see Status;
+  docs/research/2026-12-06-two-concurrent-sessions-spike.md).
 
 ## Work item D — unique server name per session (ADR-0019)
 
@@ -108,44 +160,3 @@ Implements Open decision 1, first option (Solution steps 3 and 4).
   with spawn family `pi` (not run).
 - [x] One owner-approved real run (Solution step 5): two sessions `pi_1` /
   `pi_2` in one process — run 7, PASS (2 prompts; research doc, "Run 7").
-
-## Open decisions
-
-1. **Fix strategy.** Options, recommendation first:
-   - **Unique server name per ACP session** (e.g. `pi_<n>`), gating glob
-     covering all of them. Smallest change, keeps the shared process. Depends
-     on Vibe keeping state strictly per name, and run 3 is unexplained, so it
-     needs step 1/2 evidence first. The glob must stay as strict as today
-     (ADR-0006/0015/0016: only the bridge's own tools); prefix match on a
-     reserved prefix, not a bare `*`.
-   - **One vibe-acp process per ACP session.** Strongest isolation (all
-     process-wide state separate), independent of Vibe internals. Costs one
-     process start and memory per session and changes ADR-0007 (one process
-     per model alias). Idle shutdown already exists in the pool.
-   - **At most one live ACP session per process** (close the previous one when
-     a new key arrives). Cheap, but a returning main session must rebuild its
-     whole history (ADR-0003 cost), and truly concurrent sessions still
-     collide. Rejected as primary fix; possible interim mitigation.
-   Controller recommendation: unique names if step 1/2 confirm the name-keyed
-   state and explain run 3; otherwise process-per-session.
-2. **Interim mitigation for `main`.** Whether to ship the "one live session
-   per process" mitigation (or revert PR #38's env removal) before the real
-   fix, if a release is wanted earlier. Owner decision.
-3. **Allowance for step 5.** Needs a new owner go with budget (6 prompts are
-   already spent on this topic).
-
-## Verified against
-
-- Repo: branch `feat/listener-per-scope` at `e9836a8` (PR #39), `main` at
-  `769d852`; vibe-acp 3.1.4.
-- Checked by reading: `app_server/_mcp_auth.py:173-183` and `:288-299`,
-  `core/tools/mcp/registry.py:455-470` (controller); the remaining line
-  references come from a scout report and were not re-read.
-- Still not verified: that the name-keyed mechanism is the exact cause
-  (run 7 verifies the fix end-to-end, not the mechanism); why run 3
-  produced no tool call; the exact failure text Vibe reports for the lost
-  call; whether the registry (`core/tools/manager.py:136`) is per session.
-- Work item D: implemented on top of `9ca33f9`; verified by unit tests
-  against the in-process fake agent and by the owner-approved real run 7
-  (2026-12-06, PASS — see Status;
-  docs/research/2026-12-06-two-concurrent-sessions-spike.md).

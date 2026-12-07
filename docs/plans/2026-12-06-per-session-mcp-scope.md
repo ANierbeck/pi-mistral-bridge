@@ -9,8 +9,8 @@ branch `feat/listener-per-scope`, PR #39) is implemented and verified:
 C1–C5 green, full gates green, and the owner-approved run 7 against
 real vibe-acp 3.1.4 (2026-12-06, two prompts) confirmed per-session tool
 isolation with two concurrent sessions — see
-docs/research/2026-12-06-two-concurrent-sessions-spike.md. Remaining:
-merge of PR #39.
+docs/research/2026-12-06-two-concurrent-sessions-spike.md. PR #39 is merged
+(merge commit `94f941f`); nothing remains.
 Decision record: ADR-0018 (Accepted 2026-12-06).
 
 Update 2026-12-06 (review minors, `docs/plans/2026-12-06-review-minors-listener-lifecycle.md`):
@@ -162,8 +162,8 @@ Each test must be observed RED before the code change:
   RED: token-equality failure, both `session/new` records carried the same
   token (test/provider.test.ts:3172).
 - [x] T5 (`test/provider.test.ts`): a turn with no tools after a turn with
-  tools in the same session records `provider-no-tools` (content-free) and
-  calls `ui.notify`; a first turn with no tools does not. RED: no
+  tools in the same session records `provider-no-tools` (content-free,
+  severity `warning`, no `ui.notify`, decision 4); a first turn with no tools does not. RED: no
   `provider-no-tools` record existed yet (ENOENT, test/provider.test.ts:3235).
 - [x] Implement T1–T5 until green; then full gates (all green, see
   Verification).

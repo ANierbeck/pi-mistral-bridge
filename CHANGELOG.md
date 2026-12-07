@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
-## Unreleased
+## 0.3.0 - 2026-12-07
 
 ### Changed
 
@@ -16,7 +16,18 @@ Semantic Versioning.
   plus `mcp_request` (HTTP method, JSON-RPC method, tool name),
   `tools_listed`, an `unauthorized` reason (`closed` / `missing` /
   `mismatch`) and a provider `session_scope` event linking the ACP
-  session id to its scope. Never arguments, results, headers or tokens.
+  session id to its scope. Never arguments, results, headers or tokens. The
+  JSON-RPC method list of a batch is bounded to its first 20 entries (the
+  true count is logged as `rpcCount`), and the log redacts the tokens of open
+  scopes plus those of the 256 most recently closed ones instead of growing
+  with every session rebuild.
+- A late MCP tool-call wave (it arrives after the batch window, while the
+  batch is with Pi) is attributed to the parked prompt of its own session's
+  scope and delivered with it; before, it was dropped with an anomaly
+  whenever several prompts were parked (ADR-0018).
+- The provider-mode `VIBE_ENABLED_TOOLS` allowlist glob is now
+  `<family>_[0-9]*_pi__*` (was `<server>_pi__*`), matching the per-session
+  server names `<family>_<n>` and nothing else (ADR-0019).
 
 ### Fixed
 
@@ -52,7 +63,14 @@ Semantic Versioning.
   client-controlled names.
 - The error class shown to the user and written to the error record is
   bounded and sanitised: only the leading identifier of `error.name`
-  (letters, digits, `_`, `$`, at most 40 characters), `Error` otherwise.
+  (a letter, `_` or `$`, then letters, digits, `_` or `$`; at most 40
+  characters), `Error` otherwise.
+- The server name used to match Vibe's tool display names is normalised like
+  Vibe does it: every character outside `[A-Za-z0-9_$]` becomes `_` (was
+  `[^A-Za-z0-9_-]`, which kept hyphens that Vibe replaces).
+- A provider debug logger of a discarded bridge is dropped: a resource
+  creation made stale by a session reset no longer leaves its logger set, and
+  `openSession()` / dispose clear it.
 - A Pi session reset (`openSession()`) or dispose that overlaps the lazy
   creation of the bridge and process pool no longer dereferences a missing
   bridge or installs a stale pool: the stale creation closes the bridge it
@@ -65,8 +83,8 @@ Semantic Versioning.
   ADR-0013).
 - Debug log files (`mcp-bridge-<pid>.jsonl`, `vibe-acp-*.jsonl`) and
   `errors-<pid>.jsonl` are created with mode `0600`, and a log directory the
-  bridge creates with `0700` (they can hold full prompts and tool I/O). Files
-  and directories that already exist keep their mode.
+  bridge creates with `0700` (they can hold full prompts and tool I/O).
+  Directories that already exist keep their mode.
 - Provider mode closes the idle default-scope listener right after the
   bridge starts: that scope is never handed to Vibe (only its name feeds the
   tool allowlist), so one loopback port less stays open per provider

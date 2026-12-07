@@ -423,14 +423,13 @@ export class MistralProvider {
           appendLogLine(join(logDir, debugLogFileName('mcp-bridge')), line);
         }
       : undefined;
-    this.debugLogger = logger;
     const createBridge = this.options.createBridge ?? createMcpBridge;
     // openSession()/dispose() may reset the resources while this creation
     // awaits: the bridge stays in a local until the creation is known to be
     // current, and a stale run closes it instead of installing anything
     const generation = this.resourcesGeneration;
-    const failIfStale = async (bridge: McpBridge): Promise<void> => {
-      if (generation === this.resourcesGeneration) return;
+    const isStale = (): boolean => generation !== this.resourcesGeneration;
+    const failStale = async (bridge: McpBridge): Promise<never> => {
       await bridge.close().catch(() => {});
       throw new AcpClientError(
         'protocol',
@@ -444,7 +443,7 @@ export class MistralProvider {
       ...this.options.bridgeOptions,
       logger,
     });
-    await failIfStale(bridge);
+    if (isStale()) await failStale(bridge);
     // The default scope is never handed to Vibe in provider mode (only its
     // name and token are used below, for the allowlist glob and log
     // redaction): close its idle listener right away (ADR-0018).
@@ -454,7 +453,13 @@ export class MistralProvider {
       await bridge.close().catch(() => {});
       throw error;
     }
-    await failIfStale(bridge);
+    // Check and assign without an await in between: an await here would let
+    // openSession()/dispose() reset the resources in the gap and this run would
+    // then install a stale bridge + pool after the reset. Only the stale
+    // branch awaits (closing its own bridge).
+    if (isStale()) await failStale(bridge);
+    // only a current creation may log: a stale run must not leave its (closed) bridge's logger set
+    this.debugLogger = logger;
     this.bridge = bridge;
     // batch handlers are registered per ACP session scope in startRebuild (ADR-0018)
     this.pool = new VibeProcessPool({
@@ -491,6 +496,7 @@ export class MistralProvider {
     this.pool = null;
     this.bridge = null;
     this.resourcesPromise = null;
+    this.debugLogger = undefined;
     this.resourcesGeneration += 1;
     // bridge.close() answers every scope's parked calls (ADR-0018)
     this.scopes.clear();

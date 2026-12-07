@@ -319,7 +319,8 @@ to anything under Vibe's own directory.
   directory grows with every Pi process; remove old files by hand.
   The bridge log (`mcp-bridge-<pid>.jsonl`) records request metadata only:
   client-supplied names (JSON-RPC method, tool name) are cut to 100
-  characters, a Pi tool name is cut the same way, and a request target is
+  characters, a JSON-RPC batch lists at most its first 20 methods (the true
+  count is logged as `rpcCount`), a Pi tool name is cut the same way, and a request target is
   logged as its path only (no query string, and for an absolute-form target
   neither host nor userinfo), also cut to 100 characters. The `callId` in it is a plain SHA-256
   over the turn, the tool name and the tool arguments: it is **not a secret**
