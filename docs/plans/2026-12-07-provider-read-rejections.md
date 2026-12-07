@@ -7,6 +7,14 @@ the open decisions. Independent of
 `docs/plans/2026-12-07-provider-usage-per-step.md` (the compaction loop);
 either plan can land first.
 
+Update 2026-12-07 (research addendum in
+`docs/research/2026-12-07-provider-compaction-loop-and-read-rejections.md`):
+vibe-acp 3.2.1 does not change the builtin gate, and it does not stop the
+model from seeing denied builtins, as far as the source shows. The rejections
+are the bridge's own allowlist decision, so a Vibe upgrade cannot remove them.
+Steps 1 and 2 below stay the fix. Blocker for any upgrade: 3.2.1 refuses the
+`permission = "allow"` line under `[tools.task]` in the owner's Vibe config.
+
 ## Problem
 
 Workers on `mistral-bridge/*` models report "no tool access" and spend turns

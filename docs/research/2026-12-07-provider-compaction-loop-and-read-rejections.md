@@ -160,6 +160,73 @@ model never sees builtins at all. Vibe 3.1.4 has no known equivalent: the
 (`src/vibe-protocol.ts`, `VIBE_ENV.ENABLED_TOOLS` comment). Not checked: whether
 Vibe offers another switch that removes definitions.
 
+## Addendum 2026-12-07: does a newer vibe-acp fix finding B?
+
+Checked: PyPI `mistral-vibe` 3.1.5 (2026-11-24), 3.2.0 (2026-12-01) and 3.2.1
+(2026-12-03). Wheel sources of 3.1.4 and 3.2.1 diffed (read only), release notes
+of 3.1.5 to 3.2.1 read, and `vibe-acp` 3.2.1 started in a separate venv for an
+ACP handshake (no prompt, no model call; the globally installed 3.1.4 is
+unchanged).
+
+Source comparison (3.1.4 -> 3.2.1):
+
+- The builtin gate is unchanged in logic: `_rust_tool_modes`
+  (`vibe/app_server/_runtime.py`), `RUST_BUILTIN_TOOL_SOURCES`
+  (`vibe/app_server/_unified_permissions.py`), the `enabled_tools` filter
+  (`vibe/core/tools/manager.py`) and the `tool_denied` path.
+- Which builtin definitions are sent to the model is decided by the compiled
+  Rust runtime (`_native.abi3.so`). It cannot be read from the Python source.
+  Whether a denied builtin is still advertised to the model is therefore not
+  settled for 3.2.1. The 3.1.4 observation (`src/vibe-protocol.ts`, comment at
+  `VIBE_ENV.ENABLED_TOOLS`) is not re-checked.
+- No release note from 3.1.5 to 3.2.1 says that denied builtins leave the
+  model's tool list. Related entries: 3.2.0 stops offering MCP tools that only
+  their app may call (MCP, not builtins); `outside_workdir = "deny"` (3.0.3,
+  already in 3.1.4) refuses out-of-workdir access with a tool error instead of
+  a prompt.
+- The ACP permission request is now self-describing (`permission_tool_call`:
+  title, kind, raw input, `_meta.tool_name`). The `toolCallId` semantics are
+  unchanged. The names the bridge depends on (`_meta.tool_name`,
+  `effect_kind`, `usage_update._meta`, `VIBE_ENABLED_TOOLS`,
+  `VIBE_ENABLE_AUTO_APPROVE`) still exist.
+
+The rejections are the bridge's own decision, not Vibe's: `providerPermissionRequest`
+(`src/acp-client.ts`) applies the ADR-0014 allowlist. A Vibe upgrade cannot
+change those decisions. It can only change whether the model calls a builtin
+at all. Plan 2 steps 1 and 2 remain the fix for the rejections.
+
+Handshake (`initialize` and `session/new`; no prompt):
+
+- 3.2.1 with the owner's `~/.vibe/config.toml`: `session/new` fails with code
+  -31002, "Cannot load the Vibe config. tools: tools.task: permission 'allow'
+  is not one of 'always', 'never', 'ask'." The cause is the line
+  `permission = "allow"` under `[tools.task]`.
+- 3.1.4 accepts the same file. It ignores the invalid value and falls back to
+  the tool's default (`_declared_permission`, `vibe/app_server/_runtime.py`,
+  3.1.4).
+- 3.2.1 with an empty `VIBE_HOME`: `session/new` succeeds. The modes are
+  `ask`, `accept-edits`, `auto-approve`. `smart-approve` is no longer listed.
+  `plan` and `edit` are listed in neither version; the bridge already falls
+  back for them.
+
+Consequence: on this machine, upgrading to 3.2.1 breaks every provider and
+AskVibe session until the invalid `[tools.task]` line is removed from the
+Vibe-owned config. Removing it matches what 3.1.4 effectively did. The bridge
+does not write Vibe config (AGENTS.md section 14); the owner decides.
+
+Open, and needs owner approval because it calls a model:
+
+- One prompt on 3.2.1 that asks for a file outside the allowlist, to see
+  whether the denied builtin is still in the model's tool list.
+- A bridge integration run against 3.2.1 (`vibeAcpPath` in `mistral-bridge.json`
+  points at a separate binary).
+
+Other ACP clients: the same `vibe-acp` process sends the same
+`session/request_permission` for builtins to every client. A client with a UI
+(IntelliJ, Zed) can show the request to a person. The automatic `reject_once`
+is specific to the bridge's provider mode and to headless AskVibe runs. IntelliJ
+was not tested; this is read from the code.
+
 ## Not checked
 
 - Which context window Pi used for the compaction decision (the session model
