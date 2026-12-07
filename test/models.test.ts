@@ -727,7 +727,7 @@ describe('thinking_levels: explicit empty list (ADR-0024)', () => {
     try {
       const models = await catalog.discover();
       expect(models[0]).toMatchObject({ id: 'api-id-one', reasoning: false });
-      expect(models[0].thinkingLevelMap).toBeUndefined();
+      expect((models[0] as { thinkingLevelMap?: unknown }).thinkingLevelMap).toBeUndefined();
     } finally {
       catalog.dispose();
     }
