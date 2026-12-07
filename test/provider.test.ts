@@ -2143,8 +2143,7 @@ describe('MistralProvider: resource creation check-and-assign is atomic (C1)', (
       const fake = makeFakeSpawn({ promptScript: textTurnScript });
       let firstClosed = false;
       const created: McpBridge[] = [];
-      let provider!: MistralProvider;
-      provider = new MistralProvider({
+      const provider: MistralProvider = new MistralProvider({
         config: CONFIG,
         cwd: CWD,
         aliasByApiId: ALIAS_BY_API_ID,
