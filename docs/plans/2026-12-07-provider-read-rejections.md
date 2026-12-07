@@ -15,6 +15,13 @@ are the bridge's own allowlist decision, so a Vibe upgrade cannot remove them.
 Steps 1 and 2 below stay the fix. Blocker for any upgrade: 3.2.1 refuses the
 `permission = "allow"` line under `[tools.task]` in the owner's Vibe config.
 
+Update 2026-12-07 (owner observation, confirmed in the logs): the main
+damage in this project is not `read_file` but the gated shell and write
+builtins. `bash` was denied 450 times (178 on 2026-12-06), `edit` 32,
+`write_file` 27. Those calls never reach the permission handler, so the
+statistics below undercount the problem; see the "Correction" section of the
+research note. Solution step 1 therefore comes first and is widened.
+
 ## Problem
 
 Workers on `mistral-bridge/*` models report "no tool access" and spend turns
@@ -45,10 +52,15 @@ but does not hide builtin definitions, `src/vibe-protocol.ts`).
 
 1. **Tell the model where to go.** Extend `HISTORY_PREAMBLE`
    (`src/transcript.ts`; it opens every ACP session, because every session
-   starts with a rebuild prompt) by one sentence: the builtin `read_file`
-   only reads the working directory and a few allowlisted locations; for any
-   other path use `pi__read`, and after a denied read retry with `pi__read`
-   instead of giving up. This is prompt text, inside ADR-0001/§14.
+   starts with a rebuild prompt) by: Vibe's own `bash`, `edit`, `write_file`
+   and process tools are disabled in this session and always fail; run
+   commands, edits and writes with the matching `pi__` tools (`pi__bash`,
+   `pi__edit`, `pi__write`), which are available as MCP tools. The builtin
+   `read_file` only reads the working directory and a few allowlisted
+   locations; for any other path use `pi__read`, and after a denied read
+   retry with `pi__read` instead of giving up. The sentence names tool
+   categories, not the session's tool list, because Pi's tool names can
+   differ per session. This is prompt text, inside ADR-0001/§14.
 2. **Allow Pi's git package directory by default.** Add `~/.pi/agent/git` to
    the default read allowlist — the same trust class as the already allowed
    `~/.pi/agent/npm` (packages the user installed into Pi). The fixed deny

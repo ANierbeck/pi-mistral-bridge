@@ -160,6 +160,36 @@ model never sees builtins at all. Vibe 3.1.4 has no known equivalent: the
 (`src/vibe-protocol.ts`, `VIBE_ENV.ENABLED_TOOLS` comment). Not checked: whether
 Vibe offers another switch that removes definitions.
 
+## Correction 2026-12-07: finding B was incomplete — gated builtins are the main cause
+
+The permission statistics above count only `session/request_permission`.
+A builtin outside `VIBE_ENABLED_TOOLS` never reaches that path: Vibe denies it
+itself (`tool_denied`, `approvalSource: "never"`, ADR-0006/0011), so the bridge
+never sees a request. Counting those denials in all debug logs
+(`tool_call_update` with `approvalSource: "never"`, tool from
+`_meta.tool_name`, content-free):
+
+| tool | denied by policy |
+|------|-----------------:|
+| `bash` | 450 |
+| `read_file` | 149 |
+| `edit` | 32 |
+| `write_file` | 27 |
+| `process.start` | 25 |
+| `process.list` | 8 |
+| `skill` | 3 |
+
+2026-12-06 alone: `bash` 178, `edit` 26, `process.start` 11, `write_file` 8.
+
+The models see these builtins as direct tools, but not Pi's tools: in the
+sessions of 2026-12-06 a model calls `search_tool_functions` 21–32 times per
+session to find `pi__*` and `bash` 12–16 times (all denied). That is why work
+that needs a shell, editing or writing — building this extension — stalls
+in this project, while read-only work hardly notices. The "workers without
+tool access" were this, not the 53 `read_file` rejections. Not intended by
+the design (ADR-0011 only expected friction, not a stall), and the bridge
+gives the model no hint.
+
 ## Addendum 2026-12-07: does a newer vibe-acp fix finding B?
 
 Checked: PyPI `mistral-vibe` 3.1.5 (2026-11-24), 3.2.0 (2026-12-01) and 3.2.1
