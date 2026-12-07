@@ -30,6 +30,14 @@ Semantic Versioning.
   the cached tokens that `promptTokens` includes. A step larger than the
   reported context window writes one content-free `usage-implausible`
   warning.
+- Provider mode: the rebuild prompt now opens with a tool hint
+  (`PROVIDER_TOOL_GUIDANCE`). Vibe's own `bash`, `edit`, `write_file` and
+  process builtins stay visible to the model but are gated off, so models
+  tried them first and every call failed (450 denied `bash` calls in the
+  owner's logs); work that needs a shell or edits, such as building this
+  extension, stalled. The hint says these tools are switched off, names the
+  `pi__` tools to use instead and the `pi__read` fallback for `read_file`
+  outside the working directory.
 - MCP bridge debug log and error answer no longer echo untruncated
   client-supplied text: a tool name is cut to 100 characters in the log and
   in the "unknown tool" answer, and `unauthorized` / `authorized` events log
