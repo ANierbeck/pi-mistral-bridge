@@ -51,6 +51,7 @@ import {
 } from './acp-client.ts';
 import type { BridgeConfig } from './config.ts';
 import { errorNameOf, resolveErrorSink, type ErrorSink } from './error-log.ts';
+import { safeDiagnosticText } from './diagnostic-text.ts';
 import { MODEL_OPTION_META_THINKING_LEVELS } from './vibe-protocol.ts';
 
 /** Pi's builtin provider name that the bridge must never register or shadow (AGENTS.md §6). */
@@ -299,6 +300,32 @@ export interface ModelCatalogOptions {
     | undefined;
 }
 
+/** One-line description of a thrown value (never `[object Object]`). */
+function describeError(error: unknown): string {
+  // stored for the doctor: redacted here, so no credential is kept in memory
+  return safeDiagnosticText(rawErrorText(error));
+}
+
+function rawErrorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error) ?? 'unknown error';
+  } catch {
+    return 'unknown error';
+  }
+}
+/** Outcome of the most recent discovery run (initial or background), for the doctor command. */
+export interface DiscoveryOutcome {
+  ok: boolean;
+  /** Epoch ms of the attempt. */
+  at: number;
+  /** Classified failure message when `ok` is false. */
+  error?: string | undefined;
+  /** Model count the catalog held after the attempt. */
+  modelCount: number;
+}
+
 /**
  * The model catalog: owns the discovered model list, the alias map (API id →
  * alias, the pool routing key, ADR-0007) and the per-API-id capability cache;
@@ -318,6 +345,7 @@ export class ModelCatalog {
   private timer: NodeJS.Timeout | null = null;
   private discoveryInFlight: Promise<DiscoveredModel[]> | null = null;
   private disposed = false;
+  private lastOutcome: DiscoveryOutcome | null = null;
 
   constructor(options: ModelCatalogOptions) {
     this.options = options;
@@ -333,6 +361,14 @@ export class ModelCatalog {
   /** API model id → Vibe alias (the process-pool key, ADR-0007). */
   get aliasMap(): ReadonlyMap<string, string> {
     return this.aliasByApiId;
+  }
+
+  /**
+   * Outcome of the most recent discovery attempt (initial or background), or
+   * null before the first one settled. Read by `/mistral-bridge.doctor`.
+   */
+  get lastDiscovery(): DiscoveryOutcome | null {
+    return this.lastOutcome;
   }
 
   /**
@@ -353,12 +389,18 @@ export class ModelCatalog {
    * non-empty list.
    */
   async discover(): Promise<readonly ProviderModelConfig[]> {
-    const discovered = await this.runDiscovery();
-    if (discovered.length === 0) {
-      throw new Error(`the 'model' config option of session/new listed no models`);
+    try {
+      const discovered = await this.runDiscovery();
+      if (discovered.length === 0) {
+        throw new Error(`the 'model' config option of session/new listed no models`);
+      }
+      this.applyDiscovered(discovered);
+      this.recordDiscovery(null);
+      return this.currentModels;
+    } catch (error) {
+      this.recordDiscovery(error);
+      throw error;
     }
-    this.applyDiscovered(discovered);
-    return this.currentModels;
   }
 
   /**
@@ -374,15 +416,32 @@ export class ModelCatalog {
         throw new Error(`the 'model' config option of session/new listed no models`);
       }
       this.applyDiscovered(discovered);
+      this.recordDiscovery(null);
     } catch (error) {
+      this.recordDiscovery(error);
       if (!this.disposed) {
+        // an error, not a warning: ADR-0013 shows errors in the UI, and the user
+        // must see that the list is stale (the list itself keeps working)
         this.onAnomaly({
-          severity: 'warning',
+          severity: 'error',
           category: 'model-catalog',
           message: `model refresh failed — keeping the previous model list (${errorNameOf(error)})`,
         });
       }
     }
+  }
+
+  /** Records one attempt for {@link lastDiscovery} (`error` null = success). */
+  private recordDiscovery(error: unknown): void {
+    // A disposed catalog aborts its in-flight discovery on purpose (session
+    // shutdown); that is not a discovery failure and must not surface as one.
+    if (this.disposed) return;
+    this.lastOutcome = {
+      ok: error === null,
+      at: Date.now(),
+      error: error === null ? undefined : describeError(error),
+      modelCount: this.modelsValue.length,
+    };
   }
 
   /** Starts the background refresh timer (`config.modelRefreshIntervalMs`, unref'd). */
@@ -443,18 +502,30 @@ export class ModelCatalog {
   /** Installs a fresh discovery result and publishes when anything changed. */
   private applyDiscovered(discovered: DiscoveredModel[]): void {
     const before = this.fingerprint();
+    const nextModels = discovered.map((d) => this.toProviderModel(d));
+    const nextAliasByApiId = new Map(discovered.map((d) => [d.apiId, d.alias]));
+    if (JSON.stringify([nextModels, [...nextAliasByApiId]]) !== before) {
+      // Publish BEFORE committing: if onModels throws (registerProvider
+      // rejected the list), the catalog keeps the previous state, so the next
+      // discovery sees a changed fingerprint and retries the publication
+      // instead of leaving Pi with a list the catalog believes it published.
+      this.onModels?.(nextModels, nextAliasByApiId);
+    }
     this.entries = discovered;
-    this.aliasByApiId = new Map(discovered.map((d) => [d.apiId, d.alias]));
-    this.modelsValue = discovered.map((d) => this.toProviderModel(d));
-    if (this.fingerprint() !== before) this.onModels?.(this.modelsValue, this.aliasByApiId);
+    this.aliasByApiId = nextAliasByApiId;
+    this.modelsValue = nextModels;
   }
 
   /** Re-maps the current entries (capability cache changed) and publishes on change. */
   private republishIfChanged(): void {
     if (this.entries.length === 0) return;
     const before = this.fingerprint();
-    this.modelsValue = this.entries.map((d) => this.toProviderModel(d));
-    if (this.fingerprint() !== before) this.onModels?.(this.modelsValue, this.aliasByApiId);
+    const nextModels = this.entries.map((d) => this.toProviderModel(d));
+    if (JSON.stringify([nextModels, [...this.aliasByApiId]]) !== before) {
+      // Same publish-before-commit order as applyDiscovered.
+      this.onModels?.(nextModels, this.aliasByApiId);
+    }
+    this.modelsValue = nextModels;
   }
 
   private fingerprint(): string {

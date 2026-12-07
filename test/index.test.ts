@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import {
   normalizeContext,
   type Api,
@@ -69,16 +69,23 @@ const MODEL: Model<Api> = {
 
 // ------------------------------------------------------------------- fake pi
 
+interface FakeCommand {
+  description?: string | undefined;
+  handler: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
+}
+
 interface FakePi {
   pi: ExtensionAPI;
   registrations: Array<{ name: string; config: any }>;
   tools: Array<{ name: string; definition: any }>;
+  commands: Map<string, FakeCommand>;
   handlers: Map<string, (event: any, ctx: any) => unknown>;
 }
 
 function makeFakePi(): FakePi {
   const registrations: FakePi['registrations'] = [];
   const tools: FakePi['tools'] = [];
+  const commands: FakePi['commands'] = new Map();
   const handlers: FakePi['handlers'] = new Map();
   const pi = {
     registerProvider: (name: string, config: unknown) => {
@@ -87,12 +94,15 @@ function makeFakePi(): FakePi {
     registerTool: (definition: any) => {
       tools.push({ name: definition.name, definition });
     },
+    registerCommand: (name: string, options: FakeCommand) => {
+      commands.set(name, options);
+    },
     on: (event: string, handler: (event: any, ctx: any) => unknown) => {
       handlers.set(event, handler);
       return () => handlers.delete(event);
     },
   } as unknown as ExtensionAPI;
-  return { pi, registrations, tools, handlers };
+  return { pi, registrations, tools, commands, handlers };
 }
 
 async function waitFor(cond: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
@@ -507,6 +517,76 @@ describe('extension lifecycle wiring (session_start / session_shutdown)', () => 
       await waitFor(
         () => fake.children.every((c) => c.killedWith.length > 0),
         'all children killed'
+      );
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('registers the diagnostics commands and reports the discovered models through the session UI', async () => {
+    const fake: FakeSpawnHarness = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { pi, registrations, handlers, commands } = makeFakePi();
+    const provider = registerMistralProvider(pi, CONFIG, {
+      cwd: CWD,
+      spawnChild: fake.spawnChild,
+      logDir: LOG_DIR,
+      onWarn: () => {},
+    });
+    try {
+      await waitFor(() => registrations.length === 1, 'provider registration');
+      expect([...commands.keys()].sort()).toEqual([
+        'mistral-bridge.doctor',
+        'mistral-bridge.models',
+      ]);
+
+      const notes: Array<{ text: string; type: string | undefined }> = [];
+      const ctx = {
+        hasUI: true,
+        ui: { notify: (text: string, type?: string) => notes.push({ text, type }) },
+      } as unknown as ExtensionCommandContext;
+      await handlers.get('session_start')!({ type: 'session_start' }, ctx);
+
+      const doctor = commands.get('mistral-bridge.doctor');
+      if (!doctor) throw new Error('doctor command not registered');
+      await doctor.handler('', ctx);
+      expect(notes.at(-1)?.text).toContain('discovery: ok');
+      expect(notes.at(-1)?.text).toContain('api-id-one (Model One) → alias alias-one');
+      expect(notes.at(-1)?.type).toBe('info');
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('routes background refresh failures to the session UI', async () => {
+    const fake: FakeSpawnHarness = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { pi, registrations, handlers } = makeFakePi();
+    const provider = registerMistralProvider(
+      pi,
+      { ...CONFIG, modelRefreshIntervalMs: 25 },
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: () => {},
+      }
+    );
+    try {
+      await waitFor(() => registrations.length === 1, 'provider registration');
+      const notes: string[] = [];
+      const ctx = {
+        hasUI: true,
+        ui: { notify: (text: string) => notes.push(text) },
+      } as unknown as ExtensionCommandContext;
+      await handlers.get('session_start')!({ type: 'session_start' }, ctx);
+
+      fake.behavior.failInitialize = true; // every later spawn fails the handshake
+      await waitFor(
+        () => notes.some((note) => note.includes('model refresh failed')),
+        'refresh anomaly in the UI'
       );
     } finally {
       await provider.dispose();

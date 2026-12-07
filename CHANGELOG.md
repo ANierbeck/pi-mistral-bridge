@@ -29,6 +29,10 @@ Semantic Versioning.
   `<family>_[0-9]*_pi__*` (was `<server>_pi__*`), matching the per-session
   server names `<family>_<n>` and nothing else (ADR-0019).
 
+- A failed background model refresh is reported as an error (not a warning):
+  it keeps the previous model list, and ADR-0013 shows errors in the UI, so
+  the stale list is visible. The doctor reports the failure too.
+
 ### Fixed
 
 - Provider mode: a Pi assistant message now carries the usage of the last
@@ -103,6 +107,72 @@ Semantic Versioning.
   so no session or scope is orphaned, a prompt that cannot start
   closes its session scope, `openScope` rejects on a closed bridge,
   and the `provider-no-tools` anomaly is downgraded to `warning`.
+
+- A timer config value (`toolPreTimeoutMs`, `abortWatchdogMs`,
+  `discoveryTimeoutMs`, `startupDiscoveryTimeoutMs`, `processIdleTimeoutMs`,
+  `modelRefreshIntervalMs`) above Node's 32-bit timer limit (2147483647 ms) is
+  now a config error instead of overflowing to 1 ms and turning every call or
+  the refresh loop into a hot loop.
+- Config errors for an out-of-range number now show the offending value in the
+  message instead of `[object Object]`-style junk; positives also require a
+  finite value.
+- `VIBE_ENABLED_TOOLS` globs are built from Vibe's normalized server name
+  (`[^A-Za-z0-9_$]` → `_`, vibe 3.1.4), matching the name Vibe publishes for
+  `pi__` tools; the family name is normalized the same way;
+  a non-default `providerName` (for example `pi.bridge`) no longer produces a
+  glob that matches nothing and policy-denies every Pi tool without a
+  permission request.
+
+- A timer config value (`toolPreTimeoutMs`, `abortWatchdogMs`,
+  `discoveryTimeoutMs`, `startupDiscoveryTimeoutMs`, `processIdleTimeoutMs`,
+  `modelRefreshIntervalMs`) above Node's 32-bit timer limit (2147483647 ms) is
+  now a config error instead of overflowing to 1 ms and turning every call or
+  the refresh loop into a hot loop.
+- Config errors for an out-of-range number now show the offending value in the
+  message instead of `[object Object]`-style junk; positives also require a
+  finite value.
+- `VIBE_ENABLED_TOOLS` globs are built from Vibe's normalized server name
+  (`[^A-Za-z0-9-]` → `_`), matching the name Vibe publishes for `pi__` tools;
+  a non-default `providerName` (for example `pi.bridge`) no longer produces a
+  glob that matches nothing and policy-denies every Pi tool without a
+  permission request.
+- A failed `vibe-acp` spawn (`ENOENT`, `EACCES`) is now a clean startup
+  rejection instead of an uncaught child `'error'` that could take the Pi host
+  down; once the process is running, the same handler marks it dead so pending
+  requests fail through the exit path (AGENTS.md §15).
+- `VibeProcessPool.dispose()` aborts and awaits in-flight starts: a child stuck
+  in `initialize` has no pool entry yet, so it used to outlive the pool.
+- `session/cancel` arms its watchdog before sending the notification. A
+  rejecting `session/cancel` on a live child now fails the turn and kills the
+  child (the `aborted` path) instead of leaving the prompt hung; abort handlers
+  that swallow the rejection can no longer strand a turn.
+- Tool-call metadata is dropped on the call's terminal `tool_call_update`
+  (a long-lived session retained every id and `rawInput` until it closed), and
+  the exit information recorded by `terminate()` / `killNow()` is the child's
+  real exit, so error text reports the actual code/signal instead of
+  `code null, signal none`.
+- `ask_vibe` no longer reports the requested mode as `vibeModeId` when the
+  session advertised no modes and nothing was set; it reports the session's
+  current mode (`modes.currentModeId`) or `unknown`.
+- Command output is sanitized on both channels: terminal escape and control
+  characters from config values, model names and discovery errors are
+  neutralized, and `Bearer` values are redacted before printing.
+- The doctor report includes the startup-discovery timeout and the model-refresh
+  interval, and a failed discovery now carries its remediation hint even when
+  older models remain registered.
+- A refresh aborted by session shutdown is reported as a shutdown warning, not
+  as a discovery failure, and `lastDiscovery` is not overwritten by that abort.
+- A background discovery failure now reaches the session UI: `ModelCatalog` gets
+  the extension's error sink (ADR-0013), which shows it through `ctx.ui.notify`.
+- A discovery result is published to Pi before the catalog commits it, so a
+  throwing publication (`registerProvider`) is retried on the next discovery
+  instead of leaving Pi with a list the catalog believes it published.
+
+- Diagnostic output and the recorded discovery error also redact `token=`,
+  `api_key:`, `password=` and `sk-…` style credentials, not only Bearer
+  tokens. The discovery error is redacted when it is stored, not only when shown.
+- The doctor says "not run" instead of "still running" when a provider-name
+  collision left no catalog.
 
 ### Added
 
@@ -179,6 +249,20 @@ Semantic Versioning.
 
 ### Added
 
+- `/mistral-bridge.doctor` renders one sanitized diagnostic report inside Pi:
+  provider name, `vibe-acp` command, which config files exist, the effective
+  timeouts and `ask_vibe`/debug state, the registered models with their Vibe
+  aliases, the last discovery outcome and a remediation hint (no token, prompt
+  or transcript content). `/mistral-bridge.models [refresh]` lists the models,
+  and `refresh` forces a new discovery. Both explain a provider-name collision
+  instead of printing an empty list, and write to `ui.notify` in TUI/RPC mode
+  and to stdout when there is no UI.
+- Warnings and anomalies go through the ADR-0013 sink: `ctx.ui.notify` while a
+  session UI is attached, so they show up in the transcript instead of painting
+  over the TUI, and a record in `errors-<pid>.jsonl`. Nothing is written to
+  stderr on the runtime path.
+- `ModelCatalog.lastDiscovery` records the outcome of the most recent discovery
+  (initial or background refresh) for the doctor.
 - Provider mode reports a Vibe rate limit to Pi through the `onResponse`
   stream option: status `429` with empty headers, once per failed attempt and
   before the terminal error event. No `retry-after` is sent because Vibe gives
@@ -221,7 +305,6 @@ Semantic Versioning.
   fabricated tool output. Seen after compactions on a large model. A
   tool-less answer that quotes such a marker at the start of a line costs one
   corrective turn (ADR-0012).
-
 ## 0.1.3 - 2026-11-27
 
 ### Fixed

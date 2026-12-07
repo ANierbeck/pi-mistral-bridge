@@ -385,6 +385,92 @@ describe('ModelCatalog background refresh (ADR-0007: aliases volatile, re-read t
     }
   });
 
+  it('records the last discovery outcome for the doctor command', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { catalog } = makeCatalog(fake);
+    try {
+      expect(catalog.lastDiscovery).toBeNull();
+
+      await catalog.discover();
+      expect(catalog.lastDiscovery?.ok).toBe(true);
+      expect(catalog.lastDiscovery?.modelCount).toBe(1);
+      expect(catalog.lastDiscovery?.error).toBeUndefined();
+
+      fake.behavior.failInitialize = true; // every later spawn fails the handshake
+      await catalog.refresh();
+      expect(catalog.lastDiscovery?.ok).toBe(false);
+      expect(catalog.lastDiscovery?.error).toBeTruthy();
+      expect(catalog.lastDiscovery?.modelCount).toBe(1); // the old list was kept
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('keeps credentials out of the recorded discovery error', async () => {
+    // a spawn that throws with a credential in its message: the raw text must not
+    // reach the catalog's recorded outcome (the doctor displays it)
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { catalog } = makeCatalog(fake, {
+      spawnChild: () => {
+        throw new Error('spawn rejected: token=s3cr3t-value-42');
+      },
+    });
+    try {
+      await catalog.refresh();
+      expect(catalog.lastDiscovery?.ok).toBe(false);
+      expect(catalog.lastDiscovery?.error).toContain('spawn rejected');
+      expect(catalog.lastDiscovery?.error).not.toContain('s3cr3t-value-42');
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('does not record a failure for the abort caused by dispose()', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { catalog } = makeCatalog(fake);
+    const pending = catalog.discover();
+    catalog.dispose();
+    await expect(pending).rejects.toBeTruthy();
+    expect(catalog.lastDiscovery).toBeNull();
+  });
+
+  it('keeps the previous state when publication throws, so the next discovery retries it', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const published: string[][] = [];
+    let failNext = true;
+    const catalog = new ModelCatalog({
+      config: CONFIG,
+      cwd: CWD,
+      spawnChild: fake.spawnChild,
+      logDir: LOG_DIR,
+      onModels: (models): void => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('registerProvider failed');
+        }
+        published.push(models.map((model) => model.id));
+      },
+    });
+    try {
+      await expect(catalog.discover()).rejects.toThrow(/registerProvider failed/);
+      expect(catalog.currentModels).toEqual([]); // nothing committed
+
+      await catalog.discover();
+      expect(published).toEqual([['api-id-one']]);
+      expect(catalog.currentModels.map((model) => model.id)).toEqual(['api-id-one']);
+    } finally {
+      catalog.dispose();
+    }
+  });
+
   it('an empty refresh result does not wipe a non-empty list', async () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
@@ -464,6 +550,7 @@ function makeFakePi(): FakePi {
       registrations.push({ name, config });
     },
     registerTool: () => {},
+    registerCommand: () => {},
     on: (event: string, handler: (event: any, ctx: any) => unknown) => {
       handlers.set(event, handler);
       return () => handlers.delete(event);

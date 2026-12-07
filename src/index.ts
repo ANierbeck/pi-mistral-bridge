@@ -51,6 +51,7 @@ import type {
 import { getBuiltinProviders } from '@earendil-works/pi-ai/providers/all';
 import { DEFAULT_PROVIDER_NAME, loadConfig, type BridgeConfig } from './config.ts';
 import type { SpawnChildFn } from './acp-client.ts';
+import { registerBridgeCommands } from './commands.ts';
 import { MistralProvider } from './provider.ts';
 import { registerAskVibeTool, type AskVibeManager, type RegisterAskVibeDeps } from './ask-vibe.ts';
 import { ModelCatalog, PI_BUILTIN_MISTRAL_PROVIDER } from './models.ts';
@@ -121,6 +122,10 @@ export interface RegisterMistralProviderDeps {
   onWarn?: ErrorSink | undefined;
   /** Debug and error log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
   logDir?: string | undefined;
+  /** Home directory for the doctor report's config paths; defaults to `os.homedir()`. */
+  home?: string | undefined;
+  /** Headless sink for command output (print/RPC mode); defaults to stdout. */
+  commandWrite?: ((text: string) => void) | undefined;
 }
 
 /**
@@ -276,7 +281,24 @@ function registerProviderWithStartup(
       onAnomaly,
       logDir: deps.logDir,
     });
+    // The doctor still explains the state, and the models command points at it.
+    registerBridgeCommands(pi, {
+      config,
+      cwd,
+      home: deps.home,
+      catalog: null,
+      notRegisteredReason:
+        `"providerName" is "${config.providerName}", which collides with a provider Pi already ` +
+        `registers — nothing was registered (AGENTS.md §6); pick a unique name (default ` +
+        `"${DEFAULT_PROVIDER_NAME}") in mistral-bridge.json, then /reload`,
+      write: deps.commandWrite,
+    });
+    pi.on('session_start', (_event, ctx) => {
+      errors.setUi(uiOf(ctx));
+      void provider.openSession();
+    });
     pi.on('session_shutdown', () => {
+      errors.setUi(undefined);
       void provider.dispose();
     });
     return { provider, startupReady: Promise.resolve() };
@@ -329,6 +351,14 @@ function registerProviderWithStartup(
   catalogRef.current = catalog;
   provider.onDispose(() => catalog.dispose());
   catalog.startRefresh();
+  // Diagnostics inside Pi (`/mistral-bridge.doctor`, `/mistral-bridge.models`).
+  registerBridgeCommands(pi, {
+    config,
+    cwd,
+    home: deps.home,
+    catalog,
+    write: deps.commandWrite,
+  });
 
   // First discovery (ADR-0005): kicked off at load and awaited by the async
   // extension factory (bounded by `startupDiscoveryTimeoutMs`, see

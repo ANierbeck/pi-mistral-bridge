@@ -68,7 +68,8 @@ export type ErrorCategory =
   | 'provider-no-tools'
   | 'config-unknown-key'
   | 'config-project-key-ignored'
-  | 'usage-implausible';
+  | 'usage-implausible'
+  | 'vibe-child-error';
 
 export interface ErrorEvent {
   severity: ErrorSeverity;
