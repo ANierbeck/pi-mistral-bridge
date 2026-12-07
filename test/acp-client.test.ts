@@ -1992,6 +1992,104 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
     }
   });
 
+  it('a prompt whose only usage_update repeats the previous snapshot keeps the last step (not the cumulative response)', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        // prompt 1: one real update; prompt 2: the very same snapshot again,
+        // while the cumulative RESPONSE counters moved on by one more call
+        await sendUpdate(agent, params.sessionId, cumulative(37_535, 1_125, 30_000, 38_660));
+        return {
+          stopReason: 'end_turn',
+          [PROMPT_RESPONSE_USAGE]:
+            fake.promptCount === 1
+              ? {
+                  totalTokens: 38_660,
+                  inputTokens: 37_535,
+                  outputTokens: 1_125,
+                  cachedReadTokens: 30_000,
+                }
+              : {
+                  totalTokens: 77_320,
+                  inputTokens: 75_070,
+                  outputTokens: 2_250,
+                  cachedReadTokens: 60_000,
+                },
+        };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const first = await collect(session.prompt('go'));
+      const second = await collect(session.prompt('again'));
+      expect(first.result.usage.totalTokens).toBe(38_660);
+      expect(second.result.usage.totalTokens).toBe(38_660);
+      expect(second.result.usage.input).toBe(7_535);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('a usage_update without token counters does not reset the baseline', async () => {
+    const noCounters: acp.SessionUpdate = { sessionUpdate: 'usage_update', used: 1, size: 400_000 };
+    const h = makePool({
+      promptScript: stepScript([
+        cumulative(37_535, 1_125, 30_000, 38_660),
+        noCounters,
+        cumulative(76_257, 1_619, 60_000, 39_216),
+      ]),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { events } = await collect(session.prompt('go'));
+      const totals = events
+        .filter((e) => e.type === 'usage')
+        .map((e) => (e as any).usage.totalTokens);
+      expect(totals).toEqual([38_660, 38_660, 39_216]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('without usage_updates the cumulative response counters are differenced against the session baseline', async () => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => ({
+        stopReason: 'end_turn',
+        // cumulative per ACP session: prompt 2 = prompt 1 + one more call
+        [PROMPT_RESPONSE_USAGE]:
+          fake.promptCount === 1
+            ? { totalTokens: 105, inputTokens: 80, outputTokens: 20, cachedReadTokens: 5 }
+            : { totalTokens: 215, inputTokens: 170, outputTokens: 45, cachedReadTokens: 12 },
+      }),
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      const second = await collect(session.prompt('again'));
+      expect([second.result.usage.input, second.result.usage.cacheRead]).toEqual([83, 7]);
+      expect([second.result.usage.output, second.result.usage.totalTokens]).toEqual([25, 110]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('does not warn when only the CUMULATIVE total exceeds the window but every step is small', async () => {
+    const steps = Array.from({ length: 15 }, (_, i) =>
+      cumulative(30_000 * (i + 1), 100 * (i + 1), 0, 30_000, 400_000)
+    );
+    const h = makePool({ promptScript: stepScript(steps) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.anomalyEvents.filter((e) => e.category === 'usage-implausible')).toHaveLength(0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
   it('writes one content-free warning when a step is larger than the reported context window', async () => {
     const h = makePool({
       promptScript: stepScript([

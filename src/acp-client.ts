@@ -293,18 +293,16 @@ function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
   );
 }
 
-/** Wire counters count cached tokens inside `promptTokens`; Pi's `input` excludes them (input + cacheRead + output = context). */
-function splitCachedInput(usage: Usage): Usage {
-  return { ...usage, input: Math.max(0, usage.input - usage.cacheRead) };
-}
-
 function mapUsageUpdate(update: acp.UsageUpdate): {
   usage: Usage;
+  /** False when the update carries no token counters (`_meta.promptTokens`): it must not move the baseline. */
+  hasCounters: boolean;
   contextSize: number;
   contextUsed: number;
 } {
   const meta = isPlainObject(update._meta) ? update._meta : {};
   return {
+    hasCounters: typeof meta[USAGE_UPDATE_META.promptTokens] === 'number',
     usage: toUsage(
       num(meta[USAGE_UPDATE_META.promptTokens]),
       num(meta[USAGE_UPDATE_META.completionTokens]),
@@ -685,13 +683,14 @@ export class AcpSession {
         prompt: blocks,
       });
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
-      // the response counters are cumulative like the usage_updates: the last
-      // step seen on the stream wins. Only a prompt without any usage_update
-      // uses the response, as it is (cached tokens split out of `input`).
+      // the response counters are cumulative like the usage_updates (they grow
+      // across the prompts of one ACP session, checked in the debug logs): the
+      // last step seen on the stream wins; only a prompt without any
+      // usage_update derives its step from the response, as a delta
       const usage =
         this.stepSeenInPrompt && this.lastStepUsage
           ? this.lastStepUsage
-          : splitCachedInput(mapWireUsage(rawUsage, null));
+          : this.stepUsage(mapWireUsage(rawUsage, null), undefined);
       prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
@@ -801,7 +800,7 @@ export class AcpSession {
     const total = cumulative.totalTokens - from.totalTokens;
     this.usageBaseline = cumulative;
     if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
-      return this.lastStepUsage ?? toUsage(0, 0, 0, 0);
+      return this.repeatLastStep();
     }
     const step = toUsage(Math.max(0, prompt - cached), completion, cached, total);
     this.lastStepUsage = step;
@@ -811,6 +810,12 @@ export class AcpSession {
       this.process.reportUsageImplausible();
     }
     return step;
+  }
+
+  /** An unchanged or counter-less snapshot: the previous step stays (and counts as seen for this prompt). */
+  private repeatLastStep(): Usage {
+    if (this.lastStepUsage) this.stepSeenInPrompt = true;
+    return this.lastStepUsage ?? toUsage(0, 0, 0, 0);
   }
 
   private mapUpdate(update: acp.SessionUpdate): AcpSessionEvent | null {
@@ -884,7 +889,9 @@ export class AcpSession {
         const mapped = mapUsageUpdate(update);
         return {
           type: 'usage',
-          usage: this.stepUsage(mapped.usage, mapped.contextSize),
+          usage: mapped.hasCounters
+            ? this.stepUsage(mapped.usage, mapped.contextSize)
+            : this.repeatLastStep(),
           contextSize: mapped.contextSize,
           contextUsed: mapped.contextUsed,
         };

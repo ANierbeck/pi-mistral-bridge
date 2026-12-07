@@ -97,7 +97,7 @@ Execution per AGENTS.md §13/§17: implementer = builtin `worker` on
 `router/dynamic`, reviews = builtin `reviewer`; worktree
 `.worktrees/fix-provider-usage-per-step`, branch `fix/provider-usage-per-step`.
 
-### Task 1 — red tests for per-step usage (`test/acp-client.test.ts`, `test/provider.test.ts`)
+### Task 1 — red tests for per-step usage (`test/acp-client.test.ts`, `test/provider.test.ts`) — done
 
 - Fake ACP agent emits the observed sequence (synthetic numbers shaped like
   the research table): cumulative `_meta` counters growing by one context per
@@ -110,7 +110,7 @@ Execution per AGENTS.md §13/§17: implementer = builtin `worker` on
 - **Must be observed RED** against `f5fd86f` (today `input` equals the
   cumulative `promptTokens`); the report quotes the failing assertion.
 
-### Task 2 — implement steps 1–4 of the solution
+### Task 2 — implement steps 1–4 of the solution — done
 
 - `src/acp-client.ts`: per-session snapshot and delta mapping (the session
   object already owns `usage_update` handling and `lastUsage`).
@@ -121,18 +121,18 @@ Execution per AGENTS.md §13/§17: implementer = builtin `worker` on
 - Task 1 green; no other test changes except where a test pinned the
   cumulative mapping (each such change is named in the report).
 
-### Task 3 — plausibility guard (solution step 5)
+### Task 3 — plausibility guard (solution step 5) — done
 
 - Red test first (step total > `size` → exactly one warning record, constant
   text, no numbers from the payload beyond what ADR-0013 allows), then
   implementation.
 
-### Task 4 — docs
+### Task 4 — docs — done
 
 - Design doc (`docs/plans/2026-11-24-pi-mistral-bridge-design.md`) usage
   paragraph, CHANGELOG `Unreleased → Fixed` entry.
 
-### Task 5 — gates and review
+### Task 5 — gates and review — done
 
 - `npx tsc --noEmit`, `npm run lint`, `npm run format:check`,
   `npx vitest run`, `npm run test:coverage` (thresholds unchanged),
@@ -140,7 +140,7 @@ Execution per AGENTS.md §13/§17: implementer = builtin `worker` on
 - `requesting-code-review` with the builtin `reviewer` (§1 template), then
   PR (§8).
 
-### Task 6 — integration check (only with the owner's explicit approval)
+### Task 6 — integration check (only with the owner's explicit approval) — waiting for approval
 
 - `MISTRAL_BRIDGE_IT=1`, one provider session on one model the owner names,
   budget **max 3 prompts**: a task that makes ≥ 6 `pi__` tool calls in one

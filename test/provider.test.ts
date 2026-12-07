@@ -3041,10 +3041,11 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
         return {
           stopReason: 'end_turn',
           [PROMPT_RESPONSE_USAGE]: {
-            totalTokens: fake.promptCount === 1 ? 105 : 210,
-            inputTokens: 80,
-            outputTokens: 20,
-            cachedReadTokens: 5,
+            // cumulative per ACP session: the second response adds one call
+            totalTokens: fake.promptCount === 1 ? 105 : 215,
+            inputTokens: fake.promptCount === 1 ? 80 : 170,
+            outputTokens: fake.promptCount === 1 ? 20 : 45,
+            cachedReadTokens: fake.promptCount === 1 ? 5 : 12,
           },
         };
       },
@@ -3058,11 +3059,11 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       // usage of the most recent ACP result (the second dead response) —
       // never unset on a dead/dead-again turn
       expect(first.message.usage).toEqual({
-        input: 75,
-        output: 20,
-        cacheRead: 5,
+        input: 83,
+        output: 25,
+        cacheRead: 7,
         cacheWrite: 0,
-        totalTokens: 210,
+        totalTokens: 110,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       // exactly one corrective prompt, on the same ACP session

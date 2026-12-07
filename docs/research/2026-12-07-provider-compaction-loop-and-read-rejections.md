@@ -61,7 +61,10 @@ observations on the same counters:
   `total = prompt + completion`). Mapping `input = promptTokens` and
   `cacheRead = cachedTokens` therefore also double-counts cached tokens for
   any consumer that sums `input + cacheRead`.
-- The `session/prompt` response `usage` is cumulative as well (e.g.
+- The `session/prompt` response `usage` is cumulative as well (across the
+  prompts of one ACP session: 37 of 42 consecutive responses increase; its
+  `inputTokens` includes the cached tokens in all 1 287 responses with cache,
+  `input + output = total`) (e.g.
   `totalTokens` 917 569 on a cancelled turn whose context never exceeded
   ~60k).
 - Identical `usage_update`s are often repeated; the counters reset to 0 on
