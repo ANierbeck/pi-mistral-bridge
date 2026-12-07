@@ -41,6 +41,8 @@ export interface SessionState {
   sentCount: number;
   /** sha256 of the system prompt the session was built with; a change forces a rebuild. */
   systemPromptDigest: string | null;
+  /** Digest of the Pi tool set the ACP session's tool guide was rendered from (ADR-0023). */
+  toolsDigest: string | null;
   /** Parked Pi tool batch awaiting toolResults (bridge callIds), null when none. */
   pendingToolBatch: readonly ParkedCall[] | null;
   /** True after an abort/crash/steering — the next turn must rebuild (ADR-0003). */
@@ -62,6 +64,8 @@ export interface DecideFlowInput {
   modelAlias: string;
   /** Current effective system prompt. */
   systemPrompt: string;
+  /** Digest of the current Pi tool set (`toolSetDigest`, ADR-0023); omitted by callers without tools. */
+  toolsDigest?: string;
 }
 
 /** Fresh state for a Pi session (no ACP session yet). */
@@ -72,6 +76,7 @@ export function createSessionState(modelAlias: string): SessionState {
     digestOfSentPrefix: '',
     sentCount: 0,
     systemPromptDigest: null,
+    toolsDigest: null,
     pendingToolBatch: null,
     dirty: false,
     hadTools: false,
@@ -109,6 +114,11 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
   if (state.acpSessionId === null) return rebuild('no ACP session yet');
   if (input.modelAlias !== state.modelAlias) {
     return rebuild(`model switch ${state.modelAlias} -> ${input.modelAlias} (ADR-0007)`);
+  }
+  if (input.toolsDigest !== undefined && state.toolsDigest !== input.toolsDigest) {
+    return rebuild(
+      'Pi tool set changed since the ACP session was opened — rebuild so the tool guide is current (ADR-0023)'
+    );
   }
   if (state.systemPromptDigest !== hashText(input.systemPrompt)) {
     return rebuild('system prompt changed (ADR-0003)');

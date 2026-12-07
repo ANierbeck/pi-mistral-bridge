@@ -4,6 +4,7 @@
 // derivation. No ACP, no network — pure functions over Message lists.
 import { describe, expect, it } from 'vitest';
 import type {
+  Tool,
   AssistantMessage,
   Message,
   ToolResultMessage,
@@ -11,6 +12,7 @@ import type {
 } from '@earendil-works/pi-ai';
 import type { ParkedCall } from '../src/mcp-bridge.ts';
 import { digestMessages } from '../src/transcript.ts';
+import { toolSetDigest } from '../src/tool-guide.ts';
 import {
   SessionMap,
   createSessionState,
@@ -299,5 +301,44 @@ describe('SessionMap', () => {
     expect(map.get('k1', 'alias-a')).not.toBe(a);
     map.clear();
     expect(map.size).toBe(0);
+  });
+});
+
+describe('decideFlow tool set (ADR-0023)', () => {
+  const BASH_TOOL = {
+    name: 'bash',
+    description: '',
+    parameters: { type: 'object', properties: {} },
+  } as unknown as Tool;
+  const EDIT_TOOL = {
+    name: 'edit',
+    description: '',
+    parameters: { type: 'object', properties: {} },
+  } as unknown as Tool;
+  const MESSAGES = [user('hi'), assistant(), user('again')];
+
+  it('rebuilds when the Pi tool set changed since the ACP session was opened', () => {
+    const state = stateAfterTurn([user('hi'), assistant()]);
+    state.toolsDigest = toolSetDigest([BASH_TOOL]);
+    const decision = decideFlow(state, {
+      messages: MESSAGES,
+      modelAlias: 'alias-a',
+      systemPrompt: PROMPT,
+      toolsDigest: toolSetDigest([BASH_TOOL, EDIT_TOOL]),
+    });
+    expect(decision.flow).toBe('rebuild');
+    expect(decision.flow === 'rebuild' && decision.reason).toMatch(/tool set/i);
+  });
+
+  it('keeps the delta flow when the Pi tool set is unchanged', () => {
+    const state = stateAfterTurn([user('hi'), assistant()]);
+    state.toolsDigest = toolSetDigest([BASH_TOOL]);
+    const decision = decideFlow(state, {
+      messages: MESSAGES,
+      modelAlias: 'alias-a',
+      systemPrompt: PROMPT,
+      toolsDigest: toolSetDigest([BASH_TOOL]),
+    });
+    expect(decision.flow).toBe('delta');
   });
 });
