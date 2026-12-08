@@ -17,6 +17,15 @@ updates:
     ignore:
       - dependency-name: '@earendil-works/*'
         update-types: ['version-update:semver-major']
+      # @types/node must follow the engines floor (node >=22.19.0), not the
+      # newest Node: newer typings admit APIs that do not exist on Node 22.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # typescript-eslint 8.x declares typescript <6.1.0 as a peer, so
+      # TypeScript 7 cannot install (npm ci ERESOLVE). Lift this once
+      # typescript-eslint supports it.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
     groups:
       minor-and-patch:
         update-types: ['minor', 'patch']
