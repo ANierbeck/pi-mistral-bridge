@@ -137,7 +137,9 @@ function readConfigFile(path: string): Record<string, unknown> | undefined {
   try {
     parsed = JSON.parse(readFileSync(path, 'utf-8'));
   } catch (error) {
-    throw new Error(`mistral-bridge.json at ${path} is not valid JSON: ${String(error)}`);
+    throw new Error(`mistral-bridge.json at ${path} is not valid JSON: ${String(error)}`, {
+      cause: error,
+    });
   }
   if (!isPlainObject(parsed)) {
     throw new Error(
