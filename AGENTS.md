@@ -413,8 +413,7 @@ is the agent's job, not the owner's.
   router, which switches models per request, so no single model can be named
   truthfully: the trailer is `Assisted-by: pi coding agent (router/dynamic)`.
   Never write a concrete model into the trailer unless the whole change is known
-  to come from it (the first two trailers of PR #70 name single models and are
-  not verified; they stay as history).
+  to come from it.
 - **Models actually used (best effort).** The PR's AI section may list the
   models that took part, read from the Pi session file (`PI_SESSION_FILE`): the
   distinct `provider/model` of the assistant messages with a count, nothing
