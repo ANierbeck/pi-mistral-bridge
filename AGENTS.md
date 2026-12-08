@@ -396,3 +396,29 @@ is the agent's job, not the owner's.
 - **Release proposals** list every open external PR and issue and how it is
   handled (merged, deferred with reason, declined with reason).
 - Assume good faith in public replies. Public comments are in English (§3).
+
+## 20. Contribution rules and AI disclosure
+
+- The rules for outside contributors live in `CONTRIBUTING.md`, the pull
+  request template and the issue templates under `.github/`. They are the
+  contract for contributors and derive from this file. A rule that changes
+  here changes there in the same PR (§2). Where they differ, this file wins.
+- **AI disclosure applies to agents in this repo too.** Every PR an agent opens
+  fills in the "AI assistance" section of the PR template: the tool and model
+  or router used, the role (implementation, review, controller) and who read
+  the diff. Deviations from §13 are stated there, as before. Commits written
+  mostly by an agent carry an `Assisted-by: <tool> (<model>)` trailer. The
+  history before 2026-12-08 carries no such trailer and is not rewritten (§8).
+- One problem per PR (§11) also holds for external PRs. **A PR that mixes
+  several problems is declined with the request to split it** (owner decision
+  2026-12-08), not reworked by us. The agent drafts the public comment (§19:
+  English, good faith) naming each problem and the files that belong to it,
+  says that each piece is welcome as its own PR and that the discussion and
+  commits stay available, and the owner posts or approves it. Pieces that
+  arrive separately are reviewed as usual (§19). Taking over or rebasing parts
+  (§19, as for #23, #28, #29, #30) stays possible as an exception on the
+  owner's explicit go, for example under release pressure or with an
+  unresponsive author.
+- Merged branches are deleted by the repository setting
+  `delete_branch_on_merge`; a branch left behind is cleaned up by the agent
+  after `git branch -d` confirms it is merged.
