@@ -63,8 +63,9 @@
  * `ExtensionUIDialogOptions`), so a pending dialog can never outlive the
  * call. The bridge
  * NEVER answers `allow_always` / `allow_always_permanent` (those persist
- * grants into Vibe's config — pinned in src/vibe-protocol.ts): picking one is
- * downgraded to `allow_once` and logged as an anomaly. Every request is
+ * grants into Vibe's config — pinned in src/vibe-protocol.ts): a user's pick of
+ * one is answered `allow_once` and remembered by the bridge for the Pi session
+ * (ADR-0028). Every request is
  * answered immediately — never left pending (the `session/cancel` hang on
  * Vibe 3.1.4, ADR-0006).
  */
@@ -226,6 +227,11 @@ function pickOption(
   return options.find((o) => o.optionId === optionId) ?? options.find((o) => o.kind === kind);
 }
 
+/** A permission option that Vibe would persist (`allow_always*`, by kind or id prefix). */
+function isPersistingOption(option: acp.PermissionOption): boolean {
+  return option.kind === 'allow_always' || option.optionId.startsWith('allow_always');
+}
+
 /**
  * The AskVibe runtime: its own `VibeProcessPool` (no MCP server, ADR-0004)
  * plus the ADR-0004 permission bridge. One instance per extension load;
@@ -243,6 +249,12 @@ export class AskVibeManager {
     select?: AskVibeRunHooks['select'];
     signal?: AbortSignal | undefined;
   } = { hasUI: false };
+  /**
+   * Tools the user allowed with a persisting option ("Allow always") in this Pi
+   * session (ADR-0028). Lives in memory only and ends with the Pi session; Vibe
+   * never receives the persisting option.
+   */
+  private readonly sessionGrants = new Set<string>();
   /** Serializes ask() calls: the permission bridge reads uiState per call. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -257,6 +269,7 @@ export class AskVibeManager {
 
   /** `session_start`: a fresh Pi session gets a fresh pool (mirrors the provider). */
   async openSession(): Promise<void> {
+    this.sessionGrants.clear();
     const pool = this.pool;
     this.pool = null;
     if (pool) await pool.dispose().catch(() => {});
@@ -444,9 +457,10 @@ export class AskVibeManager {
    * with a UI the request is shown via `ctx.ui.select` (Vibe's labels
    * verbatim + title/preview); headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
-   * `allow_once`. Persisting options (`allow_always*`) are never answered —
-   * downgraded to `allow_once` + anomaly (src/vibe-protocol.ts). Every
-   * request is answered — never left pending (ADR-0006 cancel-hang).
+   * `allow_once`. Persisting options (`allow_always*`) are never answered to
+   * Vibe (src/vibe-protocol.ts); a user's explicit pick is remembered by the
+   * bridge for the Pi session instead (ADR-0028). Every request is answered —
+   * never left pending (ADR-0006 cancel-hang).
    */
   private async handlePermissionRequest(
     params: acp.RequestPermissionRequest,
@@ -468,7 +482,14 @@ export class AskVibeManager {
       if (rejectOnce) return selected(rejectOnce);
       return { outcome: { outcome: 'cancelled' } };
     }
-    const labels = params.options.map((o) => o.name);
+    const grantKey = typeof info?.toolName === 'string' ? info.toolName : undefined;
+    if (grantKey !== undefined && allowOnce && this.sessionGrants.has(grantKey)) {
+      return selected(allowOnce); // the user allowed this tool for the session (ADR-0028)
+    }
+    // persisting options are labelled with what they really do here
+    const labels = params.options.map((o) =>
+      isPersistingOption(o) ? `${o.name} (this Pi session)` : o.name
+    );
     // The call's AbortSignal is passed through (Pi 1.6.0 ExtensionUIDialogOptions),
     // so a pending dialog can never outlive the call: on abort Pi dismisses it.
     // No extra timeout is set — the signal already bounds the dialog to the call.
@@ -486,18 +507,22 @@ export class AskVibeManager {
     const index = labels.indexOf(picked);
     const option = index >= 0 ? params.options[index] : undefined;
     if (!option) return { outcome: { outcome: 'cancelled' } };
-    // Persisting grants are refused by kind OR optionId prefix — Vibe must
-    // not slip an allow_always* id past on a mismatched kind.
-    if (option.kind === 'allow_always' || option.optionId.startsWith('allow_always')) {
-      this.errorSink({
-        severity: 'warning',
-        category: 'ask-vibe',
-        // constant text (ADR-0013): no option ids or kinds
-        message:
-          `ask_vibe: downgraded a persisting permission option to ${PERMISSION_OPTION_ALLOW_ONCE} — ` +
-          'the bridge never answers allow_always* grants (src/vibe-protocol.ts)',
-      });
-      return allowOnce ? selected(allowOnce) : { outcome: { outcome: 'cancelled' } };
+    // A persisting option is never forwarded: Vibe would write the grant to its own
+    // configuration. The bridge honours the choice for this Pi session instead and
+    // answers allow_once (ADR-0028). Detected by kind OR optionId prefix.
+    if (isPersistingOption(option)) {
+      if (!allowOnce) {
+        this.errorSink({
+          severity: 'warning',
+          category: 'ask-vibe',
+          // constant text (ADR-0013): no option ids or kinds
+          message:
+            'ask_vibe: a persisting permission option was picked but the request offers no allow_once to answer with — cancelled',
+        });
+        return { outcome: { outcome: 'cancelled' } };
+      }
+      if (grantKey !== undefined) this.sessionGrants.add(grantKey);
+      return selected(allowOnce);
     }
     return selected(option);
   }

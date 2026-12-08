@@ -508,8 +508,8 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
       expect(ui.selectCalls).toHaveLength(1);
       expect(ui.selectCalls[0].options).toEqual([
         'Allow once',
-        'Allow always',
-        'Allow always',
+        'Allow always (this Pi session)',
+        'Allow always (this Pi session)',
         'Reject once',
       ]);
       expect(ui.selectCalls[0].title).toContain('write_file');
@@ -523,18 +523,66 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
     }
   });
 
-  it('with a UI: picking a persisting option (allow_always) is downgraded to allow_once + anomaly (never answered verbatim)', async () => {
+  it('with a UI: picking "Allow always" is remembered for this Pi session — answered allow_once to Vibe, never persisted, no second dialog for the same tool (ADR-0028)', async () => {
     const h = makeHarness({ promptScript: permissionScript });
     try {
-      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] }); // 'Allow always'
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] }); // 'Allow always (this Pi session)'
       await execAsk(h, { question: 'do it' }, { ctx: ui.ctx });
-      const decision = h.fake.agents[0].permissionRequests[0]?.response;
-      expect(decision).toEqual({
-        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      await execAsk(h, { question: 'again' }, { ctx: ui.ctx });
+      const requests = h.fake.agents[0].permissionRequests;
+      expect(requests).toHaveLength(2);
+      // Vibe never receives a persisting option: the grant lives in the bridge
+      for (const r of requests) {
+        expect(r.response).toEqual({
+          outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+        });
+      }
+      // the user was asked once; the second request was answered from the grant
+      expect(ui.selectCalls).toHaveLength(1);
+      // an explicit choice is not an anomaly
+      expect(h.anomalies.some((m) => m.includes('downgrad'))).toBe(false);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a session grant covers only the tool it was given for, and ends with the Pi session (openSession)', async () => {
+    const h = makeHarness({ promptScript: permissionScript });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] });
+      await execAsk(h, { question: 'do it' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+
+      // a new Pi session forgets the grant: the dialog comes back
+      await h.manager.openSession();
+      await execAsk(h, { question: 'do it' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(2);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a one-time choice ("Allow once") grants nothing: the next request asks again', async () => {
+    const h = makeHarness({ promptScript: permissionScript });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[0] });
+      await execAsk(h, { question: 'one' }, { ctx: ui.ctx });
+      await execAsk(h, { question: 'two' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(2);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a session grant is not used without a UI: headless requests are still rejected (ADR-0004)', async () => {
+    const h = makeHarness({ promptScript: permissionScript });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] });
+      await execAsk(h, { question: 'do it' }, { ctx: ui.ctx });
+      await execAsk(h, { question: 'headless' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(h.fake.agents[0].permissionRequests[1]?.response).toEqual({
+        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
       });
-      expect(h.anomalies.some((m) => m.includes('allow_once') && m.includes('downgrad'))).toBe(
-        true
-      );
     } finally {
       await h.manager.dispose();
     }
@@ -730,7 +778,7 @@ describe('ask_vibe edge branches', () => {
     }
   });
 
-  it('persisting permission detected by optionId prefix (allow_always*) even when kind says allow_once → downgraded to allow_once + anomaly, never answered verbatim', async () => {
+  it('persisting permission detected by optionId prefix (allow_always*) even when kind says allow_once → answered allow_once, never answered verbatim', async () => {
     const script: PromptScript = async (params, agent, fake) => {
       await sendUpdate(agent, params.sessionId, {
         sessionUpdate: 'tool_call',
@@ -752,9 +800,7 @@ describe('ask_vibe edge branches', () => {
       expect(h.fake.agents[0].permissionRequests[0]?.response).toEqual({
         outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
       });
-      expect(
-        h.anomalies.some((m) => m.includes('downgrad') && !m.includes('allow_always_custom'))
-      ).toBe(true);
+      // an explicit choice, not an anomaly; no option id reaches a record
       expect(h.anomalies.some((m) => m.includes('allow_always_custom'))).toBe(false);
     } finally {
       await h.manager.dispose();
@@ -811,7 +857,7 @@ describe('ask_vibe edge branches', () => {
       expect(h3.fake.agents[0].permissionRequests[0]?.response).toEqual({
         outcome: { outcome: 'cancelled' },
       });
-      expect(h3.anomalies.some((m) => m.includes('downgrad'))).toBe(true);
+      expect(h3.anomalies.some((m) => m.includes('no allow_once'))).toBe(true);
     } finally {
       await h1.manager.dispose();
       await h2.manager.dispose();

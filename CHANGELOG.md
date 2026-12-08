@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Changed
 
+- AskVibe: choosing "Allow always" in the permission dialog is now honoured for
+  the current Pi session instead of being silently answered "once". The user is
+  asked once per tool; the grant is held in memory, ends with the Pi session and
+  is never sent to Vibe or written to its config. Persisting options are labelled
+  "(this Pi session)"; headless requests still reject (ADR-0028).
 - Provider-mode MCP scopes each get their own loopback listener (own
   random port and token); a closed session's port refuses connections
   and a token is accepted only on its own scope's port (ADR-0018).

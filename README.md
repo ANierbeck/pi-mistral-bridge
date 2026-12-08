@@ -171,9 +171,10 @@ Each call runs on a fresh ephemeral ACP session on Vibe's default model. The
 requested `mode` is validated against the modes the session actually advertises:
 on `vibe-acp` >= 3.0 plan mode no longer exists, so `plan` falls back to `ask`
 (and `edit` falls back `accept-edits` → `ask`); the effective mode is recorded
-in the tool result. Vibe's permission requests are shown in Pi's UI; without a
-UI (print mode, subagents) they are rejected, unless `askVibe.autoApprove` is
-explicitly enabled. The tool result includes a summary of changed files.
+in the tool result. Vibe's permission requests are shown in Pi's UI; "Allow always" is
+remembered for the current Pi session only (never sent to Vibe, not saved);
+without a UI (print mode, subagents) requests are rejected, unless
+`askVibe.autoApprove` is explicitly enabled. The tool result includes a summary of changed files.
 Errors map like in provider mode, including the `Mistral Vibe quota exceeded`
 prefix for quota errors. See
 [ADR-0004](docs/adr/0004-askvibe-agent-mode-and-permission-bridge.md).
