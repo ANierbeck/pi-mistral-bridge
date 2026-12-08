@@ -404,11 +404,23 @@ is the agent's job, not the owner's.
   contract for contributors and derive from this file. A rule that changes
   here changes there in the same PR (§2). Where they differ, this file wins.
 - **AI disclosure applies to agents in this repo too.** Every PR an agent opens
-  fills in the "AI assistance" section of the PR template: the tool and model
-  or router used, the role (implementation, review, controller) and who read
-  the diff. Deviations from §13 are stated there, as before. Commits written
-  mostly by an agent carry an `Assisted-by: <tool> (<model>)` trailer. The
-  history before 2026-12-08 carries no such trailer and is not rewritten (§8).
+  fills in the "AI assistance" section of the PR template: the tool, the role
+  (implementation, review, controller) and who read the diff. Deviations from
+  §13 are stated there, as before. The history before 2026-12-08 carries no
+  such trailer and is not rewritten (§8).
+- **Trailer.** Commits written mostly by an agent carry
+  `Assisted-by: <tool> (<model or router>)`. The agent runs on the dynamic
+  router, which switches models per request, so no single model can be named
+  truthfully: the trailer is `Assisted-by: pi coding agent (router/dynamic)`.
+  Never write a concrete model into the trailer unless the whole change is known
+  to come from it.
+- **Models actually used (best effort).** The PR's AI section may list the
+  models that took part, read from the Pi session file (`PI_SESSION_FILE`): the
+  distinct `provider/model` of the assistant messages with a count, nothing
+  else. Model names only, never prompts, paths or content (§8). Skip it when the
+  session file is not available or the work spans several sessions; an
+  unverifiable list is worse than none. This is for our own PRs; it is
+  deliberately not asked of outside contributors in `CONTRIBUTING.md`.
 - One problem per PR (§11) also holds for external PRs. **A PR that mixes
   several problems is declined with the request to split it** (owner decision
   2026-12-08), not reworked by us. The agent drafts the public comment (§19:
