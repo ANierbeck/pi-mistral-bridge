@@ -409,9 +409,16 @@ is the agent's job, not the owner's.
   the diff. Deviations from §13 are stated there, as before. Commits written
   mostly by an agent carry an `Assisted-by: <tool> (<model>)` trailer. The
   history before 2026-12-08 carries no such trailer and is not rewritten (§8).
-- One problem per PR (§11) also holds for external PRs. When one mixes several
-  problems, the agent proposes how to split it and, with the owner's go, takes
-  it over per §19 instead of asking the author for a rewrite.
+- One problem per PR (§11) also holds for external PRs. **A PR that mixes
+  several problems is declined with the request to split it** (owner decision
+  2026-12-08), not reworked by us. The agent drafts the public comment (§19:
+  English, good faith) naming each problem and the files that belong to it,
+  says that each piece is welcome as its own PR and that the discussion and
+  commits stay available, and the owner posts or approves it. Pieces that
+  arrive separately are reviewed as usual (§19). Taking over or rebasing parts
+  (§19, as for #23, #28, #29, #30) stays possible as an exception on the
+  owner's explicit go, for example under release pressure or with an
+  unresponsive author.
 - Merged branches are deleted by the repository setting
   `delete_branch_on_merge`; a branch left behind is cleaned up by the agent
   after `git branch -d` confirms it is merged.

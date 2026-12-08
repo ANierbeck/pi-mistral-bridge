@@ -16,16 +16,18 @@ and PR text in English too.
   protocol change): open an issue first and describe the problem, not only the
   solution. A short discussion saves you a rewritten PR.
 - **Questions and ideas** are welcome as issues too.
-- **Security problems:** please do not post details in a public issue. Open an
-  issue titled "Security contact request" with no technical details, and the
-  maintainer will arrange a private channel.
+- **Security problems:** please do not open a public issue or post details in
+  any public place. Use GitHub's private vulnerability reporting: on the
+  repository page, open **Security → Advisories → Report a vulnerability**.
 
 ## The rules that matter most
 
 1. **One problem per pull request.** A bug fix, a feature, a refactor and a
    docs change are four pull requests. A large feature is a chain of small
    ones, each of which leaves `main` green. If your PR needs the word "also" in
-   its title, split it.
+   its title, split it. **A PR that mixes several problems is declined with the
+   request to split it**; the pieces are then reviewed one by one. This is
+   about reviewability, not about the quality of your work.
 2. **Stay on the sanctioned path.** The bridge talks to Mistral only through the
    `vibe-acp` process and the Agent Client Protocol. A change must not read or
    copy Vibe's credentials, call Mistral's HTTP API, spoof a client identity,
@@ -133,11 +135,16 @@ consumers of the code you changed. Findings from review bots are read and
 answered too. Review feedback is meant constructively; we assume good faith and
 ask the same of you.
 
-A PR may be rebased, split or partly taken over so that it fits the rules above
-(for example when it mixes several problems). Authorship is kept for the commits
-that are taken over, and the PR is closed with a comment saying what was taken
-over and what was not. If that happens to your PR, it is not a rejection of the
-idea.
+If a PR mixes several problems, the maintainer declines it with a comment that
+names the pieces and asks you to split it. Closing is not a rejection of the
+idea: each piece is welcome as its own PR, and the original discussion and
+commits stay available for you to reuse. Pieces that arrive separately are
+reviewed on their own merits and usually move quickly.
+
+In rare cases the maintainer may instead rebase or take over parts of a PR
+(for example for a release deadline or an unresponsive author). Authorship is
+kept for the commits that are taken over, and the PR is closed with a comment
+saying what was taken over and what was not.
 
 Releases are decided by the maintainer. Contributors do not tag, publish or
 release.
