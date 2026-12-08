@@ -77,5 +77,13 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent": {
+      "minimatch": "11.0.10"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10"
+    }
   }
 }
