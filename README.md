@@ -391,6 +391,12 @@ pi -ne -e ./dist/index.js          # -ne: skip installed extensions (no duplicat
 `~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl` for bridge errors; they
 are written even with `debug: false`.
 
+## Contributing
+
+Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: one
+problem per PR, a test that failed before the fix, the gates above, and an
+honest statement of whether AI tools helped.
+
 ## Acknowledgments
 
 Modelled on [pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge)
