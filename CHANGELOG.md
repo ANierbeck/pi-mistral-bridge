@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
-## 0.3.0 - 2026-12-07
+## 0.3.0 - 2026-12-08
 
 ### Changed
 
@@ -227,6 +227,17 @@ Semantic Versioning.
   first so the 200-character log limit cannot cut it off (ADR-0020,
   ADR-0021). Users who set `debug` per project must move it to the global
   file.
+
+### Dependencies
+
+- Bundled `@agentclientprotocol/sdk` 2.9.1 -> 2.12.1 (minor line; the
+  changes concern MCP-over-ACP and the HTTP transport, neither of which the
+  bridge uses). Covered by the unit suite and the build; the paid integration
+  run against `vibe-acp` 3.2.1 was made with SDK 2.9.1.
+- Dev tooling only: eslint 10 and `@eslint/js` 10 (`readConfigFile` now
+  attaches the `JSON.parse` error as `cause`), minimatch 11.0.10 override
+  (GHSA-3924-r96c-gp9w, dev tree only), vitest, vite, rolldown and prettier
+  patch/minor updates.
 
 ### Security notes
 
