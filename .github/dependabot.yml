@@ -1,0 +1,46 @@
+# Version updates (security updates are enabled in the repository settings and
+# are independent of this file). One weekly run per ecosystem; minor and patch
+# bumps are grouped into one PR to keep the review load small.
+#
+# Pi (@earendil-works/*) is deliberately not bumped across a major version by
+# this file: the devDependencies must match the installed pi (AGENTS.md §10),
+# which is a deliberate alignment round, not a bot PR.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: 'chore(deps)'
+    ignore:
+      - dependency-name: '@earendil-works/*'
+        update-types: ['version-update:semver-major']
+    groups:
+      minor-and-patch:
+        update-types: ['minor', 'patch']
+
+  # spikes/ is not shipped and not part of the package; it still has a lockfile
+  # that Dependabot alerts on.
+  - package-ecosystem: npm
+    directory: /spikes
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: 'chore(deps)'
+    groups:
+      minor-and-patch:
+        update-types: ['minor', 'patch']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: 'chore(ci)'
+    groups:
+      actions:
+        patterns: ['*']
