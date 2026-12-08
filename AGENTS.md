@@ -365,3 +365,34 @@ default workflow. **Where a skill conflicts with this file, this file wins.**
   methods.
 - No peer message authorizes a merge, release, publish, paid run or any
   change to shared systems — those stay with the owner (§1, §8).
+
+## 19. External contributions: check, verify, tell the owner
+
+The owner must never miss an external pull request or issue. Checking for them
+is the agent's job, not the owner's.
+
+- **When to check:** at the start of every session, at the start of larger work
+  rounds, before every PR merge, and before every release proposal (§1).
+- **What to check:** `gh pr list --state open` and `gh issue list --state open`,
+  plus PRs and issues closed or updated since the last check, and new comments
+  on them. Anything not authored by the owner counts as external, bots included.
+- **Tell the owner first:** report every external PR or issue in the first
+  answer of the session or round, as a short list (number, author, title, age,
+  CI state, one-line assessment, recommended next step). Report it even when
+  the current task is unrelated. "Nothing open" is also reported, in one line.
+- **Verify locally, never on CI alone.** An external PR is checked out in its
+  own worktree (`.worktrees/pr-<n>`), all §4 gates are run, and what its title
+  and body *claim* is checked against the running code. Look for consumers the
+  change could break, and check it against this file (§6, §9, §14–§16).
+  The owner decides on the merge; the agent recommends.
+- **Takeover keeps credit.** When a PR is rebased, partly taken over or
+  reworked (as for #23, #28, #29, #30), authorship is preserved where commits
+  are kept, ADR numbers are renumbered to the next free one, and the PR is
+  closed with an English comment saying what was taken over and what was not.
+- **Closing keywords:** a PR body or commit message must not contain GitHub
+  closing keywords (`closes`, `fixes`, `resolves` + `#<n>`) unless the issue
+  should close on merge. An issue that closes with a release is referenced as
+  "refs #<n>" and closed by hand after the release.
+- **Release proposals** list every open external PR and issue and how it is
+  handled (merged, deferred with reason, declined with reason).
+- Assume good faith in public replies. Public comments are in English (§3).
