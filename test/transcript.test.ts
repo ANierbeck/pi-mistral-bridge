@@ -388,6 +388,8 @@ describe('HISTORY_PREAMBLE (rebuild prompt framing, ADR-0003)', () => {
       /call it as the section on calling this session's tools describes/
     );
     expect(HISTORY_PREAMBLE).toContain('logged without a result');
+    // AGENTS.md §9: shipped prompt text never names a concrete model
+    expect(HISTORY_PREAMBLE).not.toMatch(/codestral|ministral|pixtral|devstral|mistral[- ]?large/i);
   });
 });
 
@@ -417,7 +419,12 @@ describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () 
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/names end in/);
     // a refused sensitive read must not be steered around (review finding)
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not work around it/);
+    // regression guard: an older phrasing steered around the refusal; keep it out
     expect(PROVIDER_TOOL_GUIDANCE).not.toMatch(/after a denied read/);
+    // AGENTS.md §9: shipped prompt text never names a concrete model
+    expect(PROVIDER_TOOL_GUIDANCE).not.toMatch(
+      /codestral|ministral|pixtral|devstral|mistral[- ]?large/i
+    );
     // read_file: only inside cwd + allowlist, pi__read otherwise
     expect(PROVIDER_TOOL_GUIDANCE).toContain('`read_file`');
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/working directory/);

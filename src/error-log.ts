@@ -167,6 +167,10 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
   // Running per-category event totals: the notification of a repeated
   // category carries the storm size so a rate-limited stream of identical
   // anomalies still tells the user how big it is (record stays unsuffixed).
+  // Semantics (review findings): the count keys on category only — ADR-0013
+  // categories are severity-homogeneous and their messages are fixed, so
+  // "(N occurrences)" reads as N events of that kind; totals span the sink's
+  // lifetime (one extension load), not a single Pi session.
   const categoryTotals = new Map<ErrorCategory, number>();
   let writeFailures = 0;
 

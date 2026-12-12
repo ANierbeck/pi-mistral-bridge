@@ -19,6 +19,15 @@ Semantic Versioning.
 
 ### Changed
 
+- The rebuild-prompt tool guidance is an imperative mapping now: it names every
+  Vibe-native tool that is disabled in provider mode (builtins, `process.*`,
+  `skill`, agent/subagent/self), states that every call fails immediately with
+  no approval path, forbids retries, and routes each need to its `pi__` tool.
+  Models regularly burned turns on Vibe's denied builtins (ADR-0006/0011).
+- Error notifications carry the running per-category total
+  (`(N occurrences)`), including rate-limit-suppressed events, so a storm of
+  identical anomalies still shows its size; the error log record is unchanged
+  (ADR-0013).
 - The Pi devDependencies (`pi-ai`, `pi-coding-agent`, `pi-tui`) are pinned to
   the exact version the bridge was checked against, now 1.10.0 (was `^1.8.0`).
   Dependabot no longer proposes `@earendil-works/*` updates; aligning with a new

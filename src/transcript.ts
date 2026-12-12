@@ -70,8 +70,9 @@ export const HISTORY_PREAMBLE =
  * and builds that stall. The hint is an imperative mapping: it names the
  * disabled Vibe-native tools (Rust builtins plus the agent/subagent/self
  * builtins), states that every attempt fails with no approval path, and
- * routes each need to the `pi__` tool instead; it lists tool categories, not
- * the session's tool list (Pi's tool set differs per session). One short
+ * routes each need to the `pi__` tool instead. It names the four core
+ * `pi__` tools as canonical examples; the session's actual tool list follows
+ * separately in the tool guide (Pi's tool set differs per session). One short
  * paragraph, no model names (AGENTS.md §9).
  */
 export const PROVIDER_TOOL_GUIDANCE =

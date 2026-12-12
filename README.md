@@ -106,8 +106,11 @@ Two slash commands make the bridge's state readable inside Pi:
 
 Warnings and anomalies are shown through Pi's UI (`ui.notify`) once a session
 is running, so they appear in the transcript rather than being written to the
-raw terminal; stderr is used only before `session_start`. In print/RPC mode
-(`hasUI: false`) command output goes to stdout.
+raw terminal; stderr is used only before `session_start`. Repeated errors of
+one category are rate-limited to one notification per minute per category, and
+the notified message carries the running total (`(N occurrences)`); the error
+log records every event unsuffixed. In print/RPC mode (`hasUI: false`) command
+output goes to stdout.
 
 ## The two modes
 
