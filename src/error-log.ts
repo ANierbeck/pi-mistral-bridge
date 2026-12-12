@@ -194,9 +194,14 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
       const message = sanitiseMessage(String(event.message ?? ''));
       const total = (categoryTotals.get(event.category) ?? 0) + 1;
       categoryTotals.set(event.category, total);
+      // the occurrences suffix must not push the notification past the
+      // length limit (the JSONL record keeps the raw unsuffixed message)
+      const notifiedText = total > 1 ? `${message} (${total} occurrences)` : message;
       const notified = notifyOnce(
         event,
-        total > 1 ? `${message} (${total} occurrences)` : message,
+        notifiedText.length > MAX_ERROR_MESSAGE_LENGTH
+          ? notifiedText.slice(0, MAX_ERROR_MESSAGE_LENGTH)
+          : notifiedText,
         at
       );
       const dir = options.dir ?? defaultErrorLogDir();

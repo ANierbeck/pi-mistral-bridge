@@ -146,7 +146,6 @@ export const PI_TOOL_PREFIX = 'pi__';
 export const MCP_DISPLAY_NAME_PREFIX = 'mcp_';
 
 /**
-/**
  * Vibe's normalization of an MCP server name in display names and group names:
  * every character outside `[A-Za-z0-9_$]` becomes `_` (vibe 3.1.4,
  * `vibe/_mcp_naming.py` `_IDENTIFIER_CHARACTER`; run 6: server `pi-1` publishes
