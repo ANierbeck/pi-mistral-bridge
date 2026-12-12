@@ -66,7 +66,14 @@ describe('errorLogFileName / defaultErrorLogDir', () => {
   it('is the bridge log dir under HOME', () => {
     const home = tmpDir('error-home');
     vi.stubEnv('HOME', home);
+    vi.stubEnv('PI_CODING_AGENT_DIR', '');
     expect(defaultErrorLogDir()).toBe(join(home, '.pi', 'agent', 'logs', 'mistral-bridge'));
+  });
+
+  it('follows a relocated Pi agent dir (PI_CODING_AGENT_DIR)', () => {
+    const moved = tmpDir('error-moved-agent');
+    vi.stubEnv('PI_CODING_AGENT_DIR', moved);
+    expect(defaultErrorLogDir()).toBe(join(moved, 'logs', 'mistral-bridge'));
   });
 });
 

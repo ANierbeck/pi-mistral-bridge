@@ -107,7 +107,8 @@ changing behaviour.
 - Never register, rename or shadow a provider the bridge does not own
   (especially Pi's builtin `mistral` provider). Never write to Pi's
   `models.json`, `settings.json` or any other Pi-owned file. The bridge's own
-  configuration lives in `mistral-bridge.json` (global under `~/.pi/agent/`,
+  configuration lives in `mistral-bridge.json` (global under `~/.pi/agent/` or
+  wherever `PI_CODING_AGENT_DIR` moves Pi's agent dir (ADR-0029),
   project override under `.pi/`).
 - Use only Pi's public extension API (`@earendil-works/pi-coding-agent`,
   `@earendil-works/pi-ai`). If a private reach-through becomes unavoidable,
@@ -295,7 +296,8 @@ The bridge must stay on exactly that path:
   (print mode, subagents) they are **rejected**. Auto-approve exists only as
   an explicit opt-in config flag and is never the default (ADR-0004).
 - Debug logs redact authorization headers and tokens and are written only
-  when `debug` is enabled, under `~/.pi/agent/logs/mistral-bridge/`.
+  when `debug` is enabled, under `~/.pi/agent/logs/mistral-bridge/` (inside Pi's
+  agent dir, ADR-0029).
 - Error records (`errors-<pid>.jsonl`, same directory) are always written,
   regardless of `debug`. They carry a fixed category and a sanitised message
   only: no prompts, tool arguments, tool results or payloads (ADR-0013).
