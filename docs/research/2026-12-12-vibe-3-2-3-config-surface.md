@@ -47,8 +47,9 @@ reach Vibe 3.2.3, or did the 3.1.4-era research (`2026-11-24-vibe-acp-surface.md
    (`harness/runtime/session/actions/approvals.py`) auto-approves only when
    `_has_session_grant(...)` hits; everything else goes through the approval
    callback (ACP `session/request_permission`). The bridge never answers
-   `allow_always*` to Vibe (ADR-0028), so no grant can accumulate in provider
-   or AskVibe mode.
+   `allow_always*` to Vibe, so no grant accumulates on Vibe's side: a
+   persisting pick in AskVibe mode is held as a bridge-side in-memory session
+   grant (ADR-0028) that answers later matching requests with `allow_once`.
 
 5. **The tool gate foundation is unchanged.** `RUST_BUILTIN_TOOL_SOURCES`
    still exists (`app_server/_unified_permissions.py:183`) and the unified
@@ -70,10 +71,20 @@ reach Vibe 3.2.3, or did the 3.1.4-era research (`2026-11-24-vibe-acp-surface.md
 
 ## Open
 
-- The ACP-side behaviour (permission request flow, cancel, model reporting)
-  against 3.2.3 is still only exercised against the in-process fake; the
-  owner-approved integration run remains open (plan
+- 3.2.3 runtime coverage so far (README "Verified against"): a free ACP
+  surface check (handshake, `session/new`, MCP wiring, no unauthorized
+  requests) and a paid run of 3 prompts (plain turns, one MCP-bridged tool
+  call, per-step usage, the thinking-level list). Still open on 3.2.x: a
+  thinking level other than `off`, aborts/cancel, parallel sessions and
+  `_meta.lastTurnTotalTokens` - plus the heartbeat integration rerun (plan
   `2026-12-12-provider-stream-heartbeat.md`, task list).
+- Findings 2 and 3 are load-bearing for the AGENTS.md §15 invariant, and the
+  Vibe-side effect (no yolo policy reachable, builtin catalogue hidden) rests
+  on this source read plus the free surface check, not on a test. AGENTS.md
+  §16 turns load-bearing findings into an integration test: the pending
+  owner-approved integration round should assert them (auto-approve
+  unreachable with `VIBE_ENABLE_AUTO_APPROVE=false`; the Python catalogue
+  still hidden by `VIBE_ENABLED_TOOLS`).
 - The startup warnings themselves are produced by the same Python check this
   note used (`find_unused_keys` -> `notice`), so the cleanup could be verified
   without starting an interactive Vibe session.
