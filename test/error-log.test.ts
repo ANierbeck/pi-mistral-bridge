@@ -35,6 +35,7 @@ const CONFIG: BridgeConfig = {
   discoveryTimeoutMs: 30_000,
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
+  heartbeatIntervalMs: 60_000,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -115,10 +116,12 @@ describe('createFileErrorSink', () => {
     clock += 30_001; // past the default 60 s interval of the first notification
     sink({ severity: 'error', category: 'consume-failed', message: 'again' });
 
+    // 'again' is the 3rd consume-failed event, so the notified message
+    // carries the running count (the record below keeps the raw message)
     expect(notify.mock.calls).toEqual([
       ['first', 'error'],
       ['other category', 'error'],
-      ['again', 'error'],
+      ['again (3 occurrences)', 'error'],
     ]);
     expect(readRecords(dir).map((r) => [r.message, r.notified])).toEqual([
       ['first', true],
@@ -144,6 +147,71 @@ describe('createFileErrorSink', () => {
     expect(notify).toHaveBeenCalledTimes(2);
   });
 
+  it('carries a running per-category count in the notified message', () => {
+    let clock = 0;
+    const dir = tmpDir('error-count');
+    const notify = vi.fn();
+    const sink = createFileErrorSink({
+      dir,
+      pid: PID,
+      notify,
+      now: () => clock,
+      notifyIntervalMs: 10,
+    });
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'first' });
+    clock += 20;
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'second' });
+    clock += 20;
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'third' });
+    expect(notify).toHaveBeenCalledTimes(3);
+    expect(notify.mock.calls[0][0]).toBe('first');
+    expect(notify.mock.calls[1][0]).toBe('second (2 occurrences)');
+    expect(notify.mock.calls[2][0]).toBe('third (3 occurrences)');
+    // the JSONL record keeps the raw unsuffixed message
+    const records = readRecords(dir);
+    expect(records[1].message).toBe('second');
+  });
+
+  it('counts rate-limit-suppressed events too', () => {
+    let clock = 0;
+    const notify = vi.fn();
+    const sink = createFileErrorSink({
+      dir: tmpDir('error-count-suppressed'),
+      pid: PID,
+      notify,
+      now: () => clock,
+      notifyIntervalMs: 10,
+    });
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'a' });
+    clock += 5;
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'b' });
+    clock += 20;
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'c' });
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[1][0]).toBe('c (3 occurrences)');
+  });
+
+  it('counts categories independently', () => {
+    let clock = 0;
+    const notify = vi.fn();
+    const sink = createFileErrorSink({
+      dir: tmpDir('error-count-independent'),
+      pid: PID,
+      notify,
+      now: () => clock,
+      notifyIntervalMs: 10,
+    });
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'p1' });
+    clock += 20;
+    sink({ severity: 'error', category: 'consume-failed', message: 'c1' });
+    clock += 20;
+    sink({ severity: 'error', category: 'permission-anomaly', message: 'p2' });
+    clock += 20;
+    sink({ severity: 'error', category: 'consume-failed', message: 'c2' });
+    expect(notify.mock.calls[2][0]).toBe('p2 (2 occurrences)');
+    expect(notify.mock.calls[3][0]).toBe('c2 (2 occurrences)');
+  });
+
   it('records notified:false and keeps the rate-limit slot when notify reports no UI (returns false)', () => {
     const dir = tmpDir('error-no-ui');
     let hasUi = false;
@@ -160,7 +228,8 @@ describe('createFileErrorSink', () => {
     sink({ severity: 'error', category: 'discovery-failed', message: 'before ui' });
     hasUi = true;
     sink({ severity: 'error', category: 'discovery-failed', message: 'with ui' });
-    expect(shown).toEqual(['with ui']);
+    // 2nd discovery-failed event: the notified message carries the count
+    expect(shown).toEqual(['with ui (2 occurrences)']);
     expect(readRecords(dir).map((r) => r.notified)).toEqual([false, true]);
   });
 

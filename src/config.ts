@@ -39,6 +39,20 @@ export const DEFAULT_TOOL_PRE_TIMEOUT_MS = 55_000;
 /** The hard per-turn budget on Vibe 3.1.4; a pre-timeout above it is a config error. */
 export const VIBE_TURN_BUDGET_MS = 60_000;
 /**
+ * Default provider-stream heartbeat interval: while a Vibe tool call is
+ * `in_progress` the ACP stream is legitimately silent (builtins like
+ * self.wait run with no further session updates), and downstream
+ * inactivity detectors (pi-model-router's 180 s default stall window)
+ * abort healthy turns. One benign empty-delta event every 60 s keeps them
+ * alive (docs/plans/2026-12-12-provider-stream-heartbeat.md). 0 disables.
+ */
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 60_000;
+/**
+ * Smallest accepted heartbeat interval: a sub-second keep-alive would flood
+ * the provider stream with empty deltas without adding liveness information.
+ */
+export const MIN_HEARTBEAT_INTERVAL_MS = 1_000;
+/**
  * T3 abort watchdog: after `session/cancel`, a pending prompt that does not
  * resolve within this time kills the `vibe-acp` child (a pending
  * `session/request_permission` makes `session/cancel` hang on Vibe 3.1.4 —
@@ -90,6 +104,7 @@ export interface BridgeConfig {
   discoveryTimeoutMs: number;
   startupDiscoveryTimeoutMs: number;
   modelRefreshIntervalMs: number;
+  heartbeatIntervalMs: number;
   /**
    * ADR-0014: absolute path prefixes a provider-mode read (a `read_file`
    * builtin call, ADR-0016) may touch. Global-file only (ADR-0020); an
@@ -157,6 +172,7 @@ interface ConfigDraft {
   discoveryTimeoutMs?: number;
   startupDiscoveryTimeoutMs?: number;
   modelRefreshIntervalMs?: number;
+  heartbeatIntervalMs?: number;
   providerAllowedReadPaths?: string[];
   askVibe?: Partial<AskVibeConfig>;
 }
@@ -183,6 +199,27 @@ function fail(path: string, key: string, expectation: string, actual: unknown): 
   throw new Error(
     `mistral-bridge.json at ${path}: "${key}" must be ${expectation}, got ${describeValue(actual)}`
   );
+}
+
+/**
+ * A heartbeat interval: `0` disables the heartbeat, otherwise it must be at
+ * least {@link MIN_HEARTBEAT_INTERVAL_MS} (a shorter keep-alive floods the
+ * provider stream with empty deltas) and never above the timer maximum.
+ */
+function requireHeartbeatIntervalMs(path: string, key: string, value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    fail(path, key, 'a non-negative integer of milliseconds (0 disables the heartbeat)', value);
+  }
+  if (value === 0) return 0;
+  if (value < MIN_HEARTBEAT_INTERVAL_MS) {
+    fail(
+      path,
+      key,
+      `at least ${MIN_HEARTBEAT_INTERVAL_MS} ms or 0 (disabled) — a shorter keep-alive floods the stream`,
+      value
+    );
+  }
+  return requirePositiveMs(path, key, value);
 }
 
 function requirePositiveMs(path: string, key: string, value: unknown): number {
@@ -336,6 +373,10 @@ function applyLayer(
           );
         }
         draft.toolPreTimeoutMs = ms;
+        break;
+      }
+      case 'heartbeatIntervalMs': {
+        draft.heartbeatIntervalMs = requireHeartbeatIntervalMs(path, key, value);
         break;
       }
       case 'providerAllowedReadPaths': {
@@ -505,6 +546,7 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
     debug: draft.debug ?? false,
     processIdleTimeoutMs: draft.processIdleTimeoutMs ?? DEFAULT_PROCESS_IDLE_TIMEOUT_MS,
     toolPreTimeoutMs: draft.toolPreTimeoutMs ?? DEFAULT_TOOL_PRE_TIMEOUT_MS,
+    heartbeatIntervalMs: draft.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
     abortWatchdogMs: draft.abortWatchdogMs ?? DEFAULT_ABORT_WATCHDOG_MS,
     discoveryTimeoutMs: draft.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
     startupDiscoveryTimeoutMs:

@@ -1855,10 +1855,16 @@ describe('mapAllToolCalls (AskVibe progress rendering, ADR-0004)', () => {
       expect(toolUpdate.toolCall.status).toBe('completed');
       expect(toolUpdate.toolCall.rawOutput).toEqual({ ok: true });
 
-      // default (provider mode): the same builtin updates are NOT mapped (bridge tools only, ADR-0006)
+      // default (provider mode): the same builtin updates are NOT mapped for
+      // Pi (bridge tools only, ADR-0006) but yield a tool_activity marker that
+      // wakes the provider's heartbeat gate (2026-12-12 plan)
       const providerSession = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
       const { events: providerEvents } = await collect(providerSession.prompt('go again'));
-      expect(providerEvents.map((e) => e.type)).toEqual(['text_delta']);
+      expect(providerEvents.map((e) => e.type)).toEqual([
+        'tool_activity',
+        'tool_activity',
+        'text_delta',
+      ]);
     } finally {
       await h.pool.dispose();
     }
@@ -2444,5 +2450,84 @@ describe('release review: child lifecycle never leaves a vibe-acp running (AGENT
     expect(removeSpy).not.toHaveBeenCalledWith('abort', expect.any(Function));
     await proc.terminate('test done');
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+});
+
+describe('per-prompt active tool-call tracking (provider heartbeat gate)', () => {
+  const toolCallScript = (withTerminalUpdate: boolean): PromptScript => {
+    return async (params, agent) => {
+      const sessionId = params.sessionId;
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-1',
+        title: 'mcp_pi.pi__echo',
+        status: 'in_progress',
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_pi.pi__echo' },
+      });
+      // a usage snapshot while the call is still running must not lose it
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 100,
+        size: 200_000,
+        cost: { amount: 0.001, currency: 'USD' },
+        _meta: {
+          promptTokens: 80,
+          completionTokens: 20,
+          cachedTokens: 5,
+          totalTokens: 105,
+          steps: 2,
+        },
+      });
+      if (withTerminalUpdate) {
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc-1',
+          status: 'completed',
+        });
+      }
+      return { stopReason: 'end_turn' };
+    };
+  };
+
+  it('keeps a tool call mappable across a usage update (permission identity, ADR-0006)', async () => {
+    const h = makePool({ promptScript: toolCallScript(false) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      // no terminal update arrived: the id must still resolve for a late
+      // permission request (previously the usage snapshot cleared it)
+      expect(session.toolCallInfo('tc-1')).toBeDefined();
+      expect(session.knownToolCallIds()).toEqual(['tc-1']);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('still drops the metadata once the terminal update arrives after a usage update', async () => {
+    const h = makePool({ promptScript: toolCallScript(true) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(session.toolCallInfo('tc-1')).toBeUndefined();
+      expect(session.knownToolCallIds()).toEqual([]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('scopes activity to the prompt: a settled prompt leaves no active call behind', async () => {
+    const h = makePool({ promptScript: toolCallScript(false) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      // the call never ended, but its prompt did: the next prompt must not
+      // inherit it, or a later genuine model stall would be masked
+      expect(session.hasActiveToolCalls()).toBe(false);
+    } finally {
+      await h.pool.dispose();
+    }
   });
 });

@@ -31,7 +31,7 @@ Acknowledgments).
 - **Not a replacement for the Vibe CLI** — run `vibe` yourself as usual.
 
 **Why it works.** `vibe-acp` speaks ACP natively (verified against
-`vibe-acp` 3.1.4): the bridge spawns one `vibe-acp` process per model
+`vibe-acp` 3.1.4, 3.2.1 and 3.2.3): the bridge spawns one `vibe-acp` process per model
 (`VIBE_ACTIVE_MODEL`), and the tool calls Vibe makes are parked and executed
 by Pi through a loopback-only MCP bridge (`127.0.0.1` only, one random port
 and bearer token per ACP session).
@@ -106,8 +106,11 @@ Two slash commands make the bridge's state readable inside Pi:
 
 Warnings and anomalies are shown through Pi's UI (`ui.notify`) once a session
 is running, so they appear in the transcript rather than being written to the
-raw terminal; stderr is used only before `session_start`. In print/RPC mode
-(`hasUI: false`) command output goes to stdout.
+raw terminal; stderr is used only before `session_start`. Repeated errors of
+one category are rate-limited to one notification per minute per category, and
+the notified message carries the running total (`(N occurrences)`); the error
+log records every event unsuffixed. In print/RPC mode (`hasUI: false`) command
+output goes to stdout.
 
 ## The two modes
 
@@ -200,8 +203,8 @@ prefix for quota errors. See
   provider runs under `mistral` inside the bridge's process, so its provider
   mapping is not used for those turns. Turns without a thinking-level
   override are not affected. Not verified against such a configuration; see ADR-0024.
-- **Thinking levels other than `off` are unverified on `vibe-acp` 3.2.x.** A
-  small paid run on 3.2.1 covered plain turns, one tool call and the usage
+- **Thinking levels other than `off` are unverified on `vibe-acp` 3.2.x.** Small
+  paid runs on 3.2.1 and 3.2.3 covered plain turns, one tool call and the usage
   reading (see "Verified against" below); no run asked a model to think.
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
@@ -251,6 +254,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
+| `heartbeatIntervalMs`   | `60000`       | While a Vibe tool call is in progress (e.g. the `self.wait` builtin, silent for up to 240 s), the provider stream emits an empty-delta heartbeat event every this many milliseconds so downstream inactivity detectors do not abort healthy turns. `0` disables. Silence with no tool call in progress (a stalled model stream) is never masked. |
 | `discoveryTimeoutMs`    | `30000`       | Timeout for the short-lived discovery `vibe-acp` process that reads the model list at startup.                                                                             |
 | `startupDiscoveryTimeoutMs` | `10000`   | How long the extension factory waits for the first model discovery before Pi continues startup anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). |
 | `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is re-registered with the full new list.                                              |
@@ -322,10 +326,20 @@ to anything under Vibe's own directory.
   equal to Vibe's context reading (ADR-0026). Not verified on 3.2.x: a thinking
   level other than `off`, aborts, parallel sessions and
   `_meta.lastTurnTotalTokens` (unit-tested only).
+- `vibe-acp` **3.2.3** (2026-12-12): free ACP surface check (handshake,
+  `session/new`, MCP wiring, no unauthorized requests) plus a paid run of 3
+  prompts on one model (`devstral-small`,
+  [alignment plan](docs/plans/2026-12-12-vibe-3-2-3-alignment.md)) passed:
+  plain turns, one MCP-bridged tool call, per-step usage and the thinking-level
+  list. The builtin-tool visibility research
+  ([docs/research/2026-12-12-vibe-builtin-tool-visibility.md](docs/research/2026-12-12-vibe-builtin-tool-visibility.md))
+  found the Rust builtin mapping byte-identical between 3.2.1 and 3.2.3.
+  Not verified on 3.2.x: a thinking level other than `off`, aborts, parallel
+  sessions and `_meta.lastTurnTotalTokens` (unit-tested only).
 - Pi **1.10.0** (2026-12-12): typecheck, unit suite, build, and loading the
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
   models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
-- Bundled `@agentclientprotocol/sdk` 2.12.1 (unit suite and build; the paid run
+- Bundled `@agentclientprotocol/sdk` 2.13.2 (unit suite and build; the paid run
   used 2.9.1), `@modelcontextprotocol/sdk` 1.32.2, Node.js >= 22.19.
 
 ## Troubleshooting
