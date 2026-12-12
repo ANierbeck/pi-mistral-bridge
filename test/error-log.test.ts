@@ -188,9 +188,10 @@ describe('createFileErrorSink', () => {
     sink({ severity: 'error', category: 'permission-anomaly', message: long });
     clock += 20;
     sink({ severity: 'error', category: 'permission-anomaly', message: long });
-    // the suffixed notification must respect MAX_ERROR_MESSAGE_LENGTH, not
-    // exceed it by the length of " (2 occurrences)"
+    // the suffixed notification must respect MAX_ERROR_MESSAGE_LENGTH — and
+    // the count must survive the truncation, not be sliced off the end
     expect(notify.mock.calls[1][0].length).toBeLessThanOrEqual(MAX_ERROR_MESSAGE_LENGTH);
+    expect(notify.mock.calls[1][0]).toMatch(/\(2 occurrences\)$/);
     // the JSONL record keeps the raw unsuffixed, truncated message
     const records = readRecords(dir);
     expect(records[1].message).toBe(long);
