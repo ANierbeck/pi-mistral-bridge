@@ -164,6 +164,10 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
   const now = options.now ?? Date.now;
   const notifyIntervalMs = options.notifyIntervalMs ?? DEFAULT_NOTIFY_INTERVAL_MS;
   const lastNotifiedAt = new Map<ErrorCategory, number>();
+  // Running per-category event totals: the notification of a repeated
+  // category carries the storm size so a rate-limited stream of identical
+  // anomalies still tells the user how big it is (record stays unsuffixed).
+  const categoryTotals = new Map<ErrorCategory, number>();
   let writeFailures = 0;
 
   const notifyOnce = (event: ErrorEvent, message: string, at: number): boolean => {
@@ -184,7 +188,13 @@ export function createFileErrorSink(options: FileErrorSinkOptions = {}): FileErr
       const at = now();
       // coerced: a non-string message at runtime must never make the sink throw
       const message = sanitiseMessage(String(event.message ?? ''));
-      const notified = notifyOnce(event, message, at);
+      const total = (categoryTotals.get(event.category) ?? 0) + 1;
+      categoryTotals.set(event.category, total);
+      const notified = notifyOnce(
+        event,
+        total > 1 ? `${message} (${total} occurrences)` : message,
+        at
+      );
       const dir = options.dir ?? defaultErrorLogDir();
       const record = {
         t: new Date(at).toISOString(),
