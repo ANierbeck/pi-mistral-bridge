@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed (2026-12-12). Adds a synthetic event to the provider-mode stream
-described by ADR-0003 (delta prompts with rebuild fallback) and interacts with
-ADR-0006 (permission mapping) and ADR-0011 (the enabled `read_file` builtin).
+Accepted (2026-12-12, owner decision; proposed 2026-12-12). Adds a synthetic
+event to the provider-mode stream described by ADR-0003 (delta prompts with
+rebuild fallback) and interacts with ADR-0006 (permission mapping) and
+ADR-0011 (the enabled `read_file` builtin).
 
 ## Context
 

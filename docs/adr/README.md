@@ -43,7 +43,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0027](0027-tool-set-change-warning.md) | A mid-session change of the Pi tool set is recorded as a warning (issue #40) | Proposed | — |
 | [0028](0028-askvibe-always-is-a-pi-session-grant.md) | AskVibe: an explicit "Allow always" is a grant for the Pi session, never forwarded to Vibe | Proposed | — |
 | [0029](0029-follow-pis-agent-directory.md) | The bridge follows Pi's agent directory (`PI_CODING_AGENT_DIR`) | Proposed | — |
-| [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Proposed | — |
+| [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Accepted | — |
 
 ## Template
 
