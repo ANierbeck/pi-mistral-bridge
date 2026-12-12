@@ -67,13 +67,15 @@ export const HISTORY_PREAMBLE =
  * visible to the model while the bridge gates them off (ADR-0006/0011), so a
  * model reaches for `bash`, `edit` or `write_file` first and every call fails
  * with "denied by approval policy" — hundreds of denied calls in real logs,
- * and builds that stall. The hint names what is gated and the `pi__` tools to
- * use instead; it lists tool categories, not the session's tool list (Pi's
- * tool set differs per session). One short paragraph, no model names
- * (AGENTS.md §9).
+ * and builds that stall. The hint is an imperative mapping: it names the
+ * disabled Vibe-native tools (Rust builtins plus the agent/subagent/self
+ * builtins), states that every attempt fails with no approval path, and
+ * routes each need to the `pi__` tool instead; it lists tool categories, not
+ * the session's tool list (Pi's tool set differs per session). One short
+ * paragraph, no model names (AGENTS.md §9).
  */
 export const PROVIDER_TOOL_GUIDANCE =
-  "Tool availability in this session: Vibe's own `bash`, `edit`, `write_file` and process tools are switched off — every call to them fails with \"denied by approval policy\", so do not call them. Run shell commands, edits and file writes with this Pi session's MCP tools instead: the tools whose names end in `pi__bash`, `pi__edit` and `pi__write`. Vibe's `read_file` only reads inside the working directory and a few allowlisted locations; to read an ordinary file elsewhere use the tool ending in `pi__read`. A refused read of a credential, session or log file is intentional — do not work around it.";
+  "Tool availability in this session: every shell command, file edit and file write MUST run through this Pi session's MCP tools — the tools whose names end in `pi__`: `pi__bash` for the shell, `pi__edit` for edits, `pi__write` to create files, `pi__read` to read files. Vibe's own builtin `bash`, `edit`, `write_file`, the `process.*` tools, `skill` and Vibe's agent/subagent/self tools are permanently disabled in this session: every call to them fails immediately with \"denied by approval policy\" or a rejected permission request — there is no approval path, so never call them and never retry them. Vibe's `read_file` still works inside the working directory and a few allowlisted locations; to read an ordinary file elsewhere use the tool ending in `pi__read`. A refused read of a credential, session or log file is intentional — do not work around it.";
 
 /**
  * Canonical JSON (recursively sorted object keys) so identical values hash

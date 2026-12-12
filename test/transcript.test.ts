@@ -392,16 +392,24 @@ describe('HISTORY_PREAMBLE (rebuild prompt framing, ADR-0003)', () => {
 });
 
 describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () => {
-  it('tells the model that Vibe shell/edit/write/process builtins always fail and names the pi__ tools to use instead', () => {
+  it('maps the permanently disabled Vibe builtins to the pi__ tools and forbids retrying them', () => {
     expect(typeof PROVIDER_TOOL_GUIDANCE).toBe('string');
     expect(PROVIDER_TOOL_GUIDANCE).not.toContain('\n');
     expect(PROVIDER_TOOL_GUIDANCE.length).toBeLessThanOrEqual(900);
-    for (const builtin of ['`bash`', '`edit`', '`write_file`']) {
+    // the MUST-routing sentence: shell, edit and write go through the pi__ tools
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/MUST run through/);
+    // the disabled Vibe-native set, named: file/shell/process/skill + agent tools
+    for (const builtin of ['`bash`', '`edit`', '`write_file`', '`skill`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(builtin);
     }
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/process tools/);
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/switched off/);
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not call them/i);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/process\.\*/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/agent\/subagent\/self/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/permanently disabled/);
+    // every attempt fails with no approval path: never call, never retry
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/fails immediately/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/no approval path/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/never call them/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/never retry/);
     for (const piTool of ['`pi__bash`', '`pi__edit`', '`pi__write`', '`pi__read`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(piTool);
     }
