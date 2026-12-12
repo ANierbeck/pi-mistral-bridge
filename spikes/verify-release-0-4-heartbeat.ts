@@ -15,9 +15,10 @@
  *    unreachable in provider mode on 3.2.3 — a decisive negative result,
  *    reported as such (no overclaiming).
  * Output is content-free: counts, stop reasons, timings.
- * Run only with owner approval. Run: npx tsx spikes/verify-release-0-4-heartbeat.ts
+ * Run only with owner approval (and only with MISTRAL_BRIDGE_IT=1, AGENTS.md §4).
+ * Run: MISTRAL_BRIDGE_IT=1 npx tsx spikes/verify-release-0-4-heartbeat.ts
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { AssistantMessage, UserMessage } from '@earendil-works/pi-ai';
@@ -59,8 +60,11 @@ async function collect(
 }
 
 async function main(): Promise<void> {
-  const logDir = '/tmp/mistral-bridge-spike';
-  mkdirSync(logDir, { recursive: true });
+  if (process.env.MISTRAL_BRIDGE_IT !== '1') {
+    throw new Error('refusing to run: paid integration spikes need MISTRAL_BRIDGE_IT=1 (AGENTS.md §4)');
+  }
+  // per-run isolated log dir: no shared /tmp path, no evidence mixing
+  const logDir = mkdtempSync(tmpdir() + '/spike-hb-logs-');
   const cwd = mkdtempSync(tmpdir() + '/spike-hb-');
   const baseConfig = loadConfig(cwd);
   const config = { ...baseConfig, heartbeatIntervalMs: HEARTBEAT_MS, debug: true };
@@ -101,14 +105,13 @@ async function main(): Promise<void> {
       `[turn] stop=${String(turn.message.stopReason)} elapsed=${elapsedS}s nonEmptyDeltas=${turn.nonEmptyTextDeltas} emptyDeltas(heartbeats)=${turn.emptyTextDeltas} toolActivity=${turn.toolActivity} anomalies=${anomalies.length} types=${JSON.stringify([...new Set(turn.types)])}`
     );
     for (const a of anomalies) console.log('[anomaly] ' + a.slice(0, 100));
-    const ok = turn.emptyTextDeltas >= 1;
-    const rejected = anomalies.length > 0 && turn.emptyTextDeltas === 0;
+    // a missing heartbeat is INCONCLUSIVE: an anomaly alone does not identify
+    // the attempted tool (an unrelated rejection must not read as scenario
+    // evidence) — the anomalies are printed for the reader to judge
     console.log(
-      ok
+      turn.emptyTextDeltas >= 1
         ? 'VERDICT: HEARTBEAT-LIVE-PASS'
-        : rejected
-          ? 'VERDICT: SCENARIO-REJECTED (stall case unreachable in provider mode on 3.2.3)'
-          : 'VERDICT: INCONCLUSIVE'
+        : 'VERDICT: INCONCLUSIVE'
     );
   } finally {
     await provider.dispose();

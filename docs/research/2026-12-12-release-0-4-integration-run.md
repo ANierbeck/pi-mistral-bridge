@@ -14,9 +14,14 @@ release candidate `7c030c2` (main after PR #76).
    arrive, 0 permission requests. Log:
    `spikes/out/2026-12-12T15-50-39-675Z-release-0-4-0-*.jsonl`.
 
-2. **Provider-driven paid run** (`spikes/verify-release-0-4.ts`, 2 prompts):
-   the production path `MistralProvider.streamSimple` with the real
-   `vibe-acp` child and the real env gate.
+2. **Provider-driven paid run** (`spikes/verify-release-0-4.ts`, 2 prompts,
+   executed TWICE — this is the 2 + 2 of the budget): the production path
+   `MistralProvider.streamSimple` with the real `vibe-acp` child and the real
+   env gate. The first execution established the baseline (and showed that
+   an in-workdir `read_file` needs no permission request — Vibe's own
+   workdir policy — while the outside-prefix read is requested and rejected);
+   the second re-ran it with `providerAllowedReadPaths` set explicitly to
+   confirm the same surface. Results identical across both executions;
    - Both turns `end_turn` (Pi `stop`), usage fields present — the full
      provider loop works on the release candidate.
    - **Handshake pin**: the ACP `initialize` debug log identifies as
@@ -40,7 +45,7 @@ release candidate `7c030c2` (main after PR #76).
      invariant) is protected by the immediate answering observed here.
 
 3. **Heartbeat live attempt** (`spikes/verify-release-0-4-heartbeat.ts`,
-   1 prompt): INCONCLUSIVE, honestly reported. The scenario needs a silent
+   1 prompt, the final budget unit): INCONCLUSIVE, honestly reported. The scenario needs a silent
    in-progress tool phase > 1 s with an open text block. A FIFO file was
    skipped instantly by Vibe's `read_file` (stat size 0), the model did not
    call the `self.wait` builtin when asked, and MCP tool calls end the Pi

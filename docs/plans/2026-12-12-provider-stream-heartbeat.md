@@ -5,8 +5,8 @@
 done (2026-12-12). Design approved by the owner on 2026-12-12: fix A
 "auf jeden Fall", B additionally, C (upstream report to Mistral) discarded.
 The architecture decision is recorded as
-[ADR-0030](../adr/0030-provider-stream-heartbeat.md) (Proposed — it becomes
-Accepted when the owner agrees). Implemented in PR #79, merged as `d961ad8`.
+[ADR-0030](../adr/0030-provider-stream-heartbeat.md) (Accepted
+2026-12-12, owner decision). Implemented in PR #79, merged as `d961ad8`.
 
 ## Problem
 

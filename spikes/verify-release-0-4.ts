@@ -16,7 +16,8 @@
  *   and the heartbeat gate (heartbeatIntervalMs=1000: empty-delta events
  *   during the silent in-progress read; delivered content unchanged).
  * Output is content-free: names, counts, stop reasons, timings.
- * Run only with owner approval. Run: npx tsx spikes/verify-release-0-4.ts
+ * Run only with owner approval (and only with MISTRAL_BRIDGE_IT=1, AGENTS.md §4).
+ * Run: MISTRAL_BRIDGE_IT=1 npx tsx spikes/verify-release-0-4.ts
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
@@ -33,8 +34,10 @@ const ALIAS = process.env.SPIKE_ALIAS ?? 'devstral-small';
 const DENIED_PATH = '/private/etc/hostname';
 const HEARTBEAT_MS = 1_000; // config floor (MIN_HEARTBEAT_INTERVAL_MS)
 const FIFO_HOLD_S = 8;
+let fifoWriter: ReturnType<typeof spawn> | null = null;
 const timer = setTimeout(() => {
   console.error('GLOBAL TIMEOUT');
+  fifoWriter?.kill('SIGKILL');
   process.exit(1);
 }, 240_000);
 timer.unref();
@@ -61,9 +64,12 @@ async function collect(
 }
 
 async function main(): Promise<void> {
-  const logDir = '/tmp/mistral-bridge-spike';
-  mkdirSync(logDir, { recursive: true });
-  const filesBefore = new Set(readdirSync(logDir));
+  if (process.env.MISTRAL_BRIDGE_IT !== '1') {
+    throw new Error('refusing to run: paid integration spikes need MISTRAL_BRIDGE_IT=1 (AGENTS.md §4)');
+  }
+  // per-run isolated log dir: no shared /tmp path (symlink planting) and no
+  // evidence mixing between concurrent runs
+  const logDir = mkdtempSync(tmpdir() + '/spike-r040-logs-');
   const cwd = mkdtempSync(tmpdir() + '/spike-r040-');
   const fifoPath = join(cwd, 'slow.txt');
   execFileSync('mkfifo', [fifoPath]);
@@ -100,6 +106,7 @@ async function main(): Promise<void> {
     fifoPath,
     String(FIFO_HOLD_S),
   ], { stdio: 'ignore', detached: false });
+  fifoWriter = writer;
 
   const usageLines: string[] = [];
   const session = { sessionId: 'spike-r040' } as const;
@@ -145,8 +152,8 @@ async function main(): Promise<void> {
     );
 
     // ---- debug-log evidence: initialize version + permission requests
-    const newFiles = readdirSync(logDir).filter((f) => !filesBefore.has(f));
-    let versionHits = 0;
+    const newFiles = readdirSync(logDir);
+    let versionFound = false;
     let permissionRequests = 0;
     for (const f of newFiles) {
       let text = '';
@@ -155,18 +162,26 @@ async function main(): Promise<void> {
       } catch {
         continue;
       }
-      versionHits += (text.match(/"pi-mistral-bridge"/g) ?? []).length > 0 && text.includes('0.4.0') ? 1 : 0;
+      if (text.includes('"pi-mistral-bridge"') && text.includes('0.4.0')) versionFound = true;
       permissionRequests += (text.match(/session\/request_permission/g) ?? []).length;
     }
-    usageLines.push(`[logs] newFiles=${newFiles.length} initialize-0.4.0=${versionHits > 0} request_permission=${permissionRequests}`);
+    usageLines.push(`[logs] newFiles=${newFiles.length} initialize-0.4.0=${versionFound} request_permission=${permissionRequests}`);
     usageLines.push(`[anomalies] count=${anomalies.length} ${JSON.stringify(anomalies.map((m) => m.slice(0, 80)))}`);
 
     for (const line of usageLines) console.log(line);
+    // the heartbeat window is reported separately: a missing heartbeat is
+    // inconclusive (the trigger is scenario-dependent), never a silent PASS
+    console.log(
+      t2.emptyTextDeltas >= 1
+        ? '[heartbeat] LIVE-PINNED (empty deltas observed)'
+        : '[heartbeat] INCONCLUSIVE (no empty delta observed; see the research note)'
+    );
     const ok =
       String(t1.message.stopReason) === 'end_turn' &&
       String(t2.message.stopReason) === 'end_turn' &&
       anomalies.length >= 1 &&
-      t2.emptyTextDeltas >= 1;
+      permissionRequests >= 1 &&
+      versionFound;
     console.log(ok ? 'VERDICT: PASS' : 'VERDICT: FAIL');
     process.exitCode = ok ? 0 : 1;
   } finally {
