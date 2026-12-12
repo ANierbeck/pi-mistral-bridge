@@ -2,11 +2,11 @@
 
 ## Status
 
-in progress (2026-12-12). Design approved by the owner on 2026-12-12: fix A
+done (2026-12-12). Design approved by the owner on 2026-12-12: fix A
 "auf jeden Fall", B additionally, C (upstream report to Mistral) discarded.
 The architecture decision is recorded as
-[ADR-0030](../adr/0030-provider-stream-heartbeat.md) (Proposed);
-implementation is in PR #79.
+[ADR-0030](../adr/0030-provider-stream-heartbeat.md) (Proposed — it becomes
+Accepted when the owner agrees). Implemented in PR #79, merged as `d961ad8`.
 
 ## Problem
 
@@ -85,8 +85,9 @@ to 300 s before the failover fires.
 - [x] Tests (red-first): heartbeat during an active builtin, no heartbeat without one, `0` disables,
       missing key uses the default, resumed stream, per-prompt scoping, usage update keeps the permission id, config bounds
 - [x] README documents the config key
-- [ ] Merge PR #79
-- [ ] Fix B applied to the router user config (`stall_timeout_ms: 300000`, outside this repo)
+- [x] Merge PR #79 (`d961ad8`)
+- [x] Fix B applied to the router user config (`stall_timeout_ms: 300000`, 2026-12-12, outside this repo)
+- [ ] Re-run the (owner-approved) integration tests against `vibe-acp` 3.2.3 when the next release is prepared
 
 ## Verified against
 
