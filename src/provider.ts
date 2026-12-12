@@ -70,7 +70,7 @@ import {
   type PromptResult,
   type SpawnChildFn,
 } from './acp-client.ts';
-import type { BridgeConfig } from './config.ts';
+import { DEFAULT_HEARTBEAT_INTERVAL_MS, MAX_TIMER_MS, type BridgeConfig } from './config.ts';
 import {
   appendLogLine,
   ensureLogDir,
@@ -186,6 +186,13 @@ interface LiveTurn {
    * that settles afterwards must not get the corrective retry (ADR-0010).
    */
   aborted: boolean;
+  /**
+   * Set by the heartbeat gate while it waits, cleared when the wait ends: the
+   * continue branch calls it after attaching a new stream, because the gate's
+   * wait is otherwise woken only by ACP events — a re-attached stream would go
+   * unnoticed and a silent builtin would lose its timer.
+   */
+  wakeHeartbeatGate?: (() => void) | undefined;
   /** The streamSimple call currently receiving events. */
   current: TurnStream;
   /** The context messages of the current call (for recordSentPrefix). */
@@ -679,6 +686,9 @@ export class MistralProvider {
       // they belong to this still-running prompt and must land in the new
       // stream (the old turn's delivered message is never touched again)
       for (const event of live.pendingEvents.splice(0)) this.handleAcpEvent(live, event, model);
+      // the new stream is not an ACP event: wake the gate so it re-arms its
+      // heartbeat timer against the stream that is now current
+      live.wakeHeartbeatGate?.();
       this.attachAbort(live, state, signal);
       // the session's scope keeps mirroring the CURRENT Pi tool set (ADR-0002)
       live.scope.setTools(tools.map(toBridgeTool));
@@ -973,7 +983,7 @@ export class MistralProvider {
       let outcome: PromptResult | null = null;
       let failure: unknown = null;
       try {
-        for await (const event of live.prompt) this.handleAcpEvent(live, event, model);
+        for await (const event of this.heartbeatGate(live)) this.handleAcpEvent(live, event, model);
         outcome = await live.prompt.result();
       } catch (error) {
         failure = error;
@@ -1105,6 +1115,104 @@ export class MistralProvider {
 
   private emit(live: LiveTurn, event: AssistantMessageEvent): void {
     live.current.stream.push(event);
+  }
+
+  // ------------------------------------------------------------- heartbeat
+
+  /**
+   * Heartbeat gate around the prompt's event iterator
+   * (docs/plans/2026-12-12-provider-stream-heartbeat.md): while a Vibe tool
+   * call is active (AcpSession.hasActiveToolCalls) and the current stream is
+   * open, a silent stretch of `heartbeatIntervalMs` emits one benign stream
+   * event so downstream inactivity detectors (pi-model-router's stream stall
+   * window) see liveness.
+   * Silence with NO tool in progress (a stalled model stream) is deliberately
+   * NOT masked, and `heartbeatIntervalMs: 0` disables the gate entirely.
+   */
+  private async *heartbeatGate(live: LiveTurn): AsyncGenerator<AcpSessionEvent> {
+    // defensive normalization: a hand-built config (older caller, plain JS) can
+    // omit the key, and `undefined <= 0` is false while setTimeout(undefined)
+    // fires at ~0 ms — that would flood the stream instead of pacing it
+    const configured = this.options.config.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    const intervalMs =
+      Number.isFinite(configured) && configured > 0 ? Math.min(configured, MAX_TIMER_MS) : 0;
+    if (intervalMs <= 0) {
+      yield* live.prompt;
+      return;
+    }
+    const iterator = live.prompt[Symbol.asyncIterator]();
+    // one outstanding next() at a time, reused across heartbeat fires so no
+    // event is lost or consumed twice
+    let pending: Promise<IteratorResult<AcpSessionEvent>> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      for (;;) {
+        pending ??= iterator.next();
+        const eligible = !live.current.ended && live.session.hasActiveToolCalls();
+        // both races share one shape: the timer resolves null (beat), a stream
+        // attach resolves 'wake', the prompt delivers its next event otherwise
+        const wakePromise = new Promise<'wake'>((resolve) => {
+          live.wakeHeartbeatGate = (): void => {
+            resolve('wake');
+          };
+        });
+        const outcome = await Promise.race([
+          pending,
+          // an ineligible wait never resolves: its race ends with the event
+          eligible
+            ? new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), intervalMs);
+              })
+            : new Promise<null>(() => undefined),
+          wakePromise,
+        ]);
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        live.wakeHeartbeatGate = undefined;
+        if (outcome === 'wake') continue; // re-evaluate against the new stream
+        if (outcome === null) {
+          this.emitHeartbeat(live);
+          continue; // the pending next() stays pending: no event is lost
+        }
+        pending = null;
+        if (outcome.done) return;
+        yield outcome.value;
+      }
+    } finally {
+      live.wakeHeartbeatGate = undefined;
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One heartbeat event: an EMPTY delta into the already-open content block —
+   * appending '' changes no content, so the delivered message is identical,
+   * and downstream consumers count any event as activity. Without an open
+   * block no invisible heartbeat exists, so the beat is skipped (the plan
+   * documents the limitation).
+   */
+  private emitHeartbeat(live: LiveTurn): void {
+    const turn = live.current;
+    if (turn.ended) return;
+    if (turn.openText !== null) {
+      this.emit(live, {
+        type: 'text_delta',
+        contentIndex: turn.openText,
+        delta: '',
+        partial: turn.message,
+      });
+      return;
+    }
+    if (turn.openThinking !== null) {
+      this.emit(live, {
+        type: 'thinking_delta',
+        contentIndex: turn.openThinking,
+        delta: '',
+        partial: turn.message,
+      });
+    }
   }
 
   // ------------------------------------------------------------ batch (park)
