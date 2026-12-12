@@ -8,13 +8,16 @@ Semantic Versioning.
 
 ### Added
 
-- A heartbeat gate in the provider stream: while a Vibe tool call is active
-  and the current Pi stream is open, a silent stretch of `heartbeatIntervalMs`
-  (new `mistral-bridge.json` key, default `60000`, `0` disables) emits one
-  benign empty-delta event. Downstream stream-stall detectors (such as a
-  proxy that aborts after 180 s of silence) no longer kill healthy turns
-  during long silent Vibe tool phases; the delivered message is unchanged
-  (plan `2026-12-12-provider-stream-heartbeat.md`).
+- A heartbeat gate in the provider stream: while a Vibe tool call is active,
+  the current Pi stream is open and a text or thinking block is open, a
+  silent stretch of `heartbeatIntervalMs` (new `mistral-bridge.json` key,
+  default `60000`, `0` disables) emits one benign empty-delta event, so
+  downstream stream-stall detectors (such as a proxy that aborts after
+  180 s of silence) keep seeing liveness during long silent Vibe tool
+  phases; the delivered message is unchanged. A tool phase that starts
+  before any block is open gets no heartbeat — the beat has no invisible
+  carrier event; the plan documents the limitation
+  (`2026-12-12-provider-stream-heartbeat.md`).
 
 ### Fixed
 
