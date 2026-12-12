@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
+## Unreleased
+
+### Fixed
+
+- The bridge now follows a relocated Pi agent directory (`PI_CODING_AGENT_DIR`
+  or `--agent-dir`). Before, the global `mistral-bridge.json`, the debug and
+  error logs and the doctor report used `~/.pi/agent` regardless, so a
+  relocated Pi silently ignored the user's bridge config. The provider read
+  deny list also protected the wrong directory: `auth.json`, `sessions/` and
+  the other entries of the relocated directory were not on it. It now covers
+  the relocated directory and `~/.pi/agent`; the default read allowlist uses
+  the relocated `skills/` and `npm/` (ADR-0029).
+
 ## 0.3.0 - 2026-12-08
 
 ### Changed

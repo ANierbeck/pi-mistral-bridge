@@ -167,6 +167,24 @@ describe('formatAge / formatDiscovery', () => {
 });
 
 describe('formatDoctorReport', () => {
+  it('lists the config path and the debug log dir of a relocated Pi agent dir', () => {
+    const moved = join(HOME, 'moved-agent');
+    const report = formatDoctorReport({
+      config: { ...CONFIG, debug: true },
+      cwd: CWD,
+      home: HOME,
+      env: { PI_CODING_AGENT_DIR: moved },
+      models: [],
+      aliasByApiId: new Map(),
+      discovery: null,
+      nodeVersion: 'v22.19.0',
+      now: NOW,
+    });
+    expect(report).toContain(`${join(moved, 'mistral-bridge.json')} (absent)`);
+    expect(report).not.toContain(join(HOME, '.pi', 'agent', 'mistral-bridge.json'));
+    expect(report).toContain(`debug log: on (${join(moved, 'logs', 'mistral-bridge')}, redacted)`);
+  });
+
   it('reports provider, config paths, knobs, models with aliases and the discovery outcome', () => {
     const report = formatDoctorReport({
       config: CONFIG,

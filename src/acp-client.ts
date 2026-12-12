@@ -25,7 +25,6 @@
  * docs/research/2026-11-24-vibe-acp-surface.md.
  */
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
 import { join, posix } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
@@ -50,13 +49,8 @@ import {
   type BridgeMcpServer,
   type ThinkingOverride,
 } from './vibe-protocol.ts';
-import {
-  BRIDGE_LOG_DIR_PARTS,
-  appendLogLine,
-  ensureLogDir,
-  resolveErrorSink,
-  type ErrorSink,
-} from './error-log.ts';
+import { bridgeLogDir } from './pi-paths.ts';
+import { appendLogLine, ensureLogDir, resolveErrorSink, type ErrorSink } from './error-log.ts';
 
 // ------------------------------------------------------------------- errors
 
@@ -151,9 +145,12 @@ const defaultSpawnChild: SpawnChildFn = (command, args, env, cwd) =>
 
 // --------------------------------------------------------------- debug log
 
-/** Default debug log dir: `~/.pi/agent/logs/mistral-bridge/` (AGENTS.md §15). */
+/**
+ * Default debug log dir: `<Pi agent dir>/logs/mistral-bridge/` (AGENTS.md §15;
+ * `~/.pi/agent` unless `PI_CODING_AGENT_DIR` moves it, ADR-0029).
+ */
 export function defaultDebugLogDir(): string {
-  return join(homedir(), ...BRIDGE_LOG_DIR_PARTS);
+  return bridgeLogDir();
 }
 
 /**

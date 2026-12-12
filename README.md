@@ -215,6 +215,11 @@ key by key, except for security-sensitive keys (see Trust model below):
 - `~/.pi/agent/mistral-bridge.json` — global (user-level)
 - `.pi/mistral-bridge.json` — project-level, relative to the project root
 
+If you move Pi's agent directory (`PI_CODING_AGENT_DIR` or `--agent-dir`), the
+bridge follows: the global config, the logs and the provider read allow- and
+deny-lists all use that directory wherever this document says `~/.pi/agent`
+(ADR-0029).
+
 All keys are optional. Unknown keys produce a warning record in the error log (ADR-0013) and are
 ignored; invalid values are a hard error that names the file and the key.
 

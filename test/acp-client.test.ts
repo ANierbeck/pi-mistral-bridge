@@ -36,6 +36,7 @@ import {
   type PromptResult,
   type ProviderReadAllowlist,
   type ToolCallInfo,
+  defaultDebugLogDir,
 } from '../src/acp-client.ts';
 import {
   ACP_CLIENT_NAME,
@@ -1722,6 +1723,15 @@ describe('error classification', () => {
 });
 
 describe('debug log (AGENTS.md §15)', () => {
+  it('defaultDebugLogDir follows a relocated Pi agent dir (PI_CODING_AGENT_DIR)', () => {
+    vi.stubEnv('PI_CODING_AGENT_DIR', '/opt/pi-moved');
+    try {
+      expect(defaultDebugLogDir()).toBe(join('/opt/pi-moved', 'logs', 'mistral-bridge'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('writes redacted JSON-RPC lines only when debug is enabled', async () => {
     const h = makePool({ debug: true, promptScript: defaultPromptScript });
     try {
