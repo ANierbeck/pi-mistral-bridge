@@ -608,6 +608,13 @@ export class AcpSession {
   private readonly onParkedToolCall: ((call: ParkedToolCall) => void) | undefined;
   private readonly mapAllToolCalls: boolean;
   private readonly toolCalls = new Map<string, ToolCallInfo>();
+  /**
+   * Tool calls of the ACTIVE prompt that have not reached a terminal status.
+   * Scoped per prompt on purpose: an unterminated call must not make a later
+   * prompt's genuine model silence look like expected silence (the provider
+   * heartbeat gate keys on this set).
+   */
+  private readonly activeToolCalls = new Set<string>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
   /**
@@ -658,14 +665,13 @@ export class AcpSession {
   }
 
   /**
-   * True while at least one tool call of this session has not reached a
-   * terminal status (`completed`/`failed` delete their entry): builtins like
-   * self.wait run with no further session updates in between, so this is
-   * the heartbeat gate's signal that stream silence is expected
-   * (docs/plans/2026-12-12-provider-stream-heartbeat.md).
+   * True while at least one tool call of the active prompt has not reached a
+   * terminal status: builtins like self.wait run with no further session
+   * updates in between, so this is the heartbeat gate's signal that stream
+   * silence is expected (docs/adr/0030-provider-stream-heartbeat.md).
    */
   hasActiveToolCalls(): boolean {
-    return this.toolCalls.size > 0;
+    return this.activeToolCalls.size > 0;
   }
 
   /** The `model` config options of this session (alias + API model id) for T7. */
@@ -709,6 +715,8 @@ export class AcpSession {
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
     this.stepSeenInPrompt = false;
+    // a fresh prompt starts with no tool call in flight
+    this.activeToolCalls.clear();
     void this.runPrompt(prompt, blocks);
     return prompt;
   }
@@ -733,6 +741,9 @@ export class AcpSession {
       prompt.fail(this.process.classifyError(error));
     } finally {
       if (this.activePrompt === prompt) this.activePrompt = null;
+      // activity is scoped to the prompt: whatever is still open belongs to a
+      // prompt that is over (its metadata stays for a late permission request)
+      this.activeToolCalls.clear();
     }
   }
 
@@ -831,17 +842,17 @@ export class AcpSession {
     // A terminal update is the last event for that tool call id: no permission
     // request or Pi mapping can need its metadata anymore, so drop it. Without
     // this a long-lived session retained every id + rawInput until it closed.
-    if (
-      update.sessionUpdate === 'tool_call_update' &&
-      (update.status === 'completed' || update.status === 'failed')
-    ) {
-      this.toolCalls.delete(update.toolCallId);
+    // A usage snapshot is NOT a terminal marker: it can arrive while a call is
+    // still running, and clearing on it would lose the id a later permission
+    // request maps against (ADR-0006).
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      if (update.status === 'completed' || update.status === 'failed') {
+        this.toolCalls.delete(update.toolCallId);
+        this.activeToolCalls.delete(update.toolCallId);
+      } else {
+        this.activeToolCalls.add(update.toolCallId);
+      }
     }
-    // a usage snapshot ends a model round: no call of that round can still be
-    // legitimately active, so entries whose terminal update Vibe never sent
-    // are pruned (heartbeat hygiene; new calls re-register on their own
-    // tool_call notification before any permission mapping needs them)
-    if (update.sessionUpdate === 'usage_update') this.toolCalls.clear();
     if (!event) return;
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
     this.activePrompt?.push(event);

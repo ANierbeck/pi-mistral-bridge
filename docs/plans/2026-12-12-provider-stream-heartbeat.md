@@ -2,8 +2,11 @@
 
 ## Status
 
-approved (owner decision 2026-12-12: fix A "auf jeden Fall", additionally B;
-C — upstream report to Mistral — discarded)
+in progress (2026-12-12). Design approved by the owner on 2026-12-12: fix A
+"auf jeden Fall", B additionally, C (upstream report to Mistral) discarded.
+The architecture decision is recorded as
+[ADR-0030](../adr/0030-provider-stream-heartbeat.md) (Proposed);
+implementation is in PR #79.
 
 ## Problem
 
@@ -21,11 +24,14 @@ silent for exactly that window, so healthy turns die.
 `in_progress` and the current Pi stream is open, emit a periodic benign
 stream event so downstream inactivity detectors see liveness.
 
-1. Track in-progress Vibe tool calls per live turn: `tool_call` /
-   `tool_call_update` events with `status: in_progress` add the call id,
-   terminal statuses delete it; every `usage` event prunes the set (a
-   usage snapshot ends a model round, so no call of that round can still
-   legitimately be in progress).
+1. Track the tool calls of the ACTIVE PROMPT: `AcpSession` keeps a
+   per-prompt set of call ids that have not reached a terminal status,
+   cleared when a prompt starts and when it settles. A usage snapshot is
+   not a terminal marker and does not clear it (it can arrive while a call
+   is still running, and the id map is what a late permission request maps
+   against, ADR-0006). Builtin tool-call notifications carry no Pi mapping,
+   so they yield a `tool_activity` marker event — otherwise the gate would
+   never notice that a silent phase began.
 2. `consumeLoop` iterates the prompt through a heartbeat gate: when no
    ACP event arrived for `heartbeatIntervalMs` (new `mistral-bridge.json`
    key, default 60 000, `0` disables) AND the gate condition holds
@@ -43,7 +49,12 @@ stream event so downstream inactivity detectors see liveness.
    gate skips (documented limitation; covered by B's larger window).
 4. No heartbeat after the stream parked on a bridge batch (turn ended):
    the Pi side has no open stream then, and `session/prompt` events are
-   parked for replay anyway.
+   parked for replay anyway. Attaching the next stream is not an ACP event,
+   so the attach wakes the gate explicitly.
+5. `heartbeatIntervalMs` is validated: `0` disables, values below 1 000 ms
+   and values above Node's timer maximum are rejected (both would flood the
+   stream), and a config without the key falls back to the default instead
+   of handing `undefined` to `setTimeout`.
 
 Deliberately NOT masked: class 2 silence (a genuinely stalled model stream
 mid-text) and class 3 (a zombie round) — the stall detector stays
@@ -59,9 +70,23 @@ to 300 s before the failover fires.
 
 - None for A/B. Class 3 (truncated round, no continuation) is upstream
   Vibe behaviour: today it ends by a manual abort or the 300 s stall.
-- The router's classifier probes through `mistral-bridge` models cost
-  Mistral allowance per classification (research note, finding 6) —
-  flagged to the router session, owner decision there.
+- Out of scope here (separate problem, belongs to the router project): the
+  router's classifier probes running through `mistral-bridge` models cost
+  Mistral allowance per classification — recorded as finding 6 of the
+  research note and announced to the router session over intercom.
+
+## Tasks
+
+- [x] Research note with the evidence trail (`docs/research/2026-12-12-stream-stall-aborts.md`)
+- [x] Proposed ADR for the architecture choice (ADR-0030)
+- [x] `AcpSession`: per-prompt active tool-call set, `tool_activity` marker for unmapped tool calls
+- [x] Provider: `heartbeatGate` + `emitHeartbeat`, wake on stream re-attach
+- [x] Config: `heartbeatIntervalMs` with bounds (0 disables, 1 000 ms floor, Node timer maximum)
+- [x] Tests (red-first): heartbeat during an active builtin, no heartbeat without one, `0` disables,
+      missing key uses the default, resumed stream, per-prompt scoping, usage update keeps the permission id, config bounds
+- [x] README documents the config key
+- [ ] Merge PR #79
+- [ ] Fix B applied to the router user config (`stall_timeout_ms: 300000`, outside this repo)
 
 ## Verified against
 
