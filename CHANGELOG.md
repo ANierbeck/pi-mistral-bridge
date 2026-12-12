@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
-## 0.3.1 - 2026-12-12
+## 0.4.0 - 2026-12-12
+
+### Added
+
+- A heartbeat gate in the provider stream: while a Vibe tool call is active
+  and the current Pi stream is open, a silent stretch of `heartbeatIntervalMs`
+  (new `mistral-bridge.json` key, default `60000`, `0` disables) emits one
+  benign empty-delta event. Downstream stream-stall detectors (such as a
+  proxy that aborts after 180 s of silence) no longer kill healthy turns
+  during long silent Vibe tool phases; the delivered message is unchanged
+  (plan `2026-12-12-provider-stream-heartbeat.md`).
 
 ### Fixed
 
@@ -35,6 +45,9 @@ Semantic Versioning.
 - Pi 1.9.1 and later put the model's name into the system prompt, so the prompt
   text now differs per model. A model switch still costs exactly one rebuild
   (new test).
+- The bundled `@agentclientprotocol/sdk` moved from 2.12.1 to 2.13.2
+  (in-range lock refresh, Dependabot); the unit suite, build and coverage
+  thresholds were verified against it.
 
 ## 0.3.0 - 2026-12-08
 
