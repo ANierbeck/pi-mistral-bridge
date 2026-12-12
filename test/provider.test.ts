@@ -1930,6 +1930,47 @@ describe('MistralProvider.streamSimple: model switch (ADR-0007)', () => {
     }
   });
 
+  it('switch with a per-model system prompt rebuilds once, then the new model deltas (Pi >= 1.9.1 names the model in the prompt)', async () => {
+    // Pi >= 1.9.1 puts "You are powered by the model <name> ..." into the system
+    // prompt, so the prompt text changes together with the model. The switch must
+    // cost exactly one rebuild; the stored digest then belongs to the new prompt.
+    const promptFor = (model: Model<Api>) =>
+      `${SYSTEM_PROMPT}\nYou are powered by the model ${model.name} (id: ${model.id}).`;
+    const ctxFor = (model: Model<Api>, messages: Message[]) =>
+      normalizeContext({ systemPrompt: promptFor(model), messages, tools: TOOLS });
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, ctxFor(MODEL, [user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(sessionNewsAll(h)).toBe(1);
+
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL2,
+          ctxFor(MODEL2, [user('hi'), first.message, user('again')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(sessionNewsAll(h)).toBe(2);
+
+      const third = await collectStream(
+        h.provider.streamSimple(
+          MODEL2,
+          ctxFor(MODEL2, [user('hi'), first.message, user('again'), second.message, user('more')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(third.message.stopReason).toBe('stop');
+      expect(sessionNewsAll(h)).toBe(2); // the new prompt digest was stored: no third session
+      const promptsAgent2 = promptsOf(h, 1);
+      expect(promptsAgent2).toHaveLength(2);
+      expect(promptsAgent2[1].params.prompt[0].text).toBe('more');
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('switch rebuilds once, then the new model can continueToolResults on its parked prompt', async () => {
     const h = makeProvider({
       promptScript: async (params, agent, fake) => {

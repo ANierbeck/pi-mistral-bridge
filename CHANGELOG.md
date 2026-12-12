@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
+## Unreleased
+
+### Changed
+
+- The Pi devDependencies (`pi-ai`, `pi-coding-agent`, `pi-tui`) are pinned to
+  the exact version the bridge was checked against, now 1.10.0 (was `^1.8.0`).
+  Dependabot no longer proposes `@earendil-works/*` updates; aligning with a new
+  Pi is a deliberate round (AGENTS.md §10).
+- Pi 1.9.1 and later put the model's name into the system prompt, so the prompt
+  text now differs per model. A model switch still costs exactly one rebuild
+  (new test).
+
 ## 0.3.0 - 2026-12-08
 
 ### Changed
