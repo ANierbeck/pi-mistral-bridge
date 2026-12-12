@@ -1132,7 +1132,7 @@ export class MistralProvider {
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       for (;;) {
-        if (!pending) pending = iterator.next();
+        pending ??= iterator.next();
         // nothing eligible to beat: just await the next event
         if (live.current.ended || !live.session.hasActiveToolCalls()) {
           const result = await pending;
