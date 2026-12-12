@@ -66,6 +66,7 @@ const CONFIG: BridgeConfig = {
   discoveryTimeoutMs: 30_000,
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
+  heartbeatIntervalMs: 60_000,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -4167,6 +4168,277 @@ describe('MistralProvider.streamSimple: thinking level (ADR-0024)', () => {
         })
       );
       expect(h.fake.spawns.every((s) => s.env[VIBE_ENV.MODELS] === undefined)).toBe(true);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
+// ------------------------------------------- stream heartbeat (2026-12-12 plan)
+
+describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool phases', () => {
+  it('emits empty-delta heartbeats while a builtin tool call is in progress, stops at completion, and leaves the delivered message unchanged', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'before' },
+          });
+          // builtin tool call (self.wait-like): in_progress, no MCP call behind
+          // it, so no batch parks the stream — the Pi stream stays open, silent
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(150); // silent in-progress phase: heartbeats must fire
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          // 'mid' lands right after the completion: every heartbeat must
+          // precede it, so the 120 ms silence that follows proves the gate
+          // stopped when the call did
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'mid' },
+          });
+          await sleep(120); // silence with NO call in progress: no heartbeat
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'after' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // the delivered message is unchanged: heartbeat deltas appended nothing
+      expect(collected.message.content).toEqual([{ type: 'text', text: 'beforemidafter' }]);
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      const nonEmpty = deltas.filter((d) => d.delta !== '');
+      expect(nonEmpty.map((d) => d.delta)).toEqual(['before', 'mid', 'after']);
+      const empty = deltas.filter((d) => d.delta === '');
+      // at least two heartbeats fired during the 150 ms in-progress window
+      expect(empty.length).toBeGreaterThanOrEqual(2);
+      // every heartbeat precedes 'mid', the first delta after the completion:
+      // the 120 ms silence that follows produced none, so the gate stopped
+      // with the call (a beat after it would land between 'mid' and 'after')
+      const first = deltas.indexOf(nonEmpty[0]);
+      const completion = deltas.indexOf(nonEmpty[1]);
+      for (const beat of empty) {
+        const at = deltas.indexOf(beat);
+        expect(at).toBeGreaterThan(first);
+        expect(at).toBeLessThan(completion);
+      }
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('emits no heartbeat while the stream is silent with no tool call in progress (model stalls stay detectable)', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'one' },
+          });
+          await sleep(150); // class-2 silence: the stall detector must see it
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'two' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      expect(deltas.map((d) => d.delta)).toEqual(['one', 'two']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('heartbeatIntervalMs: 0 disables the heartbeat', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'x' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(130);
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'y' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 0 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      expect(deltas.map((d) => d.delta)).toEqual(['x', 'y']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('resumes heartbeats on a re-attached stream while a builtin stays silent (no ACP event after the attach)', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'before tool' },
+          });
+          await sendToolCallUpdate(agent, sessionId, 'effect-1', { text: 'hi' });
+          const client = await h.mcpClient();
+          const pending = client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } });
+          // wait for the batch window to close (the park), then send while the
+          // Pi side is still parked: both updates below are queued for replay
+          await sleep(60);
+          // while the Pi stream is parked, Vibe keeps talking and starts a
+          // builtin: both events are parked for replay on the next attach
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: ' parked text' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          // resolves once Pi attaches the next stream; NOTHING is sent between
+          // the attach and the end of the silent window, so only the attach can
+          // arm the heartbeat timer
+          await pending;
+          await sleep(150);
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'after wait' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run the tool')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (!call || call.type !== 'toolCall') throw new Error('no tool call in the first turn');
+      // Pi stays parked here: the updates Vibe sends now are queued and only
+      // replayed once the next stream attaches below
+      await sleep(120);
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('run the tool'), first.message, toolResult(call.id, 'echo', 'ok')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      const deltas = second.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      // the resumed stream has an open text block and an active builtin: the
+      // attach must arm the timer, or the downstream stall window kills it
+      expect(deltas.filter((d) => d.delta === '').length).toBeGreaterThanOrEqual(2);
+      expect(deltas.filter((d) => d.delta !== '').map((d) => d.delta)).toEqual([
+        ' parked text',
+        'after wait',
+      ]);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('treats a missing heartbeatIntervalMs as the documented default instead of flooding', async () => {
+    // a hand-built config (older caller, JS) can omit the key entirely:
+    // undefined <= 0 is false, and setTimeout(undefined) fires at ~0 ms
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'a' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(150);
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'b' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: undefined as unknown as number }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      // the 60 s default cannot fire inside a 150 ms window
+      expect(deltas.map((d) => d.delta)).toEqual(['a', 'b']);
     } finally {
       await h.provider.dispose();
     }

@@ -16,9 +16,10 @@
  * Event mapping (pi-ai semantics; T5 builds the `AssistantMessage` partials):
  * `agent_message_chunk` → text delta, `agent_thought_chunk` → thinking
  * delta, bridge `tool_call`/`tool_call_update` (`_meta.tool_name` starting
- * with the bridge server's `mcp_<server>.pi__` prefix) → parked tool call, everything else (builtins,
- * the `search_tool_functions` discovery pseudo-tool) is ignored for Pi
- * mapping. Usage comes from `usage_update` / the prompt response, cost is
+ * with the bridge server's `mcp_<server>.pi__` prefix) → parked tool call;
+ * builtin tool-call activity carries no Pi mapping and becomes a
+ * `tool_activity` marker (heartbeat gate). Usage comes from `usage_update` /
+ * the prompt response, cost is
  * forced to 0 (ADR-0003).
  *
  * Wire shapes verified against `vibe-acp` 3.1.4 —
@@ -253,7 +254,13 @@ export type AcpSessionEvent =
   | { type: 'thinking_delta'; delta: string }
   | { type: 'tool_call'; toolCall: ParkedToolCall }
   | { type: 'tool_call_update'; toolCall: ParkedToolCall }
-  | { type: 'usage'; usage: Usage; contextSize?: number; contextUsed?: number };
+  | { type: 'usage'; usage: Usage; contextSize?: number; contextUsed?: number }
+  // builtin tool-call activity that carries no Pi mapping: it wakes the
+  // provider's heartbeat gate to re-check `hasActiveToolCalls()` — a builtin
+  // (self.wait, the gated-in read_file) runs silently, and only this marker
+  // tells the gate that the silence that follows is expected
+  // (docs/plans/2026-12-12-provider-stream-heartbeat.md)
+  | { type: 'tool_activity' };
 
 export interface PromptResult {
   stopReason: acp.StopReason;
@@ -601,6 +608,13 @@ export class AcpSession {
   private readonly onParkedToolCall: ((call: ParkedToolCall) => void) | undefined;
   private readonly mapAllToolCalls: boolean;
   private readonly toolCalls = new Map<string, ToolCallInfo>();
+  /**
+   * Tool calls of the ACTIVE prompt that have not reached a terminal status.
+   * Scoped per prompt on purpose: an unterminated call must not make a later
+   * prompt's genuine model silence look like expected silence (the provider
+   * heartbeat gate keys on this set).
+   */
+  private readonly activeToolCalls = new Set<string>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
   /**
@@ -650,6 +664,16 @@ export class AcpSession {
     return this.toolCalls.get(toolCallId);
   }
 
+  /**
+   * True while at least one tool call of the active prompt has not reached a
+   * terminal status: builtins like self.wait run with no further session
+   * updates in between, so this is the heartbeat gate's signal that stream
+   * silence is expected (docs/adr/0030-provider-stream-heartbeat.md).
+   */
+  hasActiveToolCalls(): boolean {
+    return this.activeToolCalls.size > 0;
+  }
+
   /** The `model` config options of this session (alias + API model id) for T7. */
   modelOptions(): acp.SessionConfigSelectOption[] {
     return extractModelOptions(this.configOptions);
@@ -691,6 +715,8 @@ export class AcpSession {
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
     this.stepSeenInPrompt = false;
+    // a fresh prompt starts with no tool call in flight
+    this.activeToolCalls.clear();
     void this.runPrompt(prompt, blocks);
     return prompt;
   }
@@ -715,6 +741,9 @@ export class AcpSession {
       prompt.fail(this.process.classifyError(error));
     } finally {
       if (this.activePrompt === prompt) this.activePrompt = null;
+      // activity is scoped to the prompt: whatever is still open belongs to a
+      // prompt that is over (its metadata stays for a late permission request)
+      this.activeToolCalls.clear();
     }
   }
 
@@ -813,11 +842,16 @@ export class AcpSession {
     // A terminal update is the last event for that tool call id: no permission
     // request or Pi mapping can need its metadata anymore, so drop it. Without
     // this a long-lived session retained every id + rawInput until it closed.
-    if (
-      update.sessionUpdate === 'tool_call_update' &&
-      (update.status === 'completed' || update.status === 'failed')
-    ) {
-      this.toolCalls.delete(update.toolCallId);
+    // A usage snapshot is NOT a terminal marker: it can arrive while a call is
+    // still running, and clearing on it would lose the id a later permission
+    // request maps against (ADR-0006).
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      if (update.status === 'completed' || update.status === 'failed') {
+        this.toolCalls.delete(update.toolCallId);
+        this.activeToolCalls.delete(update.toolCallId);
+      } else {
+        this.activeToolCalls.add(update.toolCallId);
+      }
     }
     if (!event) return;
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
@@ -908,8 +942,9 @@ export class AcpSession {
         // builtins and the search_tool_functions discovery pseudo-tool are
         // ignored for Pi mapping. The enabled read_file builtin may execute
         // inside Vibe (ADR-0011), but it stays off the Pi stream: Pi would
-        // try to execute an unknown tool (ADR-0002, ADR-0003).
-        if (!isBridgeToolName(toolName, this.mcpServerName)) return null;
+        // try to execute an unknown tool (ADR-0002, ADR-0003). The tool
+        // activity marker still reaches the provider (heartbeat gate).
+        if (!isBridgeToolName(toolName, this.mcpServerName)) return { type: 'tool_activity' };
         return {
           type: 'tool_call',
           toolCall: {
@@ -926,7 +961,7 @@ export class AcpSession {
         const info = this.toolCalls.get(update.toolCallId);
         if (!info) return null;
         if (!this.mapAllToolCalls && !isBridgeToolName(info.toolName, this.mcpServerName))
-          return null;
+          return { type: 'tool_activity' };
         const name = this.mapAllToolCalls
           ? typeof info.toolName === 'string'
             ? info.toolName
