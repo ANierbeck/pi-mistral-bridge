@@ -16,9 +16,10 @@
  * Event mapping (pi-ai semantics; T5 builds the `AssistantMessage` partials):
  * `agent_message_chunk` → text delta, `agent_thought_chunk` → thinking
  * delta, bridge `tool_call`/`tool_call_update` (`_meta.tool_name` starting
- * with the bridge server's `mcp_<server>.pi__` prefix) → parked tool call, everything else (builtins,
- * the `search_tool_functions` discovery pseudo-tool) is ignored for Pi
- * mapping. Usage comes from `usage_update` / the prompt response, cost is
+ * with the bridge server's `mcp_<server>.pi__` prefix) → parked tool call;
+ * builtin tool-call activity carries no Pi mapping and becomes a
+ * `tool_activity` marker (heartbeat gate). Usage comes from `usage_update` /
+ * the prompt response, cost is
  * forced to 0 (ADR-0003).
  *
  * Wire shapes verified against `vibe-acp` 3.1.4 —
@@ -253,7 +254,13 @@ export type AcpSessionEvent =
   | { type: 'thinking_delta'; delta: string }
   | { type: 'tool_call'; toolCall: ParkedToolCall }
   | { type: 'tool_call_update'; toolCall: ParkedToolCall }
-  | { type: 'usage'; usage: Usage; contextSize?: number; contextUsed?: number };
+  | { type: 'usage'; usage: Usage; contextSize?: number; contextUsed?: number }
+  // builtin tool-call activity that carries no Pi mapping: it wakes the
+  // provider's heartbeat gate to re-check `hasActiveToolCalls()` — a builtin
+  // (self.wait, the gated-in read_file) runs silently, and only this marker
+  // tells the gate that the silence that follows is expected
+  // (docs/plans/2026-12-12-provider-stream-heartbeat.md)
+  | { type: 'tool_activity' };
 
 export interface PromptResult {
   stopReason: acp.StopReason;
@@ -650,6 +657,17 @@ export class AcpSession {
     return this.toolCalls.get(toolCallId);
   }
 
+  /**
+   * True while at least one tool call of this session has not reached a
+   * terminal status (`completed`/`failed` delete their entry): builtins like
+   * self.wait run with no further session updates in between, so this is
+   * the heartbeat gate's signal that stream silence is expected
+   * (docs/plans/2026-12-12-provider-stream-heartbeat.md).
+   */
+  hasActiveToolCalls(): boolean {
+    return this.toolCalls.size > 0;
+  }
+
   /** The `model` config options of this session (alias + API model id) for T7. */
   modelOptions(): acp.SessionConfigSelectOption[] {
     return extractModelOptions(this.configOptions);
@@ -819,6 +837,11 @@ export class AcpSession {
     ) {
       this.toolCalls.delete(update.toolCallId);
     }
+    // a usage snapshot ends a model round: no call of that round can still be
+    // legitimately active, so entries whose terminal update Vibe never sent
+    // are pruned (heartbeat hygiene; new calls re-register on their own
+    // tool_call notification before any permission mapping needs them)
+    if (update.sessionUpdate === 'usage_update') this.toolCalls.clear();
     if (!event) return;
     if (event.type === 'tool_call') this.onParkedToolCall?.(event.toolCall);
     this.activePrompt?.push(event);
@@ -908,8 +931,9 @@ export class AcpSession {
         // builtins and the search_tool_functions discovery pseudo-tool are
         // ignored for Pi mapping. The enabled read_file builtin may execute
         // inside Vibe (ADR-0011), but it stays off the Pi stream: Pi would
-        // try to execute an unknown tool (ADR-0002, ADR-0003).
-        if (!isBridgeToolName(toolName, this.mcpServerName)) return null;
+        // try to execute an unknown tool (ADR-0002, ADR-0003). The tool
+        // activity marker still reaches the provider (heartbeat gate).
+        if (!isBridgeToolName(toolName, this.mcpServerName)) return { type: 'tool_activity' };
         return {
           type: 'tool_call',
           toolCall: {
@@ -926,7 +950,7 @@ export class AcpSession {
         const info = this.toolCalls.get(update.toolCallId);
         if (!info) return null;
         if (!this.mapAllToolCalls && !isBridgeToolName(info.toolName, this.mcpServerName))
-          return null;
+          return { type: 'tool_activity' };
         const name = this.mapAllToolCalls
           ? typeof info.toolName === 'string'
             ? info.toolName

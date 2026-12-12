@@ -66,6 +66,7 @@ const CONFIG: BridgeConfig = {
   discoveryTimeoutMs: 30_000,
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
+  heartbeatIntervalMs: 60_000,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -4167,6 +4168,148 @@ describe('MistralProvider.streamSimple: thinking level (ADR-0024)', () => {
         })
       );
       expect(h.fake.spawns.every((s) => s.env[VIBE_ENV.MODELS] === undefined)).toBe(true);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
+// ------------------------------------------- stream heartbeat (2026-12-12 plan)
+
+describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool phases', () => {
+  it('emits empty-delta heartbeats while a builtin tool call is in progress, stops at completion, and leaves the delivered message unchanged', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'before' },
+          });
+          // builtin tool call (self.wait-like): in_progress, no MCP call behind
+          // it, so no batch parks the stream — the Pi stream stays open, silent
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(150); // silent in-progress phase: heartbeats must fire
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          await sleep(120); // silence with NO call in progress: no heartbeat
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'after' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // the delivered message is unchanged: heartbeat deltas appended nothing
+      expect(collected.message.content).toEqual([{ type: 'text', text: 'beforeafter' }]);
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      const nonEmpty = deltas.filter((d) => d.delta !== '');
+      expect(nonEmpty.map((d) => d.delta)).toEqual(['before', 'after']);
+      const empty = deltas.filter((d) => d.delta === '');
+      // at least two heartbeats fired during the 150 ms in-progress window
+      expect(empty.length).toBeGreaterThanOrEqual(2);
+      // every heartbeat lies BETWEEN the two real deltas: none fired in the
+      // 120 ms silence after the tool call completed
+      const first = deltas.indexOf(nonEmpty[0]);
+      const last = deltas.indexOf(nonEmpty[1]);
+      for (const beat of empty) {
+        const at = deltas.indexOf(beat);
+        expect(at).toBeGreaterThan(first);
+        expect(at).toBeLessThan(last);
+      }
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('emits no heartbeat while the stream is silent with no tool call in progress (model stalls stay detectable)', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'one' },
+          });
+          await sleep(150); // class-2 silence: the stall detector must see it
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'two' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      expect(deltas.map((d) => d.delta)).toEqual(['one', 'two']);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('heartbeatIntervalMs: 0 disables the heartbeat', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'x' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(130);
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'y' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 0 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const deltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'text_delta' }> => e.type === 'text_delta'
+      );
+      expect(deltas.map((d) => d.delta)).toEqual(['x', 'y']);
     } finally {
       await h.provider.dispose();
     }

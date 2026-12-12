@@ -973,7 +973,7 @@ export class MistralProvider {
       let outcome: PromptResult | null = null;
       let failure: unknown = null;
       try {
-        for await (const event of live.prompt) this.handleAcpEvent(live, event, model);
+        for await (const event of this.heartbeatGate(live)) this.handleAcpEvent(live, event, model);
         outcome = await live.prompt.result();
       } catch (error) {
         failure = error;
@@ -1105,6 +1105,93 @@ export class MistralProvider {
 
   private emit(live: LiveTurn, event: AssistantMessageEvent): void {
     live.current.stream.push(event);
+  }
+
+  // ------------------------------------------------------------- heartbeat
+
+  /**
+   * Heartbeat gate around the prompt's event iterator
+   * (docs/plans/2026-12-12-provider-stream-heartbeat.md): while a Vibe tool
+   * call is active (AcpSession.hasActiveToolCalls) and the current stream is
+   * open, a silent stretch of `heartbeatIntervalMs` emits one benign stream
+   * event so downstream inactivity detectors (pi-model-router's stream stall
+   * window) see liveness.
+   * Silence with NO tool in progress (a stalled model stream) is deliberately
+   * NOT masked, and `heartbeatIntervalMs: 0` disables the gate entirely.
+   */
+  private async *heartbeatGate(live: LiveTurn): AsyncGenerator<AcpSessionEvent> {
+    const intervalMs = this.options.config.heartbeatIntervalMs;
+    if (intervalMs <= 0) {
+      yield* live.prompt;
+      return;
+    }
+    const iterator = live.prompt[Symbol.asyncIterator]();
+    // one outstanding next() at a time, reused across heartbeat fires so no
+    // event is lost or consumed twice
+    let pending: Promise<IteratorResult<AcpSessionEvent>> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      for (;;) {
+        if (!pending) pending = iterator.next();
+        // nothing eligible to beat: just await the next event
+        if (live.current.ended || !live.session.hasActiveToolCalls()) {
+          const result = await pending;
+          pending = null;
+          if (result.done) return;
+          yield result.value;
+          continue;
+        }
+        // null resolves when the heartbeat interval elapses first
+        const result = await Promise.race([
+          pending,
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), intervalMs);
+          }),
+        ]);
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (result === null) {
+          this.emitHeartbeat(live);
+          continue; // the pending next() stays pending: no event is lost
+        }
+        pending = null;
+        if (result.done) return;
+        yield result.value;
+      }
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One heartbeat event: an EMPTY delta into the already-open content block —
+   * appending '' changes no content, so the delivered message is identical,
+   * and downstream consumers count any event as activity. Without an open
+   * block no invisible heartbeat exists, so the beat is skipped (the plan
+   * documents the limitation).
+   */
+  private emitHeartbeat(live: LiveTurn): void {
+    const turn = live.current;
+    if (turn.ended) return;
+    if (turn.openText !== null) {
+      this.emit(live, {
+        type: 'text_delta',
+        contentIndex: turn.openText,
+        delta: '',
+        partial: turn.message,
+      });
+      return;
+    }
+    if (turn.openThinking !== null) {
+      this.emit(live, {
+        type: 'thinking_delta',
+        contentIndex: turn.openThinking,
+        delta: '',
+        partial: turn.message,
+      });
+    }
   }
 
   // ------------------------------------------------------------ batch (park)

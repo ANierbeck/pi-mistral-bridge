@@ -1855,10 +1855,16 @@ describe('mapAllToolCalls (AskVibe progress rendering, ADR-0004)', () => {
       expect(toolUpdate.toolCall.status).toBe('completed');
       expect(toolUpdate.toolCall.rawOutput).toEqual({ ok: true });
 
-      // default (provider mode): the same builtin updates are NOT mapped (bridge tools only, ADR-0006)
+      // default (provider mode): the same builtin updates are NOT mapped for
+      // Pi (bridge tools only, ADR-0006) but yield a tool_activity marker that
+      // wakes the provider's heartbeat gate (2026-12-12 plan)
       const providerSession = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
       const { events: providerEvents } = await collect(providerSession.prompt('go again'));
-      expect(providerEvents.map((e) => e.type)).toEqual(['text_delta']);
+      expect(providerEvents.map((e) => e.type)).toEqual([
+        'tool_activity',
+        'tool_activity',
+        'text_delta',
+      ]);
     } finally {
       await h.pool.dispose();
     }

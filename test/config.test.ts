@@ -81,6 +81,7 @@ describe('config defaults', () => {
       discoveryTimeoutMs: 30_000,
       startupDiscoveryTimeoutMs: 10_000,
       modelRefreshIntervalMs: 1_800_000,
+      heartbeatIntervalMs: 60_000,
       providerAllowedReadPaths: [
         join(home, '.pi', 'agent', 'skills'),
         join(home, '.pi', 'agent', 'npm'),
@@ -252,6 +253,16 @@ describe('config validation', () => {
     const watchdog = makeSandbox();
     writeProject(watchdog.cwd, JSON.stringify({ abortWatchdogMs: 0 }));
     expect(loadError(watchdog.cwd, watchdog.home)).toContain('abortWatchdogMs');
+  });
+
+  it('accepts heartbeatIntervalMs 0 (disabled) and rejects negative values', () => {
+    const zero = makeSandbox();
+    writeGlobal(zero.home, JSON.stringify({ heartbeatIntervalMs: 0 }));
+    expect(load(zero.cwd, zero.home).heartbeatIntervalMs).toBe(0);
+
+    const negative = makeSandbox();
+    writeGlobal(negative.home, JSON.stringify({ heartbeatIntervalMs: -1 }));
+    expect(loadError(negative.cwd, negative.home)).toContain('heartbeatIntervalMs');
   });
 
   it('names the offending value when a timeout is numeric but out of range', () => {
