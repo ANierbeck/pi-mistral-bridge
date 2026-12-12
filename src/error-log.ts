@@ -10,9 +10,9 @@
  */
 
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { safeDiagnosticText } from './diagnostic-text.ts';
+import { bridgeLogDir } from './pi-paths.ts';
 
 /**
  * Permissions of the bridge's log files and of a log directory the bridge
@@ -51,9 +51,6 @@ export function appendLogLine(path: string, line: string): void {
   }
   appendFileSync(path, `${line}\n`, { mode: LOG_FILE_MODE });
 }
-
-/** Bridge log dir under the home dir, shared by the debug logs and the error log. */
-export const BRIDGE_LOG_DIR_PARTS = ['.pi', 'agent', 'logs', 'mistral-bridge'] as const;
 
 export type ErrorSeverity = 'error' | 'warning';
 
@@ -118,9 +115,12 @@ export function errorLogFileName(pid: number = process.pid): string {
   return `errors-${pid}.jsonl`;
 }
 
-/** Default error log dir: `~/.pi/agent/logs/mistral-bridge/` (the debug log dir). */
+/**
+ * Default error log dir: `<Pi agent dir>/logs/mistral-bridge/` (the debug log
+ * dir; `~/.pi/agent` unless `PI_CODING_AGENT_DIR` moves it, ADR-0029).
+ */
 export function defaultErrorLogDir(): string {
-  return join(homedir(), ...BRIDGE_LOG_DIR_PARTS);
+  return bridgeLogDir();
 }
 
 /** Longest error class name kept in a message or record. */

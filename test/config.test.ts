@@ -763,3 +763,63 @@ describe('project config cannot set sensitive keys (ADR-0020)', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('relocated Pi agent directory (PI_CODING_AGENT_DIR)', () => {
+  function relocated(): { home: string; cwd: string; moved: string } {
+    const { root, home, cwd } = makeSandbox();
+    const moved = join(root, 'moved-agent');
+    mkdirSync(moved, { recursive: true });
+    return { home, cwd, moved };
+  }
+
+  it('reads the global config from the relocated dir, not from ~/.pi/agent', () => {
+    const { home, cwd, moved } = relocated();
+    writeGlobal(home, JSON.stringify({ providerName: 'from-default-dir' }));
+    writeFileSync(join(moved, 'mistral-bridge.json'), JSON.stringify({ providerName: 'moved' }));
+    const config = loadConfig(cwd, { home, env: { PI_CODING_AGENT_DIR: moved } });
+    expect(config.providerName).toBe('moved');
+  });
+
+  it('keeps reading ~/.pi/agent when the variable is unset or empty', () => {
+    const { home, cwd } = relocated();
+    writeGlobal(home, JSON.stringify({ providerName: 'from-default-dir' }));
+    expect(loadConfig(cwd, { home, env: {} }).providerName).toBe('from-default-dir');
+    expect(loadConfig(cwd, { home, env: { PI_CODING_AGENT_DIR: '' } }).providerName).toBe(
+      'from-default-dir'
+    );
+  });
+
+  it('defaults the provider read allowlist to skills/ and npm/ of the relocated dir', () => {
+    const { home, cwd, moved } = relocated();
+    const config = loadConfig(cwd, { home, env: { PI_CODING_AGENT_DIR: moved } });
+    expect(config.providerAllowedReadPaths).toEqual([join(moved, 'skills'), join(moved, 'npm')]);
+  });
+
+  it('denies the secrets of the relocated dir (auth.json, sessions, ...) and of ~/.pi/agent', () => {
+    const home = '/srv/fixture-home';
+    const moved = '/opt/pi-moved';
+    const denied = providerDeniedReadPaths(home, { PI_CODING_AGENT_DIR: moved });
+    for (const dir of [moved, join(home, '.pi', 'agent')]) {
+      for (const entry of [
+        'logs',
+        'sessions',
+        'mcp.json',
+        'auth.json',
+        'settings.json',
+        'models.json',
+      ]) {
+        expect(denied).toContain(join(dir, entry));
+      }
+    }
+    expect(denied).toContain(join(home, '.vibe'));
+    expect(new Set(denied).size).toBe(denied.length);
+  });
+
+  it('lists each denied path once when the relocated dir is the default dir', () => {
+    const home = '/srv/fixture-home';
+    const denied = providerDeniedReadPaths(home, {
+      PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
+    });
+    expect(denied).toEqual(providerDeniedReadPaths(home, {}));
+  });
+});

@@ -18,14 +18,11 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
-import {
-  GLOBAL_CONFIG_PATH_PARTS,
-  PROJECT_CONFIG_PATH_PARTS,
-  type BridgeConfig,
-} from './config.ts';
+import { PROJECT_CONFIG_PATH_PARTS, type BridgeConfig } from './config.ts';
 import { writeCommandOutput } from './command-output.ts';
 import { safeDiagnosticText } from './diagnostic-text.ts';
 import type { DiscoveryOutcome } from './models.ts';
+import { bridgeLogDir, globalConfigPath } from './pi-paths.ts';
 
 /** Command names (Pi resolves them as `/mistral-bridge.doctor` …). */
 export const DOCTOR_COMMAND = 'mistral-bridge.doctor';
@@ -53,6 +50,8 @@ export interface DoctorReportInput {
   config: BridgeConfig;
   cwd: string;
   home: string;
+  /** Environment for Pi's agent dir (`PI_CODING_AGENT_DIR`); defaults to `process.env`. */
+  env?: Readonly<Record<string, string | undefined>> | undefined;
   models: readonly DiagnosticsModel[];
   aliasByApiId: ReadonlyMap<string, string>;
   discovery: DiscoveryOutcome | null;
@@ -97,10 +96,11 @@ export function formatDiscovery(discovery: DiscoveryOutcome | null, now: number)
 /** The config files the bridge reads, in merge order, with existence state. */
 export function configFileStates(
   home: string,
-  cwd: string
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): Array<{ path: string; present: boolean }> {
   return [
-    { path: join(home, ...GLOBAL_CONFIG_PATH_PARTS), present: false },
+    { path: globalConfigPath(home, env), present: false },
     { path: join(cwd, ...PROJECT_CONFIG_PATH_PARTS), present: false },
   ].map((entry) => ({ ...entry, present: existsSync(entry.path) }));
 }
@@ -142,7 +142,7 @@ export function formatDoctorReport(input: DoctorReportInput): string {
     'pi-mistral-bridge doctor',
     `provider: ${config.providerName} (address models as ${config.providerName}/<id>)`,
     `vibe-acp: ${config.vibeAcpPath}`,
-    `config: ${configFileStates(input.home, input.cwd)
+    `config: ${configFileStates(input.home, input.cwd, input.env)
       .map((file) => `${file.path} (${file.present ? 'present' : 'absent'})`)
       .join(', ')}`,
     `ask_vibe: ${
@@ -152,7 +152,7 @@ export function formatDoctorReport(input: DoctorReportInput): string {
           })`
         : 'disabled'
     }`,
-    `debug log: ${config.debug ? 'on (~/.pi/agent/logs/mistral-bridge/, redacted)' : 'off'}`,
+    `debug log: ${config.debug ? `on (${bridgeLogDir(input.home, input.env)}, redacted)` : 'off'}`,
     `timeouts: tool ${config.toolPreTimeoutMs} ms, abort ${config.abortWatchdogMs} ms, ` +
       `discovery ${config.discoveryTimeoutMs} ms, startup ${config.startupDiscoveryTimeoutMs} ms, ` +
       `idle ${config.processIdleTimeoutMs} ms, refresh ${config.modelRefreshIntervalMs} ms`,

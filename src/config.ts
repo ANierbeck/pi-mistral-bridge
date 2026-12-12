@@ -14,12 +14,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultErrorSink, type ErrorSink } from './error-log.ts';
+import { defaultPiAgentDir, globalConfigPath, resolvePiAgentDir } from './pi-paths.ts';
 import { VIBE_HOME_ENV_KEY, VIBE_VERSION_VERIFIED } from './vibe-protocol.ts';
 
-/** Path parts of Pi's agent config dir, relative to the home directory. */
-const PI_AGENT_DIR_PARTS = ['.pi', 'agent'] as const;
-/** Path parts of the global config, relative to the home directory. */
-export const GLOBAL_CONFIG_PATH_PARTS = ['.pi', 'agent', 'mistral-bridge.json'] as const;
 /** Path parts of the project override, relative to the project cwd. */
 export const PROJECT_CONFIG_PATH_PARTS = ['.pi', 'mistral-bridge.json'] as const;
 
@@ -237,18 +234,25 @@ function resolveAllowedReadPath(entry: unknown, path: string, key: string, home:
  * relocated Vibe installation, passed to the child unchanged) when it is set
  * and absolute or `~`-relative; `~/.vibe` stays denied either way.
  */
+/** Entries of Pi's agent dir that provider-mode reads never reach (ADR-0014, ADR-0015). */
+const PI_AGENT_DIR_DENIED_ENTRIES = [
+  'logs',
+  'sessions',
+  'mcp.json',
+  'auth.json',
+  'settings.json',
+  'models.json',
+] as const;
+
 export function providerDeniedReadPaths(
   home: string,
   env: Readonly<Record<string, string | undefined>>
 ): string[] {
-  const piAgentDir = join(home, ...PI_AGENT_DIR_PARTS);
+  // The agent dir Pi really uses (PI_CODING_AGENT_DIR, ADR-0029) and, when it
+  // was moved, also the default one: files left behind there stay sensitive.
+  const agentDirs = [...new Set([resolvePiAgentDir(home, env), defaultPiAgentDir(home)])];
   const denied = [
-    join(piAgentDir, 'logs'),
-    join(piAgentDir, 'sessions'),
-    join(piAgentDir, 'mcp.json'),
-    join(piAgentDir, 'auth.json'),
-    join(piAgentDir, 'settings.json'),
-    join(piAgentDir, 'models.json'),
+    ...agentDirs.flatMap((dir) => PI_AGENT_DIR_DENIED_ENTRIES.map((entry) => join(dir, entry))),
     join(home, '.vibe'),
   ];
   const vibeHome = env[VIBE_HOME_ENV_KEY];
@@ -259,8 +263,11 @@ export function providerDeniedReadPaths(
 }
 
 /** ADR-0014 default allowed read prefixes: Pi's skills and npm agent dirs. */
-function defaultProviderAllowedReadPaths(home: string): string[] {
-  const piAgentDir = join(home, ...PI_AGENT_DIR_PARTS);
+function defaultProviderAllowedReadPaths(
+  home: string,
+  env: Readonly<Record<string, string | undefined>>
+): string[] {
+  const piAgentDir = resolvePiAgentDir(home, env);
   return [join(piAgentDir, 'skills'), join(piAgentDir, 'npm')];
 }
 
@@ -465,7 +472,8 @@ function deepFreeze<T>(value: T): T {
 }
 
 /**
- * Loads the bridge config: global `<home>/.pi/agent/mistral-bridge.json`, then
+ * Loads the bridge config: global `<Pi agent dir>/mistral-bridge.json` (default
+ * `~/.pi/agent`, or where `PI_CODING_AGENT_DIR` points, ADR-0029), then
  * the project override `<cwd>/.pi/mistral-bridge.json` merged over it, with
  * defaults for everything unset. Security-sensitive keys are honoured only
  * from the global file; the project layer ignores them and warns once each
@@ -474,10 +482,11 @@ function deepFreeze<T>(value: T): T {
  */
 export function loadConfig(cwd: string, options: LoadConfigOptions = {}): BridgeConfig {
   const home = options.home ?? homedir();
+  const env = options.env ?? process.env;
   const warn = options.onWarn ?? defaultErrorSink;
   const draft: ConfigDraft = {};
 
-  const globalPath = join(home, ...GLOBAL_CONFIG_PATH_PARTS);
+  const globalPath = globalConfigPath(home, env);
   const globalRaw = readConfigFile(globalPath);
   if (globalRaw !== undefined) applyLayer(draft, globalRaw, globalPath, warn, home, 'global');
 
@@ -502,8 +511,8 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
       draft.startupDiscoveryTimeoutMs ?? DEFAULT_STARTUP_DISCOVERY_TIMEOUT_MS,
     modelRefreshIntervalMs: draft.modelRefreshIntervalMs ?? DEFAULT_MODEL_REFRESH_INTERVAL_MS,
     providerAllowedReadPaths:
-      draft.providerAllowedReadPaths ?? defaultProviderAllowedReadPaths(home),
-    providerDeniedReadPaths: providerDeniedReadPaths(home, options.env ?? process.env),
+      draft.providerAllowedReadPaths ?? defaultProviderAllowedReadPaths(home, env),
+    providerDeniedReadPaths: providerDeniedReadPaths(home, env),
   };
   return deepFreeze(config);
 }
