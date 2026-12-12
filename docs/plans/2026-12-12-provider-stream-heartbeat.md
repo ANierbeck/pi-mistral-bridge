@@ -87,11 +87,17 @@ to 300 s before the failover fires.
 - [x] README documents the config key
 - [x] Merge PR #79 (`d961ad8`)
 - [x] Fix B applied to the router user config (`stall_timeout_ms: 300000`, 2026-12-12, outside this repo)
-- [ ] Re-run the (owner-approved) integration tests against `vibe-acp` 3.2.3 when the next release is prepared
+- [x] Re-run the (owner-approved) integration tests against `vibe-acp` 3.2.3 when the next release is prepared
+      (2026-12-12, 5 prompts on `devstral-small`:
+      `docs/research/2026-12-12-release-0-4-integration-run.md` — all surface,
+      handshake, auth and permission checks pass; the heartbeat live trigger is
+      not reproducible with sanctioned means and stays unit-pinned)
 
 ## Verified against
 
 - `main` at `8e1bf36`; worktree `.worktrees/fix-heartbeat`.
+- Release candidate `7c030c2`: owner-approved integration run against
+  `vibe-acp` 3.2.3 (`docs/research/2026-12-12-release-0-4-integration-run.md`).
 - Bridge debug logs, router decision log and Pi session file, 2026-12-12
   (cited with timestamps in the research note).
 - pi-model-router source read 2026-12-12: `src/stream-proxy.ts`
