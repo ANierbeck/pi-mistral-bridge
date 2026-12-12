@@ -81,6 +81,7 @@ describe('config defaults', () => {
       discoveryTimeoutMs: 30_000,
       startupDiscoveryTimeoutMs: 10_000,
       modelRefreshIntervalMs: 1_800_000,
+      heartbeatIntervalMs: 60_000,
       providerAllowedReadPaths: [
         join(home, '.pi', 'agent', 'skills'),
         join(home, '.pi', 'agent', 'npm'),
@@ -252,6 +253,36 @@ describe('config validation', () => {
     const watchdog = makeSandbox();
     writeProject(watchdog.cwd, JSON.stringify({ abortWatchdogMs: 0 }));
     expect(loadError(watchdog.cwd, watchdog.home)).toContain('abortWatchdogMs');
+  });
+
+  it('accepts heartbeatIntervalMs 0 (disabled) and rejects negative values', () => {
+    const zero = makeSandbox();
+    writeGlobal(zero.home, JSON.stringify({ heartbeatIntervalMs: 0 }));
+    expect(load(zero.cwd, zero.home).heartbeatIntervalMs).toBe(0);
+
+    const negative = makeSandbox();
+    writeGlobal(negative.home, JSON.stringify({ heartbeatIntervalMs: -1 }));
+    expect(loadError(negative.cwd, negative.home)).toContain('heartbeatIntervalMs');
+  });
+
+  it('bounds heartbeatIntervalMs: 0 or at least 1000 ms, never above the Node timer maximum', () => {
+    // a sub-second interval floods the provider stream with empty deltas
+    const tooSmall = makeSandbox();
+    writeGlobal(tooSmall.home, JSON.stringify({ heartbeatIntervalMs: 500 }));
+    expect(loadError(tooSmall.cwd, tooSmall.home)).toContain('heartbeatIntervalMs');
+
+    const atMinimum = makeSandbox();
+    writeGlobal(atMinimum.home, JSON.stringify({ heartbeatIntervalMs: 1_000 }));
+    expect(load(atMinimum.cwd, atMinimum.home).heartbeatIntervalMs).toBe(1_000);
+
+    // Node clamps a larger setTimeout delay to ~1 ms, which would flood too
+    const tooLarge = makeSandbox();
+    writeGlobal(tooLarge.home, JSON.stringify({ heartbeatIntervalMs: 2_147_483_648 }));
+    expect(loadError(tooLarge.cwd, tooLarge.home)).toContain('heartbeatIntervalMs');
+
+    const atMaximum = makeSandbox();
+    writeGlobal(atMaximum.home, JSON.stringify({ heartbeatIntervalMs: 2_147_483_647 }));
+    expect(load(atMaximum.cwd, atMaximum.home).heartbeatIntervalMs).toBe(2_147_483_647);
   });
 
   it('names the offending value when a timeout is numeric but out of range', () => {

@@ -388,20 +388,30 @@ describe('HISTORY_PREAMBLE (rebuild prompt framing, ADR-0003)', () => {
       /call it as the section on calling this session's tools describes/
     );
     expect(HISTORY_PREAMBLE).toContain('logged without a result');
+    // AGENTS.md §9: shipped prompt text never names a concrete model
+    expect(HISTORY_PREAMBLE).not.toMatch(/codestral|ministral|pixtral|devstral|mistral[- ]?large/i);
   });
 });
 
 describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () => {
-  it('tells the model that Vibe shell/edit/write/process builtins always fail and names the pi__ tools to use instead', () => {
+  it('maps the permanently disabled Vibe builtins to the pi__ tools and forbids retrying them', () => {
     expect(typeof PROVIDER_TOOL_GUIDANCE).toBe('string');
     expect(PROVIDER_TOOL_GUIDANCE).not.toContain('\n');
     expect(PROVIDER_TOOL_GUIDANCE.length).toBeLessThanOrEqual(900);
-    for (const builtin of ['`bash`', '`edit`', '`write_file`']) {
+    // the MUST-routing sentence: shell, edit and write go through the pi__ tools
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/MUST run through/);
+    // the disabled Vibe-native set, named: file/shell/process/skill + agent tools
+    for (const builtin of ['`bash`', '`edit`', '`write_file`', '`skill`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(builtin);
     }
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/process tools/);
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/switched off/);
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not call them/i);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/process\.\*/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/agent\/subagent\/self/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/permanently disabled/);
+    // every attempt fails with no approval path: never call, never retry
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/fails immediately/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/no approval path/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/never call them/);
+    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/never retry/);
     for (const piTool of ['`pi__bash`', '`pi__edit`', '`pi__write`', '`pi__read`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(piTool);
     }
@@ -409,7 +419,12 @@ describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () 
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/names end in/);
     // a refused sensitive read must not be steered around (review finding)
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not work around it/);
+    // regression guard: an older phrasing steered around the refusal; keep it out
     expect(PROVIDER_TOOL_GUIDANCE).not.toMatch(/after a denied read/);
+    // AGENTS.md §9: shipped prompt text never names a concrete model
+    expect(PROVIDER_TOOL_GUIDANCE).not.toMatch(
+      /codestral|ministral|pixtral|devstral|mistral[- ]?large/i
+    );
     // read_file: only inside cwd + allowlist, pi__read otherwise
     expect(PROVIDER_TOOL_GUIDANCE).toContain('`read_file`');
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/working directory/);
