@@ -322,8 +322,11 @@ to anything under Vibe's own directory.
   equal to Vibe's context reading (ADR-0026). Not verified on 3.2.x: a thinking
   level other than `off`, aborts, parallel sessions and
   `_meta.lastTurnTotalTokens` (unit-tested only).
-- Pi 1.8.0, `@agentclientprotocol/sdk` 2.9.1, `@modelcontextprotocol/sdk`
-  1.32.2, Node.js >= 22.19.
+- Pi **1.10.0** (2026-12-12): typecheck, unit suite, build, and loading the
+  bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
+  models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
+- Bundled `@agentclientprotocol/sdk` 2.12.1 (unit suite and build; the paid run
+  used 2.9.1), `@modelcontextprotocol/sdk` 1.32.2, Node.js >= 22.19.
 
 ## Troubleshooting
 

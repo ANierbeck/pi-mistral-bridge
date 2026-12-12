@@ -17,6 +17,16 @@ Semantic Versioning.
   the relocated directory and `~/.pi/agent`; the default read allowlist uses
   the relocated `skills/` and `npm/` (ADR-0029).
 
+### Changed
+
+- The Pi devDependencies (`pi-ai`, `pi-coding-agent`, `pi-tui`) are pinned to
+  the exact version the bridge was checked against, now 1.10.0 (was `^1.8.0`).
+  Dependabot no longer proposes `@earendil-works/*` updates; aligning with a new
+  Pi is a deliberate round (AGENTS.md §10).
+- Pi 1.9.1 and later put the model's name into the system prompt, so the prompt
+  text now differs per model. A model switch still costs exactly one rebuild
+  (new test).
+
 ## 0.3.0 - 2026-12-08
 
 ### Changed

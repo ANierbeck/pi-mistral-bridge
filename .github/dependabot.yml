@@ -2,8 +2,8 @@
 # are independent of this file). One weekly run per ecosystem; minor and patch
 # bumps are grouped into one PR to keep the review load small.
 #
-# Pi (@earendil-works/*) is deliberately not bumped across a major version by
-# this file: the devDependencies must match the installed pi (AGENTS.md §10),
+# Pi (@earendil-works/*) is deliberately not bumped by this file at all: the
+# devDependencies are pinned and must match the installed pi (AGENTS.md §10),
 # which is a deliberate alignment round, not a bot PR.
 version: 2
 updates:
@@ -15,8 +15,9 @@ updates:
     commit-message:
       prefix: 'chore(deps)'
     ignore:
+      # The pi devDependencies are pinned to the version the bridge was checked
+      # against and move only in a deliberate alignment round (AGENTS.md §10).
       - dependency-name: '@earendil-works/*'
-        update-types: ['version-update:semver-major']
       # @types/node must follow the engines floor (node >=22.19.0), not the
       # newest Node: newer typings admit APIs that do not exist on Node 22.
       - dependency-name: '@types/node'
