@@ -100,6 +100,7 @@ import {
 import {
   HISTORY_PREAMBLE,
   PROVIDER_TOOL_GUIDANCE,
+  WAIT_INDICATOR_TEXT,
   findImitatedToolCallText,
   renderDelta,
   renderTranscript,
@@ -150,6 +151,8 @@ interface TurnStream {
   openText: number | null;
   /** Content index of the currently open thinking block, if any. */
   openThinking: number | null;
+  /** True while the open thinking block is the heartbeat's synthetic indicator. */
+  openThinkingSynthetic: boolean;
   /** True once the terminal event was pushed (toolUse park or done/error). */
   ended: boolean;
   /** True once the dead-turn corrective prompt (ADR-0010) was sent. */
@@ -958,6 +961,7 @@ export class MistralProvider {
       message: newAssistantMessage(model),
       openText: null,
       openThinking: null,
+      openThinkingSynthetic: false,
       ended: false,
       correctiveSent: false,
       checkedContentLength: 0,
@@ -1058,6 +1062,12 @@ export class MistralProvider {
       }
       case 'thinking_delta': {
         if (turn.openText !== null) this.closeText(live);
+        // the open block may be the heartbeat's synthetic keep-alive indicator
+        // (ADR-0031): the model's own thinking must not run into it — close it
+        // so the indicator stays a standalone line
+        if (turn.openThinking !== null && turn.openThinkingSynthetic) {
+          this.closeThinking(live);
+        }
         if (turn.openThinking === null) {
           turn.message.content.push({ type: 'thinking', thinking: '' });
           turn.openThinking = turn.message.content.length - 1;
@@ -1118,6 +1128,7 @@ export class MistralProvider {
       partial: turn.message,
     });
     turn.openThinking = null;
+    turn.openThinkingSynthetic = false;
   }
 
   private emit(live: LiveTurn, event: AssistantMessageEvent): void {
@@ -1208,13 +1219,24 @@ export class MistralProvider {
   /**
    * One heartbeat event: an EMPTY delta into the already-open content block —
    * appending '' changes no content, so the delivered message is identical,
-   * and downstream consumers count any event as activity. Without an open
-   * block no invisible heartbeat exists, so the beat is skipped (the plan
-   * documents the limitation).
+   * and downstream consumers count any event as activity. With NO open block
+   * (the model's first action was the tool call) there is nothing to append
+   * to, so instead a thinking block with one visible keep-alive line is
+   * opened (ADR-0031): the delta flips downstream first-token windows to their
+   * stall window (they key on event type, not payload), shows the user the
+   * wait, and gives the following beats a block to stay invisible in. The
+   * line is emitted once; later beats append '' as usual. The wording is a
+   * constant nothing may parse.
    */
   private emitHeartbeat(live: LiveTurn): void {
     const turn = live.current;
     if (turn.ended) return;
+    // the gate's eligibility snapshot predates the timer race: the watched
+    // tool call's terminal update can win that race by a hair (the pending
+    // event is already resolved but not yet handled), so the session state is
+    // re-checked here — no beat, and above all no indicator line, after the
+    // tool phase really ended
+    if (!live.session.hasActiveToolCalls()) return;
     if (turn.openText !== null) {
       this.emit(live, {
         type: 'text_delta',
@@ -1231,7 +1253,24 @@ export class MistralProvider {
         delta: '',
         partial: turn.message,
       });
+      return;
     }
+    turn.message.content.push({ type: 'thinking', thinking: '' });
+    turn.openThinking = turn.message.content.length - 1;
+    turn.openThinkingSynthetic = true;
+    this.emit(live, {
+      type: 'thinking_start',
+      contentIndex: turn.openThinking,
+      partial: turn.message,
+    });
+    const block = turn.message.content[turn.openThinking];
+    if (block?.type === 'thinking') block.thinking += WAIT_INDICATOR_TEXT;
+    this.emit(live, {
+      type: 'thinking_delta',
+      contentIndex: turn.openThinking,
+      delta: WAIT_INDICATOR_TEXT,
+      partial: turn.message,
+    });
   }
 
   // ------------------------------------------------------------ batch (park)

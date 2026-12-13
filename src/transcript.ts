@@ -123,6 +123,13 @@ function keepWholePairsEnd(text: string): string {
 }
 
 /**
+ * The one keep-alive line of the no-open-block heartbeat (ADR-0031): the
+ * provider emits it once into a freshly opened thinking block when a silent
+ * tool phase starts before any content block. A constant nothing may parse.
+ */
+export const WAIT_INDICATOR_TEXT = 'Vibe tool call still running; keeping the stream alive.';
+
+/**
  * A line-initial history marker shape: a past-tool record delimiter
  * (`--- past tool call …`, `--- end past tool result …`) or a role header
  * (`[user]`, `[assistant]`).
@@ -176,20 +183,26 @@ function escapeLineSeparators(json: string): string {
 }
 
 function renderAssistant(message: AssistantMessage): string {
-  return message.content
-    .map((block) => {
-      if (block.type === 'text') return neutralizeHistoryMarkers(block.text);
-      if (block.type === 'thinking') return neutralizeHistoryMarkers(block.thinking);
-      // tool call: a delimited record of a call that already ran (the Pi
-      // tool name as the bridge publishes it to Vibe); the old `[tool …]`
-      // line shape was imitated as text by the model in a real run (ADR-0010)
-      return [
-        `--- past tool call ${PI_TOOL_PREFIX}${singleLine(block.name)} ---`,
-        escapeLineSeparators(canonicalJson(block.arguments)),
-        '--- end past tool call ---',
-      ].join('\n');
-    })
-    .join('\n');
+  return (
+    message.content
+      // the heartbeat's keep-alive indicator (ADR-0031) is bridge-generated, not
+      // the model's own thinking: it must never enter a later prompt as prior
+      // assistant content, where it could confuse the model
+      .filter((block) => !(block.type === 'thinking' && block.thinking === WAIT_INDICATOR_TEXT))
+      .map((block) => {
+        if (block.type === 'text') return neutralizeHistoryMarkers(block.text);
+        if (block.type === 'thinking') return neutralizeHistoryMarkers(block.thinking);
+        // tool call: a delimited record of a call that already ran (the Pi
+        // tool name as the bridge publishes it to Vibe); the old `[tool …]`
+        // line shape was imitated as text by the model in a real run (ADR-0010)
+        return [
+          `--- past tool call ${PI_TOOL_PREFIX}${singleLine(block.name)} ---`,
+          escapeLineSeparators(canonicalJson(block.arguments)),
+          '--- end past tool call ---',
+        ].join('\n');
+      })
+      .join('\n')
+  );
 }
 
 function renderToolResult(message: ToolResultMessage, maxToolResultChars: number): string {

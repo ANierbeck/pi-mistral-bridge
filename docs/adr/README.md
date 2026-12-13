@@ -44,6 +44,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0028](0028-askvibe-always-is-a-pi-session-grant.md) | AskVibe: an explicit "Allow always" is a grant for the Pi session, never forwarded to Vibe | Proposed | — |
 | [0029](0029-follow-pis-agent-directory.md) | The bridge follows Pi's agent directory (`PI_CODING_AGENT_DIR`) | Proposed | — |
 | [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Accepted | — |
+| [0031](0031-synthetic-thinking-block-first-action-wait.md) | Synthetic thinking block when a silent tool phase precedes all content (extends ADR-0030) | Proposed | — |
 
 ## Template
 
