@@ -193,6 +193,13 @@ interface LiveTurn {
    * unnoticed and a silent builtin would lose its timer.
    */
   wakeHeartbeatGate?: (() => void) | undefined;
+  /**
+   * Epoch ms of the last event pushed to a Pi stream of this turn (`emit`).
+   * The heartbeat gate measures silence from here, NOT from the last ACP
+   * event: ACP events that map to no Pi event (Vibe's 60 s usage_update ticks)
+   * must not reset the beat timer.
+   */
+  lastEmitAt?: number | undefined;
   /** The streamSimple call currently receiving events. */
   current: TurnStream;
   /** The context messages of the current call (for recordSentPrefix). */
@@ -1114,6 +1121,7 @@ export class MistralProvider {
   }
 
   private emit(live: LiveTurn, event: AssistantMessageEvent): void {
+    live.lastEmitAt = Date.now();
     live.current.stream.push(event);
   }
 
@@ -1145,6 +1153,11 @@ export class MistralProvider {
     // event is lost or consumed twice
     let pending: Promise<IteratorResult<AcpSessionEvent>> | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // Silence is measured from the last Pi stream event or beat attempt, never
+    // from the last ACP event: Vibe ticks usage_update every ~60.002 s, which
+    // maps to no Pi event, and re-arming a full interval per ACP event let that
+    // tick race the 60 s beat and win (live evidence 2026-12-13).
+    let lastBeatAt = Date.now();
     try {
       for (;;) {
         pending ??= iterator.next();
@@ -1161,7 +1174,9 @@ export class MistralProvider {
           // an ineligible wait never resolves: its race ends with the event
           eligible
             ? new Promise<null>((resolve) => {
-                timer = setTimeout(() => resolve(null), intervalMs);
+                const silentSince = Math.max(lastBeatAt, live.lastEmitAt ?? 0);
+                const delay = Math.max(0, intervalMs - (Date.now() - silentSince));
+                timer = setTimeout(() => resolve(null), delay);
               })
             : new Promise<null>(() => undefined),
           wakePromise,
@@ -1171,8 +1186,12 @@ export class MistralProvider {
           timer = null;
         }
         live.wakeHeartbeatGate = undefined;
-        if (outcome === 'wake') continue; // re-evaluate against the new stream
+        if (outcome === 'wake') {
+          lastBeatAt = Date.now(); // a freshly attached stream starts its own window
+          continue; // re-evaluate against the new stream
+        }
         if (outcome === null) {
+          lastBeatAt = Date.now(); // a skipped beat (no open block) must not spin
           this.emitHeartbeat(live);
           continue; // the pending next() stays pending: no event is lost
         }
