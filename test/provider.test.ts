@@ -4247,6 +4247,60 @@ describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool
     }
   });
 
+  it('keeps beating when Vibe sends usage_update ticks faster than the interval (ticks emit no Pi event and must not reset the beat timer)', async () => {
+    // Live evidence 2026-12-13: Vibe ticks usage_update every ~60.002 s during
+    // a self.wait while the beat interval is 60 s, so the tick and the beat
+    // race within ms and the tick (which yields no Pi stream event) won often
+    // enough that the router's stall window ran out mid-wait.
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'before' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          // ticks every 30 ms (< the 40 ms interval) over 240 ms of silence
+          for (let i = 0; i < 8; i++) {
+            await sleep(30);
+            await sendUpdate(agent, sessionId, {
+              sessionUpdate: 'usage_update',
+              used: 100 + i,
+              size: 200_000,
+            });
+          }
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(collected.message.content).toEqual([{ type: 'text', text: 'before' }]);
+      const beats = collected.events.filter(
+        (e) => e.type === 'text_delta' && (e as { delta: string }).delta === ''
+      );
+      // 240 ms of silence at a 40 ms interval: several beats, not zero
+      expect(beats.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('emits no heartbeat while the stream is silent with no tool call in progress (model stalls stay detectable)', async () => {
     const h = makeProvider(
       {
