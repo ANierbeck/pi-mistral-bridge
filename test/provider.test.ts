@@ -4391,6 +4391,51 @@ describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool
     }
   });
 
+  it("ends the synthetic keep-alive block before the model's own thinking, so the indicator stays a standalone line", async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-2',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(150); // beats open the synthetic keep-alive block
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-2',
+            status: 'completed',
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'hmm' },
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'done' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(collected.message.content).toEqual([
+        { type: 'thinking', thinking: 'Vibe tool call still running; keeping the stream alive.' },
+        { type: 'thinking', thinking: 'hmm' },
+        { type: 'text', text: 'done' },
+      ]);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('heartbeatIntervalMs: 0 disables the heartbeat', async () => {
     const h = makeProvider(
       {

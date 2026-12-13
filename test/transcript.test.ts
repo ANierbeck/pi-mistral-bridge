@@ -66,6 +66,18 @@ function toolResult(
 }
 
 describe('renderTranscript (rebuild prompt body, ADR-0003)', () => {
+  it('never sends the heartbeat keep-alive indicator back to Vibe as assistant thinking (ADR-0031)', () => {
+    const rendered = renderTranscript([
+      assistant([
+        { type: 'thinking', thinking: 'Vibe tool call still running; keeping the stream alive.' },
+        { type: 'text', text: 'Done waiting.' },
+      ]),
+      user('next'),
+    ]);
+    expect(rendered).not.toContain('keeping the stream alive');
+    expect(rendered).toContain('Done waiting.');
+  });
+
   it('renders user/assistant text, tool calls as delimited past-tool-call records, images as [image]; system messages are excluded; never the imitable [tool pi__ shape', () => {
     const messages: Message[] = [
       { role: 'system', content: 'You are helpful.', timestamp: ts } as SystemMessage,

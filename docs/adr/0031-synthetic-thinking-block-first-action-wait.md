@@ -16,6 +16,29 @@ turn (observed: 4 aborts at 80–89 s on 2026-12-13, the router's 90 s
 first-token window). The heartbeat's protection is therefore unavailable in
 exactly the case with the longest legitimate silence.
 
+## Decision Drivers
+
+- The longest legitimate silence must survive downstream inactivity
+  detectors without failing over to another model (turn loss mid-work).
+- The user must see that the turn is waiting, so the wait can be aborted
+  deliberately instead of dying silently.
+- The delivered message content changes must stay minimal and attributable;
+  bridge-generated text must not leak into later prompts as the model's own
+  thinking.
+- The heartbeat's existing rules (ADR-0030) stay intact: disabled at
+  `heartbeatIntervalMs: 0`, silence without a tool call is never masked.
+
+## Options Considered
+
+1. **Do nothing, rely on the downstream timeout** — the status quo: lost 4 of
+   22 waits on 2026-12-13; rejected.
+2. **Open an empty text block and emit an empty `text_delta`** — flips the
+   first-token window on event type, but the user still sees nothing while
+   the turn waits, and the delivered message gains an empty text block.
+3. **Open a thinking block with one visible keep-alive line** — flips the
+   window, is visible and abortable, and keeps the change to one line per
+   silent phase; chosen.
+
 ## Decision
 
 When a heartbeat beat is due (a tool call is active, the stream is open, the
@@ -26,7 +49,12 @@ block, the bridge opens a thinking block and emits one visible keep-alive line:
 
 Later beats in the same phase append empty deltas to that block, as in
 ADR-0030. The gate's other rules (disabled at `heartbeatIntervalMs: 0`,
-silence with no tool in progress is never masked) are unchanged.
+silence with no tool in progress is never masked) are unchanged. Eligibility
+is re-checked at emit time: a beat never lands after the tool phase ended.
+The synthetic block ends before the model's own thinking, so the indicator
+stays a standalone line, and the indicator block is dropped when assistant
+history is rendered into a later prompt — Vibe never sees it as the model's
+own thinking.
 
 ## Consequences
 

@@ -53,5 +53,6 @@ in progress stays unmasked (ADR-0030 rules unchanged).
       longer than the interval → expect a thinking block with the indicator
       and at least one later empty heartbeat; red against 1abf44f.
 - [x] Implementation in `emitHeartbeat` + `WAIT_INDICATOR_TEXT` constant.
-- [ ] Gates: tsc, lint, format:check, vitest, coverage, build.
+- [x] Review round 1 (Sourcery, 7 findings): eligibility re-check at emit time, synthetic block ended before model thinking, indicator filtered from history rendering (red-first tests for the last two), ADR sections and index row added; two findings justified on the PR.
+- [x] Gates: tsc, lint, format:check, vitest, coverage, build.
 - [ ] Commit, PR, reviews, merge.

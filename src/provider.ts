@@ -100,6 +100,7 @@ import {
 import {
   HISTORY_PREAMBLE,
   PROVIDER_TOOL_GUIDANCE,
+  WAIT_INDICATOR_TEXT,
   findImitatedToolCallText,
   renderDelta,
   renderTranscript,
@@ -110,13 +111,6 @@ import {
   type ThinkingOverride,
 } from './vibe-protocol.ts';
 import { renderToolGuide, toolSetDigest } from './tool-guide.ts';
-
-/**
- * The one keep-alive line of the no-open-block heartbeat (ADR-0031): emitted
- * once into a freshly opened thinking block when a silent tool phase starts
- * before any content block. A constant nothing may parse.
- */
-const WAIT_INDICATOR_TEXT = 'Vibe tool call still running; keeping the stream alive.';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -157,6 +151,8 @@ interface TurnStream {
   openText: number | null;
   /** Content index of the currently open thinking block, if any. */
   openThinking: number | null;
+  /** True while the open thinking block is the heartbeat's synthetic indicator. */
+  openThinkingSynthetic: boolean;
   /** True once the terminal event was pushed (toolUse park or done/error). */
   ended: boolean;
   /** True once the dead-turn corrective prompt (ADR-0010) was sent. */
@@ -965,6 +961,7 @@ export class MistralProvider {
       message: newAssistantMessage(model),
       openText: null,
       openThinking: null,
+      openThinkingSynthetic: false,
       ended: false,
       correctiveSent: false,
       checkedContentLength: 0,
@@ -1065,6 +1062,12 @@ export class MistralProvider {
       }
       case 'thinking_delta': {
         if (turn.openText !== null) this.closeText(live);
+        // the open block may be the heartbeat's synthetic keep-alive indicator
+        // (ADR-0031): the model's own thinking must not run into it — close it
+        // so the indicator stays a standalone line
+        if (turn.openThinking !== null && turn.openThinkingSynthetic) {
+          this.closeThinking(live);
+        }
         if (turn.openThinking === null) {
           turn.message.content.push({ type: 'thinking', thinking: '' });
           turn.openThinking = turn.message.content.length - 1;
@@ -1125,6 +1128,7 @@ export class MistralProvider {
       partial: turn.message,
     });
     turn.openThinking = null;
+    turn.openThinkingSynthetic = false;
   }
 
   private emit(live: LiveTurn, event: AssistantMessageEvent): void {
@@ -1227,6 +1231,12 @@ export class MistralProvider {
   private emitHeartbeat(live: LiveTurn): void {
     const turn = live.current;
     if (turn.ended) return;
+    // the gate's eligibility snapshot predates the timer race: the watched
+    // tool call's terminal update can win that race by a hair (the pending
+    // event is already resolved but not yet handled), so the session state is
+    // re-checked here — no beat, and above all no indicator line, after the
+    // tool phase really ended
+    if (!live.session.hasActiveToolCalls()) return;
     if (turn.openText !== null) {
       this.emit(live, {
         type: 'text_delta',
@@ -1247,6 +1257,7 @@ export class MistralProvider {
     }
     turn.message.content.push({ type: 'thinking', thinking: '' });
     turn.openThinking = turn.message.content.length - 1;
+    turn.openThinkingSynthetic = true;
     this.emit(live, {
       type: 'thinking_start',
       contentIndex: turn.openThinking,
