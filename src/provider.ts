@@ -111,6 +111,13 @@ import {
 } from './vibe-protocol.ts';
 import { renderToolGuide, toolSetDigest } from './tool-guide.ts';
 
+/**
+ * The one keep-alive line of the no-open-block heartbeat (ADR-0031): emitted
+ * once into a freshly opened thinking block when a silent tool phase starts
+ * before any content block. A constant nothing may parse.
+ */
+const WAIT_INDICATOR_TEXT = 'Vibe tool call still running; keeping the stream alive.';
+
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
   config: BridgeConfig;
@@ -1208,9 +1215,14 @@ export class MistralProvider {
   /**
    * One heartbeat event: an EMPTY delta into the already-open content block —
    * appending '' changes no content, so the delivered message is identical,
-   * and downstream consumers count any event as activity. Without an open
-   * block no invisible heartbeat exists, so the beat is skipped (the plan
-   * documents the limitation).
+   * and downstream consumers count any event as activity. With NO open block
+   * (the model's first action was the tool call) there is nothing to append
+   * to, so instead a thinking block with one visible keep-alive line is
+   * opened (ADR-0031): the delta flips downstream first-token windows to their
+   * stall window (they key on event type, not payload), shows the user the
+   * wait, and gives the following beats a block to stay invisible in. The
+   * line is emitted once; later beats append '' as usual. The wording is a
+   * constant nothing may parse.
    */
   private emitHeartbeat(live: LiveTurn): void {
     const turn = live.current;
@@ -1231,7 +1243,23 @@ export class MistralProvider {
         delta: '',
         partial: turn.message,
       });
+      return;
     }
+    turn.message.content.push({ type: 'thinking', thinking: '' });
+    turn.openThinking = turn.message.content.length - 1;
+    this.emit(live, {
+      type: 'thinking_start',
+      contentIndex: turn.openThinking,
+      partial: turn.message,
+    });
+    const block = turn.message.content[turn.openThinking];
+    if (block?.type === 'thinking') block.thinking += WAIT_INDICATOR_TEXT;
+    this.emit(live, {
+      type: 'thinking_delta',
+      contentIndex: turn.openThinking,
+      delta: WAIT_INDICATOR_TEXT,
+      partial: turn.message,
+    });
   }
 
   // ------------------------------------------------------------ batch (park)

@@ -1,0 +1,46 @@
+# 0031 — Synthetic thinking block when a silent tool phase precedes all content
+
+## Status
+
+Proposed (2026-12-13; awaiting owner agreement). Extends ADR-0030 (provider
+stream heartbeat); interacts with ADR-0010 (dead-turn detection).
+
+## Context
+
+ADR-0030's heartbeat appends an empty delta to the open content block of the
+turn. A turn whose first event is a Vibe builtin tool call (`self.wait` runs
+up to 25 minutes in the owner's sessions) has NO open block: nothing can be
+appended, and beats are skipped. The stream then shows no Pi-side activity at
+all, and downstream first-token windows that key on "any delta event" abort the
+turn (observed: 4 aborts at 80–89 s on 2026-12-13, the router's 90 s
+first-token window). The heartbeat's protection is therefore unavailable in
+exactly the case with the longest legitimate silence.
+
+## Decision
+
+When a heartbeat beat is due (a tool call is active, the stream is open, the
+configured interval of silence has passed) and the turn has no open content
+block, the bridge opens a thinking block and emits one visible keep-alive line:
+
+> `Vibe tool call still running; keeping the stream alive.`
+
+Later beats in the same phase append empty deltas to that block, as in
+ADR-0030. The gate's other rules (disabled at `heartbeatIntervalMs: 0`,
+silence with no tool in progress is never masked) are unchanged.
+
+## Consequences
+
+- The delivered message of such a turn gains a thinking block with one
+  indicator line — a content change the owner can see; turns whose model emits
+  text or thinking before the tool call are unchanged (empty deltas change no
+  content, ADR-0030).
+- A `thinking_delta` flips downstream first-token windows to their stall
+  window on event type, not payload (confirmed with the router session), so
+  the turn survives as long as the tool call legitimately runs.
+- The user sees the wait in the transcript and can abort it deliberately
+  instead of losing the turn to an inactivity abort.
+- The indicator is bridge-generated text attributed to the model's message;
+  ADR-0010's imitated-tool-call scan reads `text` blocks only, so the
+  synthetic thinking block cannot trigger the corrective retry.
+- The wording is an implementation constant, not a promise to downstream
+  consumers; nothing may parse it.

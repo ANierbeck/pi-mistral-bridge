@@ -4333,6 +4333,64 @@ describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool
     }
   });
 
+  it('opens a thinking block with a visible keep-alive line when the first action is a tool call (no open block to heartbeat into)', async () => {
+    // Live evidence 2026-12-13: a turn whose FIRST event is Vibe's self.wait
+    // has no open content block, so every beat was skipped and the router's
+    // 90 s first-token window aborted 4 of 22 waits (80-89 s). A thinking
+    // delta flips that window to the stall window and shows the user the wait.
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          // the tool call is the FIRST event of the turn: no text, no thinking
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'wait-1',
+            title: 'self.wait',
+            status: 'in_progress',
+            _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+          });
+          await sleep(150); // silence: beats are due, but no block is open
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'wait-1',
+            status: 'completed',
+          });
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'done' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { heartbeatIntervalMs: 40 }
+    );
+    try {
+      const collected = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // a thinking block with the one-line indicator was opened ...
+      expect(collected.message.content[0]).toEqual({
+        type: 'thinking',
+        thinking: 'Vibe tool call still running; keeping the stream alive.',
+      });
+      // ... the text of the model follows it unchanged
+      expect(collected.message.content[1]).toEqual({ type: 'text', text: 'done' });
+      const thinkingDeltas = collected.events.filter(
+        (e): e is Extract<AssistantMessageEvent, { type: 'thinking_delta' }> =>
+          e.type === 'thinking_delta'
+      );
+      // the indicator line is emitted exactly once; every later beat is empty
+      expect(thinkingDeltas.filter((d) => d.delta !== '').length).toBe(1);
+      expect(thinkingDeltas[0]?.delta).toBe(
+        'Vibe tool call still running; keeping the stream alive.'
+      );
+      expect(thinkingDeltas.filter((d) => d.delta === '').length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('heartbeatIntervalMs: 0 disables the heartbeat', async () => {
     const h = makeProvider(
       {
