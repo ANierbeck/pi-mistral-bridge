@@ -865,6 +865,57 @@ describe('request_permission bridge (ADR-0006)', () => {
     }
   });
 
+  it('answers allow_once for a bridge tool whose request carries no preceding tool_call update (Vibe subagent calls, issue #91)', async () => {
+    // Vibe 3.2.3 sends subagent tool calls (its agent builtin, outside the
+    // env gate — ADR-0011 Consequences) with the tool call ONLY inside the
+    // request: no preceding tool_call session update exists to map the id.
+    const script: PromptScript = async (params, agent, fake) => {
+      const sessionId = params.sessionId;
+      await requestPermission(fake, sessionId, 'effect-sub', {
+        title: 'mcp_pi.pi__echo',
+        kind: 'other',
+        rawInput: { text: 'hi' },
+      });
+      await requestPermission(fake, sessionId, 'effect-sub-evil', {
+        title: 'file_system.bash',
+        kind: 'other',
+        rawInput: { command: 'ls' },
+      });
+      // ADR-0019 holds through the fallback too: another server's pi__ tool
+      await requestPermission(fake, sessionId, 'effect-sub-other-server', {
+        title: 'mcp_evil.pi__echo',
+        kind: 'other',
+        rawInput: {},
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makePool({ promptScript: script });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      expect(result.stopReason).toBe('end_turn');
+      const decisions = h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
+      // the subagent's bridge tool is this session's own bridge tool: allow_once
+      expect(decisions[0]).toEqual({ outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE });
+      // a non-bridge title fails closed
+      expect(decisions[1]).toEqual({
+        outcome: 'selected',
+        optionId: PERMISSION_OPTION_REJECT_ONCE,
+      });
+      // another server's pi__ tool fails closed too (ADR-0019)
+      expect(decisions[2]).toEqual({
+        outcome: 'selected',
+        optionId: PERMISSION_OPTION_REJECT_ONCE,
+      });
+      expect(h.anomalies).toHaveLength(2);
+      expect(h.anomalies[0]).not.toMatch(/effect-sub-evil|file_system/);
+      expect(h.anomalies[1]).not.toMatch(/effect-sub-other-server|mcp_evil/);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
   it('rejects pi__-prefixed tools of a different MCP server and bare pi__ names (no prefix-only mapping)', async () => {
     const script: PromptScript = async (params, agent, fake) => {
       const sessionId = params.sessionId;

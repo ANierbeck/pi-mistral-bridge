@@ -560,6 +560,23 @@ function isProviderReadBuiltin(toolName: unknown): boolean {
 }
 
 /**
+ * Issue #91: a Vibe subagent tool call arrives with the tool call ONLY
+ * inside the permission request - no preceding `tool_call` session update
+ * exists to map the id. Rebuilds the decision input from the request's own
+ * `toolCall`: for MCP tools Vibe reports the tool name as the `title`
+ * (the same name a `tool_call` update carries in its `_meta`). Locations
+ * are unknown here, so a read-kind call fails closed (ADR-0014).
+ */
+function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): ToolCallInfo {
+  return {
+    title: params.toolCall.title ?? '',
+    toolName: params.toolCall.title,
+    rawInput: params.toolCall.rawInput,
+    kind: params.toolCall.kind ?? undefined,
+  };
+}
+
+/**
  * ADR-0014: true only for a `kind === "read"` tool call of the `read_file`
  * builtin (ADR-0016; a missing or foreign tool name fails closed) whose reported
  * locations are ALL under an allowed prefix and NONE under a denied prefix
@@ -1376,15 +1393,26 @@ export class VibeAcpProcess {
    * reported locations are all under an allowed prefix (none denied),
    * otherwise `reject_once` + anomaly log.
    * Never `allow_always` / `allow_always_permanent`.
+   *
+   * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
+   * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
+   * ONLY inside the request: no preceding `tool_call` update exists to map
+   * the id. The fallback then maps the request's own `toolCall` - same
+   * checks, same trust level: the allow decision already relies on the
+   * Vibe-reported tool name, whether from a `tool_call` update or from
+   * the request itself.
    */
   private providerPermissionRequest(
     params: acp.RequestPermissionRequest
   ): acp.RequestPermissionResponse {
     const session = this.sessions.get(params.sessionId);
-    const info = session?.toolCallInfo(params.toolCall.toolCallId);
+    const recorded = session?.toolCallInfo(params.toolCall.toolCallId);
+    // issue #91: a subagent call has no recorded tool_call update - decide
+    // on the request's own tool call instead
+    const info = recorded ?? permissionRequestToolCallInfo(params);
     // the session's own server name (ADR-0019): a pi__ tool of another
     // session's server on the same process is not this session's bridge tool
-    const bridge = info !== undefined && isBridgeToolName(info.toolName, session?.mcpServerName);
+    const bridge = isBridgeToolName(info.toolName, session?.mcpServerName);
     // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
     const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
     const allowed = bridge || readAllowed;
@@ -1406,6 +1434,7 @@ export class VibeAcpProcess {
         toolCallId: params.toolCall.toolCallId,
         bridge,
         readAllowed,
+        fromRequest: recorded === undefined,
         optionId: option?.optionId ?? null,
       },
     });

@@ -135,7 +135,10 @@ processes stay denied;
 Vibe's agent / subagent / self builtins are outside this gate
 ([ADR-0011](docs/adr/0011-provider-mode-read-file-builtin.md)). The bridge
 answers Vibe's permission requests itself — `allow_once` when the request maps
-to one of the bridge's own MCP tools, or when it is a `read_file` builtin call
+to one of the bridge's own MCP tools (through the preceding `tool_call`
+update or, for Vibe subagent tool calls that arrive with no preceding update,
+through the tool call carried in the request itself — same checks, issue #91),
+or when it is a `read_file` builtin call
 whose locations are all under `providerAllowedReadPaths` and none under the
 fixed deny list ([ADR-0014](docs/adr/0014-provider-mode-read-path-allowlist.md),
 [ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md));
