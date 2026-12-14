@@ -248,11 +248,23 @@ export async function sendUpdate(
 export async function requestPermission(
   fake: FakeAgent,
   sessionId: string,
-  toolCallId: string
+  toolCallId: string,
+  toolCall: {
+    title?: string;
+    kind?: acp.ToolKind;
+    rawInput?: unknown;
+    meta?: Record<string, unknown>;
+  } = {}
 ): Promise<unknown> {
   const response = await fake.agentCtx!.request(acp.CLIENT_METHODS.session_request_permission, {
     sessionId,
-    toolCall: { toolCallId },
+    toolCall: {
+      toolCallId,
+      ...(toolCall.meta !== undefined ? { _meta: toolCall.meta } : {}),
+      title: toolCall.title,
+      kind: toolCall.kind,
+      rawInput: toolCall.rawInput,
+    },
     options: [
       { optionId: PERMISSION_OPTION_ALLOW_ONCE, name: 'Allow once', kind: 'allow_once' },
       { optionId: 'allow_always', name: 'Allow always', kind: 'allow_always' },
@@ -260,7 +272,7 @@ export async function requestPermission(
       { optionId: PERMISSION_OPTION_REJECT_ONCE, name: 'Reject once', kind: 'reject_once' },
     ],
   });
-  fake.permissionRequests.push({ params: { sessionId, toolCallId }, response });
+  fake.permissionRequests.push({ params: { sessionId, toolCallId, ...toolCall }, response });
   return response;
 }
 
