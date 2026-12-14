@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
+## Unreleased
+
+### Added
+
+- `modelCache` (`mistral-bridge.json`, default `true`): the discovered model
+  list is kept in Pi's own model store and served at startup. `false`
+  ignores the stored snapshot, persists nothing and discovers on every start
+  (ADR-0032).
+- `/mistral-bridge.doctor` shows where the model list came from (stored
+  snapshot or live discovery), its age and the `vibe-acp` version.
+
+### Changed
+
+- Startup no longer blocks on a `vibe-acp` discovery (issue #88). The provider
+  is registered at once with a `refreshModels` callback: Pi's cache phase
+  serves the stored list without spawning anything, the first start without a
+  snapshot does one bounded discovery inside Pi's own model setup, and Pi's
+  network phase refreshes the list. The Vibe alias is never persisted: the
+  first turn after a cached start waits for one live discovery, and a model
+  Vibe no longer lists fails its turn with a hint to run
+  `/mistral-bridge.models refresh`. A context window learned from
+  `usage_update.size` is persisted with the list.
+- The Pi peer range is now `>=1.10.0` (was `*`): the model store and the
+  `refreshModels` hook first shipped there.
+
 ## 0.4.0 - 2026-12-12
 
 ### Added

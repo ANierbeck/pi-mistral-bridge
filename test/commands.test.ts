@@ -39,6 +39,7 @@ const CONFIG: BridgeConfig = {
   startupDiscoveryTimeoutMs: 10_000,
   modelRefreshIntervalMs: 1_800_000,
   heartbeatIntervalMs: 60_000,
+  modelCache: true,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -184,6 +185,45 @@ describe('formatDoctorReport', () => {
     expect(report).toContain(`${join(moved, 'mistral-bridge.json')} (absent)`);
     expect(report).not.toContain(join(HOME, '.pi', 'agent', 'mistral-bridge.json'));
     expect(report).toContain(`debug log: on (${join(moved, 'logs', 'mistral-bridge')}, redacted)`);
+  });
+
+  it('shows the model list source, its age, the vibe-acp version and the cache switch (ADR-0032)', () => {
+    const base = {
+      config: CONFIG,
+      cwd: CWD,
+      home: HOME,
+      models: [{ id: 'api-one' }],
+      aliasByApiId: new Map<string, string>(),
+      discovery: null,
+      nodeVersion: 'v22.19.0',
+      now: NOW,
+    };
+    const cached = formatDoctorReport({
+      ...base,
+      modelList: { source: 'cache', lastLiveAt: null, agentVersion: undefined },
+    });
+    expect(cached).toContain("model cache: on (Pi's model store)");
+    expect(cached).toContain(
+      "model list: stored snapshot from Pi's model store; no live discovery"
+    );
+    expect(cached).toContain('vibe-acp version: unknown (no live discovery yet)');
+
+    const live = formatDoctorReport({
+      ...base,
+      config: { ...CONFIG, modelCache: false },
+      modelList: { source: 'live', lastLiveAt: NOW - 5_000, agentVersion: '3.2.3' },
+    });
+    expect(live).toContain('model cache: off');
+    expect(live).toContain('model list: live discovery 5 s ago');
+    expect(live).toContain('vibe-acp version: 3.2.3');
+
+    const none = formatDoctorReport({
+      ...base,
+      modelList: { source: 'none', lastLiveAt: null, agentVersion: undefined },
+    });
+    expect(none).toContain('model list: none yet');
+    // the report carries model ids only, never store content or paths
+    expect(none).not.toContain('models-store');
   });
 
   it('reports provider, config paths, knobs, models with aliases and the discovery outcome', () => {

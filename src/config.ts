@@ -106,6 +106,12 @@ export interface BridgeConfig {
   modelRefreshIntervalMs: number;
   heartbeatIntervalMs: number;
   /**
+   * ADR-0032: persist the discovered model list in Pi's own model store and
+   * serve it at startup (default true). `false` ignores the stored snapshot,
+   * persists nothing and discovers on every start.
+   */
+  modelCache: boolean;
+  /**
    * ADR-0014: absolute path prefixes a provider-mode read (a `read_file`
    * builtin call, ADR-0016) may touch. Global-file only (ADR-0020); an
    * empty array disables the read exception.
@@ -173,6 +179,7 @@ interface ConfigDraft {
   startupDiscoveryTimeoutMs?: number;
   modelRefreshIntervalMs?: number;
   heartbeatIntervalMs?: number;
+  modelCache?: boolean;
   providerAllowedReadPaths?: string[];
   askVibe?: Partial<AskVibeConfig>;
 }
@@ -341,6 +348,11 @@ function applyLayer(
       case 'debug': {
         if (typeof value !== 'boolean') fail(path, key, 'a boolean', value);
         draft.debug = value;
+        break;
+      }
+      case 'modelCache': {
+        if (typeof value !== 'boolean') fail(path, key, 'a boolean', value);
+        draft.modelCache = value;
         break;
       }
       case 'processIdleTimeoutMs': {
@@ -547,6 +559,7 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
     processIdleTimeoutMs: draft.processIdleTimeoutMs ?? DEFAULT_PROCESS_IDLE_TIMEOUT_MS,
     toolPreTimeoutMs: draft.toolPreTimeoutMs ?? DEFAULT_TOOL_PRE_TIMEOUT_MS,
     heartbeatIntervalMs: draft.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
+    modelCache: draft.modelCache ?? true,
     abortWatchdogMs: draft.abortWatchdogMs ?? DEFAULT_ABORT_WATCHDOG_MS,
     discoveryTimeoutMs: draft.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
     startupDiscoveryTimeoutMs:

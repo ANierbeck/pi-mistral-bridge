@@ -102,3 +102,34 @@ Pi's `mistral` registry by id and otherwise uses a 128 000 fallback. The
 models seen. Persisting the learned value through the store therefore fixes the
 displayed window and Pi's compaction threshold from frame 1; the spike shows the
 mechanism (rows D and E).
+
+## Refresh races: an awaited refresh() is not a barrier (2026-12-15)
+
+Found while porting the bridge's test suite to the `refreshModels`
+architecture: two contract tests intermittently failed although the
+implementation was correct. `spikes/spike-pi-refresh-race.ts` drives Pi's
+public `ModelRuntime` in a loop (300 runs) and pins the mechanism:
+
+- **`registerProvider` starts a background cache-phase refresh.** A provider
+  registered while Pi's model setup is still running gets an extra
+  cache-phase refresh from `registerProvider` itself.
+- **A superseded refresh returns before its list is applied.** Pi's refresh
+  machinery works in generations (`supersedeProviderRefresh`,
+  `publishProviderModels` in `pi-ai/dist/models.js`, Pi 1.10.0): when a newer
+  refresh supersedes an older one, the older promise still resolves — but its
+  result is discarded. Awaiting `refresh()` therefore proves nothing about
+  which list Pi serves next.
+
+Consequences the implementation and its tests rely on:
+
+- The contract tests (`test/pi-model-store.test.ts`) and the ported suite
+  never treat an awaited `refresh()` as a synchronization point; they poll
+  for the observable outcome (`waitFor`) — the models a subsequent refresh
+  serves, the store contents, or the spawn log.
+- Re-registration on a list change is safe against this race: the callback
+  serves the catalog's current state whenever Pi calls it, so a superseded
+  generation cannot resurrect a stale list.
+
+Verified against: Pi 1.10.0 (`@earendil-works/pi-ai` 1.10.0 dist),
+`spikes/spike-pi-refresh-race.ts` (300 runs, failures reproduced before the
+explanation, none after the tests stopped awaiting refresh as a barrier).

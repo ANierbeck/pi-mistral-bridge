@@ -37,12 +37,25 @@ export interface DiagnosticsModel {
   name?: string | undefined;
 }
 
+/** Where the model list came from and what is known about the live side (ADR-0032). */
+export interface ModelListState {
+  source: 'none' | 'cache' | 'live';
+  /** Epoch ms of the last successful live discovery of this process. */
+  lastLiveAt: number | null;
+  /** `agentInfo.version` of the last live discovery (the vibe-acp version). */
+  agentVersion: string | undefined;
+}
+
 /** The catalog slice the commands use (structural, so tests can fake it). */
 export interface CommandCatalog {
   readonly currentModels: readonly DiagnosticsModel[];
   readonly aliasMap: ReadonlyMap<string, string>;
   readonly lastDiscovery: DiscoveryOutcome | null;
   readonly isDisposed: boolean;
+  /** Where the current list came from (ADR-0032); optional so a minimal fake still fits. */
+  readonly source?: 'none' | 'cache' | 'live' | undefined;
+  readonly lastLiveAt?: number | null | undefined;
+  readonly agentVersion?: string | undefined;
   discover(): Promise<unknown>;
 }
 
@@ -55,6 +68,8 @@ export interface DoctorReportInput {
   models: readonly DiagnosticsModel[];
   aliasByApiId: ReadonlyMap<string, string>;
   discovery: DiscoveryOutcome | null;
+  /** Source of the model list (ADR-0032); omitted lines when absent. */
+  modelList?: ModelListState | undefined;
   /** Set when nothing was registered (provider-name collision, AGENTS.md §6). */
   notRegisteredReason?: string | undefined;
   nodeVersion: string;
@@ -123,6 +138,21 @@ function doctorHint(input: DoctorReportInput): string | null {
   return 'discovery reported no models — check the Vibe account/plan and run /reload';
 }
 
+/** The model-list source lines: where the list came from, its age and the vibe-acp version. */
+function modelListLines(state: ModelListState | undefined, now: number): string[] {
+  if (state === undefined) return [];
+  const source =
+    state.source === 'cache'
+      ? "stored snapshot from Pi's model store; no live discovery yet in this session"
+      : state.source === 'live'
+        ? `live discovery${state.lastLiveAt !== null ? ` ${formatAge(now - state.lastLiveAt)}` : ''}`
+        : 'none yet';
+  return [
+    `model list: ${source}`,
+    `vibe-acp version: ${state.agentVersion ?? 'unknown (no live discovery yet)'}`,
+  ];
+}
+
 /** The `/mistral-bridge.doctor` report (sanitized: no token, no prompt, no history). */
 /**
  * The doctor's discovery line. With no catalog (provider-name collision) nothing
@@ -157,6 +187,8 @@ export function formatDoctorReport(input: DoctorReportInput): string {
       `discovery ${config.discoveryTimeoutMs} ms, startup ${config.startupDiscoveryTimeoutMs} ms, ` +
       `idle ${config.processIdleTimeoutMs} ms, refresh ${config.modelRefreshIntervalMs} ms`,
     `node: ${input.nodeVersion}`,
+    `model cache: ${config.modelCache ? "on (Pi's model store)" : 'off'}`,
+    ...modelListLines(input.modelList, now),
     `discovery: ${discoveryLine(input, now)}`,
     `models: ${input.models.length} registered`,
   ];
@@ -232,6 +264,14 @@ export function registerBridgeCommands(
         models: catalog?.currentModels ?? [],
         aliasByApiId: catalog?.aliasMap ?? new Map(),
         discovery: catalog?.lastDiscovery ?? null,
+        modelList:
+          catalog?.source === undefined
+            ? undefined
+            : {
+                source: catalog.source,
+                lastLiveAt: catalog.lastLiveAt ?? null,
+                agentVersion: catalog.agentVersion,
+              },
         notRegisteredReason: options.notRegisteredReason,
         nodeVersion,
       });

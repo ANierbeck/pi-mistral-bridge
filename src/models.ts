@@ -41,6 +41,7 @@
  * non-empty list; it logs an anomaly and keeps the old one.
  */
 import type { ProviderModelConfig } from '@earendil-works/pi-coding-agent';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type * as acp from '@agentclientprotocol/sdk';
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import {
@@ -156,6 +157,8 @@ export interface DiscoverModelsOptions {
    * `dispose()` kill an in-flight discovery (no orphan, AGENTS.md §15).
    */
   signal?: AbortSignal | undefined;
+  /** Receives `agentInfo.version` of the discovery process (shown by the doctor, ADR-0032). */
+  onAgentVersion?: ((version: string) => void) | undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -238,6 +241,7 @@ export async function discoverModels(options: DiscoverModelsOptions): Promise<Di
       signal: controller.signal,
     });
     try {
+      if (proc.agentVersion !== undefined) options.onAgentVersion?.(proc.agentVersion);
       const session = await proc.newSession({ cwd });
       return session.modelOptions().map((option) => ({
         alias: option.value,
@@ -315,6 +319,75 @@ function rawErrorText(error: unknown): string {
     return 'unknown error';
   }
 }
+/** The values Pi needs on a persisted model that the bridge does not keep per model. */
+export interface StoredModelContext {
+  api: string;
+  provider: string;
+  baseUrl: string;
+}
+
+/**
+ * The persisted form of the catalog (ADR-0032): complete Pi models. NEVER
+ * carries the Vibe alias — it is volatile (ADR-0007) and only a live
+ * discovery may supply it.
+ */
+export function modelsToStored(
+  models: readonly ProviderModelConfig[],
+  context: StoredModelContext
+): Model<Api>[] {
+  return models.map(
+    (m) =>
+      ({
+        ...m,
+        api: context.api,
+        provider: context.provider,
+        baseUrl: context.baseUrl,
+      }) as unknown as Model<Api>
+  );
+}
+
+/** The chat variant of Pi's provider model config (the only kind the bridge registers). */
+type ChatModelConfig = Extract<ProviderModelConfig, { reasoning: boolean }>;
+
+const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const;
+
+/**
+ * Reads a persisted catalog back into the bridge's model configs. The store
+ * is a file a user can edit, so every entry is validated and rebuilt field by
+ * field; an invalid entry is skipped, never trusted. Cost is always 0
+ * (ADR-0003) whatever the file says.
+ */
+export function modelsFromStored(stored: readonly unknown[]): ChatModelConfig[] {
+  const out: ChatModelConfig[] = [];
+  for (const entry of stored) {
+    if (!isPlainObject(entry)) continue;
+    const { id, name } = entry;
+    if (typeof id !== 'string' || id.length === 0) continue;
+    const input = Array.isArray(entry.input)
+      ? entry.input.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image')
+      : [];
+    // only string / null level values are kept (the file is user-editable)
+    const rawMap = entry.thinkingLevelMap;
+    const levelEntries = isPlainObject(rawMap)
+      ? Object.entries(rawMap).filter(([, v]) => typeof v === 'string' || v === null)
+      : [];
+    const levelMap = levelEntries.length > 0 ? Object.fromEntries(levelEntries) : undefined;
+    out.push({
+      id,
+      name: typeof name === 'string' && name.length > 0 ? name : id,
+      input: input.length > 0 ? input : ['text'],
+      reasoning: entry.reasoning === true,
+      ...(levelMap !== undefined ? { thinkingLevelMap: levelMap } : {}),
+      cost: { ...ZERO_COST },
+      contextWindow: isPositiveNumber(entry.contextWindow)
+        ? entry.contextWindow
+        : FALLBACK_CONTEXT_WINDOW,
+      maxTokens: isPositiveNumber(entry.maxTokens) ? entry.maxTokens : FALLBACK_MAX_TOKENS,
+    });
+  }
+  return out;
+}
+
 /** Outcome of the most recent discovery run (initial or background), for the doctor command. */
 export interface DiscoveryOutcome {
   ok: boolean;
@@ -346,6 +419,11 @@ export class ModelCatalog {
   private discoveryInFlight: Promise<DiscoveredModel[]> | null = null;
   private disposed = false;
   private lastOutcome: DiscoveryOutcome | null = null;
+  private sourceValue: 'none' | 'cache' | 'live' = 'none';
+  private lastLiveAtValue: number | null = null;
+  private agentVersionValue: string | undefined;
+  /** Fingerprint of the list Pi's store holds (null = unknown/nothing persisted yet). */
+  private persistedFingerprint: string | null = null;
 
   constructor(options: ModelCatalogOptions) {
     this.options = options;
@@ -379,6 +457,78 @@ export class ModelCatalog {
    */
   get isDisposed(): boolean {
     return this.disposed;
+  }
+
+  /** Where the current list came from: Pi's stored snapshot, a live discovery, or nothing yet. */
+  get source(): 'none' | 'cache' | 'live' {
+    return this.sourceValue;
+  }
+
+  /** Epoch ms of the last successful LIVE discovery of this process, or null. */
+  get lastLiveAt(): number | null {
+    return this.lastLiveAtValue;
+  }
+
+  /** `agentInfo.version` of the last live discovery process (the `vibe-acp` version), if reported. */
+  get agentVersion(): string | undefined {
+    return this.agentVersionValue;
+  }
+
+  /**
+   * Installs the list Pi persisted (ADR-0032) as the current list, WITHOUT the
+   * alias map: the alias is volatile and only a live discovery fills it.
+   * Returns false (and changes nothing) when the snapshot holds no valid
+   * model or a list is already known. Runtime-learned values (a context window
+   * differing from what the current capability sources would give) are kept
+   * in the capability cache, so the next live discovery does not lose them.
+   */
+  applyStored(stored: readonly unknown[]): boolean {
+    if (this.disposed || this.modelsValue.length > 0) return false;
+    const models = modelsFromStored(stored);
+    if (models.length === 0) return false;
+    for (const model of models) {
+      const baseline = this.capabilitiesFor(model.id, {}).contextWindow ?? FALLBACK_CONTEXT_WINDOW;
+      if (model.contextWindow !== baseline && isPositiveNumber(model.contextWindow)) {
+        const caps = this.capabilities.get(model.id) ?? {};
+        this.capabilities.set(model.id, { ...caps, contextWindow: model.contextWindow });
+      }
+    }
+    this.modelsValue = models;
+    this.sourceValue = 'cache';
+    this.persistedFingerprint = this.listFingerprint();
+    return true;
+  }
+
+  /**
+   * A live discovery the caller must await before routing a turn: null when
+   * this process already has a live list, otherwise the shared in-flight
+   * discovery (a cached start knows no alias yet, ADR-0032). Rejects when the
+   * discovery fails.
+   */
+  ensureLive(): Promise<void> | null {
+    if (this.sourceValue === 'live' || this.disposed) return null;
+    return this.discover().then(() => undefined);
+  }
+
+  /**
+   * The list to persist, or null when there is nothing to write: nothing
+   * known, or the store already holds exactly this list. Call
+   * {@link markPersisted} with the returned fingerprint after Pi accepted it.
+   */
+  persistable(): { fingerprint: string; models: readonly ProviderModelConfig[] } | null {
+    if (this.modelsValue.length === 0) return null;
+    const fingerprint = this.listFingerprint();
+    if (fingerprint === this.persistedFingerprint) return null;
+    return { fingerprint, models: this.modelsValue };
+  }
+
+  markPersisted(fingerprint: string): void {
+    this.persistedFingerprint = fingerprint;
+  }
+
+  /** Fingerprint of the model list WITHOUT the alias map (what is persisted). */
+  private listFingerprint(): string {
+    return JSON.stringify(this.modelsValue);
   }
 
   /**
@@ -493,6 +643,9 @@ export class ModelCatalog {
       onAnomaly: this.onAnomaly,
       logDir: this.options.logDir,
       signal: this.abortController.signal,
+      onAgentVersion: (version) => {
+        this.agentVersionValue = version;
+      },
     }).finally(() => {
       this.discoveryInFlight = null;
     });
@@ -514,6 +667,8 @@ export class ModelCatalog {
     this.entries = discovered;
     this.aliasByApiId = nextAliasByApiId;
     this.modelsValue = nextModels;
+    this.sourceValue = 'live';
+    this.lastLiveAtValue = Date.now();
   }
 
   /** Re-maps the current entries (capability cache changed) and publishes on change. */
