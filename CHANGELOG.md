@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
+## Unreleased
+
+### Fixed
+
+- Provider mode no longer rejects the Pi tool calls of a Vibe subagent
+  (issue #91): `vibe-acp` 3.2.3 sends `session/request_permission` for
+  subagent tool calls with the tool call ONLY inside the request, so the
+  ADR-0006 mapping — which resolves the `toolCallId` through the preceding
+  `tool_call` update — found nothing and answered `reject_once` for genuine
+  bridge tools. The bridge now decides on the request's own tool call in that
+  case — on the same `_meta.tool_name` field a `tool_call` update carries,
+  never on the display `title` (wire evidence:
+  docs/research/2026-12-14-subagent-permission-requests.md) — with the same
+  checks: `allow_once` only for the session's own bridge tools (ADR-0019),
+  never `allow_always`; everything else still fails closed.
+
 ## 0.4.0 - 2026-12-12
 
 ### Added
