@@ -83,11 +83,11 @@ Restart or `/reload` Pi afterwards.
 
 ## Quick start
 
-1. Start Pi. The extension factory awaits the first model discovery (bounded
-   by `startupDiscoveryTimeoutMs`, default 10 s), so the provider
-   `mistral-bridge` is registered before Pi's first render with exactly the
-   models your `vibe-acp` reports for your account (the list is discovered
-   from Vibe, never hardcoded, and refreshed in the background).
+1. Start Pi. The provider `mistral-bridge` offers exactly the models your
+   `vibe-acp` reports for your account (discovered from Vibe, never hardcoded,
+   and refreshed in the background). The first start discovers them once; Pi
+   keeps the list in its own model store, so every later start serves it at
+   once and does not wait for `vibe-acp` (`modelCache`, default on).
 2. Select a `mistral-bridge/<apiModelId>` model and chat as usual — Pi runs the
    agent loop. (Do not use `mistral/<id>`: that is Pi's builtin HTTP provider,
    not this bridge — see the warning above.)
@@ -101,7 +101,7 @@ Two slash commands make the bridge's state readable inside Pi:
 
 | Command | What it does |
 | --- | --- |
-| `/mistral-bridge.doctor` | One sanitized report: provider name, `vibe-acp` command, which config files exist (global and project), the effective timeouts plus the `ask_vibe` and debug state, the registered models with their Vibe aliases, the last discovery outcome, and a remediation hint when something is wrong. Never prints tokens or prompt content. |
+| `/mistral-bridge.doctor` | One sanitized report: provider name, `vibe-acp` command, which config files exist (global and project), the effective timeouts plus the `ask_vibe` and debug state, the registered models with their Vibe aliases, where the list came from (Pi's stored snapshot or a live discovery, with its age), the `vibe-acp` version, the last discovery outcome, and a remediation hint when something is wrong. Never prints tokens or prompt content. |
 | `/mistral-bridge.models [refresh]` | Lists the registered models with their aliases; `refresh` runs a fresh discovery first (the same code path as the background refresh). |
 
 Warnings and anomalies are shown through Pi's UI (`ui.notify`) once a session
@@ -188,12 +188,19 @@ prefix for quota errors. See
 
 ## Limitations
 
-- **Models appear only after the first discovery.** The extension factory
-  waits for the first `vibe-acp` model-list discovery up to
-  `startupDiscoveryTimeoutMs` (default 10 s); on timeout startup continues
-  with a quiet warning and the models appear as soon as the discovery
-  finishes. The list is re-discovered in the background every
-  `modelRefreshIntervalMs` (default 30 min).
+- **The very first start waits for one discovery.** Until Pi's model store
+  holds a snapshot, Pi's own model setup waits for the first `vibe-acp`
+  model-list discovery up to `startupDiscoveryTimeoutMs` (default 10 s); on
+  timeout startup continues with a quiet warning and the models appear as soon
+  as the discovery finishes. After that the list comes from Pi's store at
+  once (a cached start) and is re-discovered in the background every
+  `modelRefreshIntervalMs` (default 30 min) and in Pi's network refresh. A
+  cached start knows no Vibe alias yet: the first turn waits for one live
+  discovery (at most `discoveryTimeoutMs`) before it is routed, and a model
+  Vibe no longer lists fails its turn with a hint to run
+  `/mistral-bridge.models refresh`. The Vibe alias is never persisted.
+- **Pi 1.10.0 or newer.** The model store and the `refreshModels` hook the
+  bridge uses first shipped there; the peer range says so.
 - **Provider mode has a hard per-turn time budget.** Vibe enforces a 60 s
   per-turn budget on tool calls and it is not configurable; the bridge
   pre-emptively times Pi tools out at 55 s (`toolPreTimeoutMs`) and answers
@@ -260,8 +267,9 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
 | `heartbeatIntervalMs`   | `60000`       | While a Vibe tool call is in progress (e.g. the `self.wait` builtin, silent for up to 240 s), the provider stream emits an empty-delta heartbeat event every this many milliseconds so downstream inactivity detectors do not abort healthy turns. If the tool call is the first thing in the turn (no text or thinking block open yet), the first beat opens a thinking block with one visible line, "Vibe tool call still running; keeping the stream alive." (ADR-0031). With `debug` on, every beat and that indicator are recorded content-free as `ev: "heartbeat"` entries in `mcp-bridge-<pid>.jsonl`, linked to the session's `vibe-acp-*` log by `acpSessionId`. `0` disables. Silence with no tool call in progress (a stalled model stream) is never masked. |
 | `discoveryTimeoutMs`    | `30000`       | Timeout for the short-lived discovery `vibe-acp` process that reads the model list at startup.                                                                             |
-| `startupDiscoveryTimeoutMs` | `10000`   | How long the extension factory waits for the first model discovery before Pi continues startup anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). |
-| `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is re-registered with the full new list.                                              |
+| `startupDiscoveryTimeoutMs` | `10000`   | How long Pi's model setup waits for the first model discovery when no stored snapshot exists yet, before startup continues anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). Not used while a snapshot is served. |
+| `modelCache`            | `true`        | ADR-0032: keep the discovered model list in Pi's own model store and serve it at startup without spawning `vibe-acp`. `false` ignores the stored snapshot, persists nothing and discovers on every start. |
+| `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is registered again with the same configuration so Pi serves and stores the new list. |
 | `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"` from Vibe's `read_file` builtin only, ADR-0016; a missing or other tool name is rejected) may touch; all reported locations must be under an allowed prefix and none under a denied one. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. An empty global array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json`, `models.json`, all of `~/.vibe` and an inherited `VIBE_HOME`) always wins. Limitations (ADR-0015): locations must be absolute; comparison is normalized-lexical (`..` / `.` segments are resolved; symlinks and Unicode-normalization variants such as NFC/NFD are not); denied prefixes are compared case-insensitively (not NFC/NFD-folded), allowed prefixes case-sensitively (ADR-0017); a relative `VIBE_HOME` is not denied (the bridge cannot resolve it reliably; use an absolute or `~`-relative `VIBE_HOME`); the allowlist limits Vibe's own `read_file` only and is not a credential boundary against the model, because Pi's own tools stay unrestricted in provider mode (ADR-0002); widening the list is trusted owner input from the global file only (ADR-0020). |
 
 Example:

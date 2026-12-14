@@ -100,13 +100,17 @@ changing behaviour.
 
 ## 6. Pi integration boundaries
 
-- `pi.registerProvider(name, { models })` **replaces** the provider's model
-  list, it does not merge. The bridge registers only **its own** provider
-  (default name `mistral-bridge`, configurable) and always with the full,
-  current model list.
+- A provider's model list **replaces** the previous one, it does not merge. The
+  bridge registers only **its own** provider (default name `mistral-bridge`,
+  configurable) and always delivers the full, current list: through the
+  provider's `refreshModels` callback (ADR-0032), which serves Pi's stored
+  snapshot or a live discovery, never a delta.
 - Never register, rename or shadow a provider the bridge does not own
   (especially Pi's builtin `mistral` provider). Never write to Pi's
-  `models.json`, `settings.json` or any other Pi-owned file. The bridge's own
+  `models.json`, `settings.json` or any other Pi-owned file; the one thing the
+  bridge hands Pi to keep is its own provider's catalog, through the documented
+  `publish({ persist })` of `refreshModels` (ADR-0032) — Pi writes it, never
+  the bridge. The bridge's own
   configuration lives in `mistral-bridge.json` (global under `~/.pi/agent/` or
   wherever `PI_CODING_AGENT_DIR` moves Pi's agent dir (ADR-0029),
   project override under `.pi/`).

@@ -141,6 +141,14 @@ export interface MistralProviderOptions {
    * (src/models.ts `noteContextSize`).
    */
   onUsageContextSize?: ((apiId: string, contextSize: number) => void) | undefined;
+  /**
+   * ADR-0032: set when the model list may come from Pi's persisted snapshot,
+   * which carries no Vibe alias. Called at the start of every turn; returns
+   * the shared live discovery to await (null once a live list exists). With
+   * this set, a model the live list does not contain fails its turn with a
+   * refresh hint instead of being routed under its API id.
+   */
+  awaitLiveModels?: (() => Promise<void> | null) | undefined;
 }
 
 /** The Pi-side view of one in-flight `streamSimple` call. */
@@ -591,6 +599,76 @@ export class MistralProvider {
     options?: SimpleStreamOptions
   ): AssistantMessageEventStream {
     const stream = createAssistantMessageEventStream();
+    const gate = this.options.awaitLiveModels?.() ?? null;
+    if (gate === null) {
+      this.beginTurn(stream, model, context, options, false);
+      return stream;
+    }
+    // A cached start knows no Vibe alias yet (ADR-0032): wait for the live
+    // discovery — bounded by its own timeout — before routing. An abort while
+    // waiting hands over to the normal "aborted before the turn started" path.
+    const signal = options?.signal;
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<'aborted'>((resolve) => {
+      if (!signal) return;
+      if (signal.aborted) resolve('aborted');
+      else {
+        onAbort = (): void => resolve('aborted');
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+    void Promise.race([gate.then(() => 'live' as const), aborted]).then(
+      (outcome) => {
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        this.beginTurn(stream, model, context, options, outcome === 'aborted');
+      },
+      (error: unknown) => {
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        const classified = error instanceof AcpClientError ? error : classifyAcpError(error);
+        this.failBeforeTurn(
+          stream,
+          model,
+          `model discovery failed before the first turn: ${classified.message}`
+        );
+      }
+    );
+    return stream;
+  }
+
+  /** Ends a stream with an error before any session state exists. */
+  private failBeforeTurn(
+    stream: AssistantMessageEventStream,
+    model: Model<Api>,
+    errorMessage: string
+  ): void {
+    const message = newAssistantMessage(model);
+    message.stopReason = 'error';
+    message.errorMessage = errorMessage;
+    stream.push({ type: 'error', reason: 'error', error: message });
+    stream.end();
+  }
+
+  private beginTurn(
+    stream: AssistantMessageEventStream,
+    model: Model<Api>,
+    context: TranscriptContext,
+    options: SimpleStreamOptions | undefined,
+    abortedWhileWaiting: boolean
+  ): void {
+    const apiId = this.modelApiIdFor(model);
+    if (
+      this.options.awaitLiveModels !== undefined &&
+      !abortedWhileWaiting &&
+      !this.aliasByApiId.has(apiId)
+    ) {
+      this.failBeforeTurn(
+        stream,
+        model,
+        `model "${apiId}" is not offered by Vibe (anymore) — the model list may be stale. ` +
+          `Run /mistral-bridge.models refresh, then pick a model again.`
+      );
+      return;
+    }
     const systemPrompt = getCurrentSystemPrompt(context.messages);
     const tools = getCurrentTools(context.messages);
     const key = sessionKey(options, context.messages, systemPrompt);
@@ -620,7 +698,6 @@ export class MistralProvider {
       // last resort: never leave a returned stream open
       void this.endWithError(stream, state, model, options, error);
     });
-    return stream;
   }
 
   private async runTurn(args: {

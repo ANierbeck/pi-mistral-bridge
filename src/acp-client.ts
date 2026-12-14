@@ -1128,6 +1128,9 @@ export class VibeAcpProcess {
   readonly child: VibeChildProcess;
   readonly abortWatchdogMs: number;
   alive = true;
+  /** The agent version from the `initialize` result (`agentInfo.version`); undefined when absent. */
+  agentVersion: string | undefined = undefined;
+
   /** Set by the pool; called when the child exits (crash or kill). */
   onExit: ((proc: VibeAcpProcess) => void) | null = null;
 
@@ -1277,8 +1280,8 @@ export class VibeAcpProcess {
         // Raced against a spawn failure: a child that never started cannot
         // answer `initialize`, and waiting for the connection to close would
         // hang startup (the 'error' handler above rejects instead).
-        await Promise.race([
-          proc.request('initialize', {
+        const init = await Promise.race([
+          proc.request<acp.InitializeResponse>('initialize', {
             protocolVersion: acp.PROTOCOL_VERSION,
             clientInfo: acpClientInfo(),
             clientCapabilities: {
@@ -1288,6 +1291,9 @@ export class VibeAcpProcess {
           }),
           spawnFailed,
         ]);
+        // standard ACP `agentInfo` (not a Vibe extension): shown by the doctor, ADR-0032
+        const version: unknown = init?.agentInfo?.version;
+        if (typeof version === 'string' && version.length > 0) proc.agentVersion = version;
         started = true;
       } catch (error) {
         await proc.terminate('initialize-failed').catch(() => {

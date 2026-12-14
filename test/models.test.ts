@@ -25,11 +25,14 @@ import {
   FALLBACK_CONTEXT_WINDOW,
   FALLBACK_MAX_TOKENS,
   ModelCatalog,
+  modelsFromStored,
+  modelsToStored,
   PI_BUILTIN_MISTRAL_PROVIDER,
   type ModelCatalogOptions,
 } from '../src/models.ts';
 import { BRIDGE_API, registerMistralProvider } from '../src/index.ts';
 import { VIBE_ENV } from '../src/vibe-protocol.ts';
+import { refreshOf } from './helpers/refresh-models.ts';
 import { makeFakeSpawn, sendUpdate, type FakeSpawnHarness } from './helpers/fake-acp-agent.ts';
 
 const CWD = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-models-cwd-'));
@@ -47,6 +50,7 @@ const CONFIG: BridgeConfig = {
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
   heartbeatIntervalMs: 60_000,
+  modelCache: true,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -543,6 +547,17 @@ interface FakePi {
   handlers: Map<string, (event: any, ctx: any) => unknown>;
 }
 
+/** Fires the captured session_start handler the way Pi does (ADR-0032 rule 8). */
+async function fireSessionStart(handlers: FakePi['handlers']): Promise<void> {
+  await handlers.get('session_start')!(
+    { type: 'session_start' },
+    {
+      hasUI: true,
+      ui: { notify: () => {} },
+    }
+  );
+}
+
 function makeFakePi(): FakePi {
   const registrations: FakePi['registrations'] = [];
   const handlers: FakePi['handlers'] = new Map();
@@ -582,11 +597,11 @@ function ctxOf(text: string): TranscriptContext {
 }
 
 describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
-  it('background refresh re-registers the provider with the FULL new list (registerProvider REPLACES, AGENTS.md §6) and updates the alias map', async () => {
+  it('the background refresh starts at session_start, not in the factory (ADR-0032 rule 8)', async () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, modelRefreshIntervalMs: 25 },
@@ -598,17 +613,57 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
       }
     );
     try {
-      await waitFor(() => registrations.length === 1, 'initial registration');
-      expect(registrations[0].config.models.map((m: any) => m.id)).toEqual(['api-id-one']);
+      expect((await refreshOf(registrations)).map((m: any) => m.id)).toEqual(['api-id-one']);
+      fake.behavior.modelOptions = [
+        { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
+        { value: 'alias-two', name: 'Model Two', description: 'api-id-two' },
+      ];
+      await sleep(90); // several intervals pass with no Pi session running
+      expect(registrations).toHaveLength(1); // no timer before session_start
+
+      await fireSessionStart(handlers);
+      await waitFor(
+        () => registrations.length === 2,
+        'refresh re-registration after session_start'
+      );
+      expect(registrations[1].config).toBe(registrations[0].config);
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('background refresh re-registers the provider with the FULL new list (registerProvider REPLACES, AGENTS.md §6) and updates the alias map', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { pi, registrations, handlers } = makeFakePi();
+    const provider = registerMistralProvider(
+      pi,
+      { ...CONFIG, modelRefreshIntervalMs: 25 },
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: () => {},
+      }
+    );
+    try {
+      expect(registrations).toHaveLength(1);
+      // Pi's cache phase delivers the first list through the refreshModels callback
+      expect((await refreshOf(registrations)).map((m: any) => m.id)).toEqual(['api-id-one']);
+      expect(registrations).toHaveLength(1); // no re-registration for the first list
+      await fireSessionStart(handlers); // the background refresh starts with the session
 
       fake.behavior.modelOptions = [
         { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
         { value: 'alias-two', name: 'Model Two', description: 'api-id-two' },
       ];
+      // a changed list registers the SAME config again (ADR-0032): Pi then runs its
+      // cache-phase refresh, and the callback serves the FULL list, not a delta
       await waitFor(() => registrations.length === 2, 'refresh re-registration');
-      // the FULL list, not a delta
       expect(registrations[1].name).toBe('mistral-bridge');
-      expect(registrations[1].config.models.map((m: any) => m.id)).toEqual([
+      expect(registrations[1].config).toBe(registrations[0].config);
+      expect((await refreshOf(registrations)).map((m: any) => m.id)).toEqual([
         'api-id-one',
         'api-id-two',
       ]);
@@ -623,7 +678,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const anomalies: string[] = [];
     const provider = registerMistralProvider(
       pi,
@@ -637,7 +692,9 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
       }
     );
     try {
-      await waitFor(() => registrations.length === 1, 'initial registration');
+      await refreshOf(registrations); // the first list, delivered by Pi's cache phase
+      expect(registrations).toHaveLength(1);
+      await fireSessionStart(handlers); // the background refresh starts with the session
       fake.behavior.failInitialize = true; // every refresh spawn now fails
       await sleep(120); // several refresh intervals pass
       expect(registrations).toHaveLength(1); // old list kept, nothing re-registered
@@ -668,8 +725,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
       onWarn: () => {},
     });
     try {
-      await waitFor(() => registrations.length === 1, 'initial registration');
-      expect(registrations[0].config.models[0]).toMatchObject({
+      expect((await refreshOf(registrations))[0]).toMatchObject({
         id: 'api-id-one',
         contextWindow: FALLBACK_CONTEXT_WINDOW,
       });
@@ -685,11 +741,9 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
       await stream.result();
 
       await waitFor(() => registrations.length === 2, 'capability re-registration');
-      expect(registrations[1].config.models[0]).toMatchObject({
-        id: 'api-id-one',
-        contextWindow: 250_000,
-      });
-      expect(registrations[1].config.models).toHaveLength(1); // still the full list
+      const served = await refreshOf(registrations); // Pi's cache phase after the re-registration
+      expect(served[0]).toMatchObject({ id: 'api-id-one', contextWindow: 250_000 });
+      expect(served).toHaveLength(1); // still the full list
       expect(provider.modelAliasFor(WIRED_MODEL)).toBe('alias-one'); // alias map intact
     } finally {
       await provider.dispose();
@@ -700,7 +754,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, modelRefreshIntervalMs: 20 },
@@ -713,6 +767,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     );
     try {
       await waitFor(() => registrations.length === 1, 'initial registration');
+      await fireSessionStart(handlers); // the background refresh starts with the session
       fake.behavior.modelOptions = [
         { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
         { value: 'alias-two', name: 'Model Two', description: 'api-id-two' },
@@ -819,5 +874,163 @@ describe('thinking_levels: explicit empty list (ADR-0024)', () => {
     } finally {
       catalog.dispose();
     }
+  });
+});
+
+describe('persisted catalog mapping and bookkeeping (ADR-0032)', () => {
+  const STORE_CONTEXT = { api: 'bridge-api', provider: 'bridge-prov', baseUrl: 'bridge-url' };
+  const chat = (id: string, contextWindow: number): Record<string, unknown> => ({
+    id,
+    name: `Name ${id}`,
+    api: 'x',
+    provider: 'x',
+    baseUrl: 'x',
+    reasoning: false,
+    input: ['text'],
+    cost: { input: 9, output: 9, cacheRead: 9, cacheWrite: 9 },
+    contextWindow,
+    maxTokens: 4_096,
+  });
+
+  it('modelsToStored adds the Pi fields and never an alias; modelsFromStored restores the model', () => {
+    const fake = makeFakeSpawn();
+    const { catalog } = makeCatalog(fake);
+    const model = catalog.toProviderModel({
+      alias: 'volatile-alias',
+      apiId: 'api-x',
+      name: 'X',
+      capabilities: {},
+      thinkingLevels: undefined,
+    });
+    const stored = modelsToStored([model], STORE_CONTEXT);
+    expect(stored[0]).toMatchObject({ id: 'api-x', ...STORE_CONTEXT });
+    expect(JSON.stringify(stored)).not.toContain('volatile-alias');
+    const restored = modelsFromStored(stored);
+    expect(restored).toEqual([model]);
+  });
+
+  it('modelsFromStored validates field by field: skips garbage, rebuilds cost, falls back for bad numbers', () => {
+    const restored = modelsFromStored([
+      null,
+      'text',
+      { name: 'no id' },
+      { id: '' },
+      {
+        id: 'ok',
+        input: ['video', 'image'],
+        reasoning: true,
+        contextWindow: -5,
+        maxTokens: 'big',
+        cost: { input: 9, output: 9, cacheRead: 9, cacheWrite: 9 },
+        thinkingLevelMap: { low: 'low', high: 5, off: null },
+      },
+      { id: 'plain', input: 'text', thinkingLevelMap: ['not', 'an', 'object'] },
+    ]);
+    expect(restored).toEqual([
+      {
+        id: 'ok',
+        name: 'ok',
+        input: ['image'],
+        reasoning: true,
+        thinkingLevelMap: { low: 'low', off: null }, // the non-string level value is dropped
+        cost: ZERO_COST,
+        contextWindow: FALLBACK_CONTEXT_WINDOW,
+        maxTokens: FALLBACK_MAX_TOKENS,
+      },
+      {
+        id: 'plain',
+        name: 'plain',
+        input: ['text'],
+        reasoning: false,
+        cost: ZERO_COST,
+        contextWindow: FALLBACK_CONTEXT_WINDOW,
+        maxTokens: FALLBACK_MAX_TOKENS,
+      },
+    ]);
+  });
+
+  it('modelsFromStored survives a non-array store value and keeps the first entry per id', () => {
+    // Pi owns the file: a hand-edit can leave anything there
+    expect(modelsFromStored({} as never)).toEqual([]);
+    expect(modelsFromStored('nonsense' as never)).toEqual([]);
+    expect(modelsFromStored([chat('dup', 1), chat('dup', 2), chat('other', 3)])).toEqual([
+      expect.objectContaining({ id: 'dup', contextWindow: 1 }),
+      expect.objectContaining({ id: 'other' }),
+    ]);
+  });
+
+  it('applyStored serves the snapshot without an alias map and refuses garbage or a second list', () => {
+    const fake = makeFakeSpawn();
+    const { catalog, events } = makeCatalog(fake);
+    expect(catalog.applyStored([])).toBe(false);
+    expect(catalog.applyStored([{ nonsense: true }])).toBe(false);
+    expect(catalog.source).toBe('none');
+
+    expect(catalog.applyStored([chat('api-one', 111_000)])).toBe(true);
+    expect(catalog.source).toBe('cache');
+    expect(catalog.currentModels.map((m) => m.id)).toEqual(['api-one']);
+    expect(catalog.aliasMap.size).toBe(0); // the alias is volatile: only a live discovery fills it
+    expect(events).toEqual([]); // Pi gets the list from the callback, not from onModels
+    expect(catalog.persistable()).toBeNull(); // the store already holds exactly this list
+    expect(catalog.applyStored([chat('api-two', 1)])).toBe(false); // a list is already known
+    expect(fake.spawns).toHaveLength(0);
+  });
+
+  it('a context window learned earlier survives the first live discovery, while a value that equals the baseline does not pin it', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [
+        { value: 'alias-one', name: 'One', description: 'api-one' },
+        { value: 'alias-two', name: 'Two', description: 'api-two' },
+      ],
+    });
+    const { catalog } = makeCatalog(fake, { builtinModels: () => [] });
+    // api-one carries a learned window; api-two carries exactly the fallback baseline
+    catalog.applyStored([chat('api-one', 654_321), chat('api-two', FALLBACK_CONTEXT_WINDOW)]);
+    try {
+      expect(catalog.ensureLive()).not.toBeNull();
+      await waitFor(() => catalog.source === 'live', 'live discovery');
+      const byId = new Map(catalog.currentModels.map((m) => [m.id, m as any]));
+      expect(byId.get('api-one')?.contextWindow).toBe(654_321);
+      expect(byId.get('api-two')?.contextWindow).toBe(FALLBACK_CONTEXT_WINDOW);
+      expect(catalog.aliasMap.get('api-one')).toBe('alias-one');
+      expect(catalog.lastLiveAt).not.toBeNull();
+      expect(catalog.agentVersion).toBe('0.0.0-test');
+      expect(catalog.ensureLive()).toBeNull(); // live now: nothing to wait for
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('persistable reports a changed list once and markPersisted settles it; an empty catalog persists nothing', async () => {
+    const fake = makeFakeSpawn();
+    const { catalog } = makeCatalog(fake);
+    try {
+      expect(catalog.persistable()).toBeNull(); // nothing known
+      await catalog.discover();
+      const pending = catalog.persistable();
+      expect(pending?.models.map((m) => m.id)).toEqual([
+        'devstral-small-latest',
+        'mistral-medium-3.5',
+      ]);
+      catalog.markPersisted(pending?.fingerprint ?? '');
+      expect(catalog.persistable()).toBeNull();
+      // a learned context window changes the list and is persistable again
+      catalog.noteContextSize('devstral-small-latest', 222_222);
+      expect(catalog.persistable()?.models.some((m: any) => m.contextWindow === 222_222)).toBe(
+        true
+      );
+    } finally {
+      catalog.dispose();
+    }
+  });
+
+  it('ensureLive fails with the discovery error and is null once the catalog is disposed', async () => {
+    const fake = makeFakeSpawn({ failInitialize: true });
+    const { catalog } = makeCatalog(fake);
+    catalog.applyStored([chat('api-one', 111_000)]);
+    await expect(catalog.ensureLive()).rejects.toThrow();
+    catalog.dispose();
+    expect(catalog.ensureLive()).toBeNull();
+    expect(catalog.applyStored([chat('api-two', 1)])).toBe(false);
   });
 });

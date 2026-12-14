@@ -8,11 +8,11 @@
  * - discovers the model list via the {@link ModelCatalog} (src/models.ts,
  *   T7): one short-lived `vibe-acp` process on Vibe's default model reads the
  *   ACP `model` config option (ADR-0005/0007 — no hardcoded model ids,
- *   AGENTS.md §9), and the provider is registered with those models, cost 0,
- *   and the custom `streamSimple` of {@link MistralProvider}
- *   (src/provider.ts, ADR-0002); the catalog refreshes the list in the
- *   background and re-registers the provider with the FULL list on change
- *   (`registerProvider` REPLACES the list, AGENTS.md §6);
+ *   AGENTS.md §9); the provider is registered with the custom `streamSimple`
+ *   of {@link MistralProvider} (src/provider.ts, ADR-0002) and a
+ *   `refreshModels` callback that serves those models, cost 0 (see below);
+ *   the catalog refreshes the list in the background and registers the same
+ *   config again on change;
  * - wires `session_start` / `session_shutdown` to the provider's per-Pi-session
  *   resources so no `vibe-acp` child or bridge socket is orphaned (AGENTS.md
  *   §15);
@@ -26,19 +26,21 @@
  * registers the AskVibe tool (src/ask-vibe.ts, ADR-0004) — Pi's extension API
  * has no agent-mode registration, so AskVibe is a custom `ask_vibe` tool.
  *
- * Registration timing (startup race fix): Pi awaits an async extension
- * factory before session_start and before queued `registerProvider` calls
- * are flushed (pi-coding-agent docs/extensions.md, "Async factory
- * functions"), so the default export is an async factory that awaits the
- * FIRST model discovery with a bounded timeout (`startupDiscoveryTimeoutMs`,
- * src/config.ts): on success the models are registered before Pi's first
- * render — `pi -p`, `--list-models` and `--model <provider>/<id>` no longer
- * race the discovery and silently fall back to another provider. On timeout
- * a quiet warning is logged and startup continues; the discovery itself is
- * NOT aborted (it stays bounded by `discoveryTimeoutMs`) and the background
- * refresh keeps the list flowing, so the models land in the picker without a
- * `/reload` as soon as discovery finishes. If discovery fails, nothing is
- * registered and a clear message is logged (the user runs
+ * Registration and startup (ADR-0032): the provider is registered ONCE, at
+ * load, with a `refreshModels` callback and no static model list, and the
+ * factory returns at once — it never waits for a `vibe-acp` discovery. Pi
+ * runs the callback in two phases: the cache phase (awaited before the initial
+ * model is picked) serves the list Pi persisted in its own model store, so a
+ * cached start spawns nothing; when no snapshot exists it does ONE discovery
+ * bounded by `startupDiscoveryTimeoutMs` (a quiet warning on timeout; the
+ * discovery keeps running and the list lands as soon as it finishes). The
+ * network phase runs a live discovery and hands Pi the list to persist
+ * (`context.publish({ persist })`). The Vibe alias is volatile (ADR-0007) and
+ * never persisted: the first turn after a cached start waits for a live
+ * discovery (src/provider.ts `awaitLiveModels`). A list change outside a
+ * callback (timer refresh, a learned context window) registers the SAME
+ * config again, which makes Pi run its own cache-phase refresh. If discovery
+ * fails, nothing is served and a clear message is logged (the user runs
  * `vibe-acp --setup` if Vibe is not signed in — the bridge never asks for or
  * stores a key, AGENTS.md §14).
  */
@@ -47,14 +49,16 @@ import type {
   ExtensionContext,
   ExtensionUIContext,
   ProviderConfig,
+  ProviderModelConfig,
 } from '@earendil-works/pi-coding-agent';
+import type { RefreshModelsContext } from '@earendil-works/pi-ai';
 import { getBuiltinProviders } from '@earendil-works/pi-ai/providers/all';
 import { DEFAULT_PROVIDER_NAME, loadConfig, type BridgeConfig } from './config.ts';
 import type { SpawnChildFn } from './acp-client.ts';
 import { registerBridgeCommands } from './commands.ts';
 import { MistralProvider } from './provider.ts';
 import { registerAskVibeTool, type AskVibeManager, type RegisterAskVibeDeps } from './ask-vibe.ts';
-import { ModelCatalog, PI_BUILTIN_MISTRAL_PROVIDER } from './models.ts';
+import { ModelCatalog, modelsToStored, PI_BUILTIN_MISTRAL_PROVIDER } from './models.ts';
 import {
   createFileErrorSink,
   errorNameOf,
@@ -186,26 +190,16 @@ function uiOf(ctx: ExtensionContext | undefined): ExtensionUIContext | undefined
   return ctx?.hasUI ? ctx.ui : undefined;
 }
 
-/**
- * The result of {@link registerProviderWithStartup}: the provider plus the
- * bounded startup wait.
- */
+/** The result of {@link registerProviderWithStartup}: the registered provider. */
 export interface RegisteredBridge {
   /** The registered provider (callers/tests drive `streamSimple` and dispose through it). */
   provider: MistralProvider;
-  /**
-   * Resolves when the FIRST model discovery has settled (success or failure)
-   * or when `config.startupDiscoveryTimeoutMs` elapsed — whichever comes
-   * first. Never rejects. On the timeout path a quiet warning was logged and
-   * the discovery keeps running in the background; a dispose during the wait
-   * resolves it silently (the intentional dispose-abort, commit 828f223).
-   */
-  startupReady: Promise<void>;
 }
 
 /**
- * Bounded await of the first model discovery (startup race fix, see the
- * module doc): races `firstDiscovery` against `config.startupDiscoveryTimeoutMs`.
+ * Bounded await of the first model discovery: the cache-phase callback of a
+ * start WITHOUT a stored snapshot (ADR-0032) races `firstDiscovery` against
+ * `config.startupDiscoveryTimeoutMs`.
  * The discovery itself is NOT aborted on timeout — only the wait is bounded —
  * so the models still land via the background discovery/refresh. Never
  * rejects; the timeout path logs a quiet warning (not an error).
@@ -243,11 +237,12 @@ async function awaitFirstDiscovery(
 }
 
 /**
- * Wires the bridge provider into Pi: creates the {@link MistralProvider},
- * starts the model discovery, registers the provider once the list is known,
- * hooks `session_start` / `session_shutdown`, and returns the provider
- * together with {@link RegisteredBridge.startupReady} — the bounded await of
- * the first discovery that the async extension factory waits on.
+ * Wires the bridge provider into Pi: creates the {@link MistralProvider} and
+ * the {@link ModelCatalog}, registers the provider ONCE with its
+ * `refreshModels` callback and no static model list (ADR-0032), hooks
+ * `session_start` / `session_shutdown` (the background refresh starts with
+ * the session, ADR-0032 rule 8), and returns the provider. The factory
+ * resolves at once — the list is served through the callback.
  */
 function registerProviderWithStartup(
   pi: ExtensionAPI,
@@ -301,7 +296,7 @@ function registerProviderWithStartup(
       errors.setUi(undefined);
       void provider.dispose();
     });
-    return { provider, startupReady: Promise.resolve() };
+    return { provider };
   }
 
   // The catalog is created below; the provider reports runtime
@@ -315,42 +310,111 @@ function registerProviderWithStartup(
     logDir: deps.logDir,
     onUsageContextSize: (apiId, contextSize): void =>
       catalogRef.current?.noteContextSize(apiId, contextSize),
+    // a cached start has no Vibe alias: the first turn waits for a live discovery (ADR-0032)
+    awaitLiveModels: (): Promise<void> | null => catalogRef.current?.ensureLive() ?? null,
   });
 
-  // The ModelCatalog (src/models.ts, T7, ADR-0005/0007) owns the model list:
-  // one short-lived discovery `vibe-acp` process at extension load (async —
-  // the load is not blocked on the spawn) plus a background refresh timer.
-  // On EVERY change (initial discovery, refresh, runtime capability update)
-  // it publishes the FULL list via onModels and the provider is registered
-  // again — registerProvider REPLACES the model list (AGENTS.md §6), so the
-  // new call always carries the complete list, never a delta. The catalog
-  // also owns the discovery abort: dispose() (session_shutdown) kills an
-  // in-flight discovery child, and onModels re-checks isDisposed so a
-  // disposed provider never registers.
+  // The ModelCatalog (src/models.ts, T7, ADR-0005/0007) owns the model list.
+  // The list reaches Pi through ONE registration whose `refreshModels`
+  // callback (ADR-0032) serves it: from Pi's persisted snapshot in the cache
+  // phase (no spawn), from a live discovery in the network phase, and from one
+  // bounded discovery when no snapshot exists yet. Whenever the list changes
+  // outside such a callback (timer refresh, a learned context window, a late
+  // first discovery) the SAME config is registered again, which makes Pi run
+  // its own cache-phase refresh; the callback then serves and persists the
+  // current list. The bridge keeps no Pi context object.
+  let refreshing = 0;
+  const providerConfig: ProviderConfig = {
+    name: config.providerName,
+    baseUrl: BRIDGE_BASE_URL,
+    apiKey: BRIDGE_API_KEY,
+    api: BRIDGE_API,
+    streamSimple: (model, context, options) => provider.streamSimple(model, context, options),
+    refreshModels: (context): Promise<ProviderModelConfig[]> => refreshModels(context),
+  };
   const catalog = new ModelCatalog({
     config,
     cwd,
     spawnChild: deps.spawnChild,
     onAnomaly,
     logDir: deps.logDir,
-    onModels: (models, aliasByApiId): void => {
+    onModels: (_models, aliasByApiId): void => {
       if (provider.isDisposed) return; // disposed during discovery: register nothing
       // cache: API id → alias for the provider's model routing (ADR-0007)
       provider.setAliasByApiId(aliasByApiId);
-      const providerConfig: ProviderConfig = {
-        name: config.providerName,
-        baseUrl: BRIDGE_BASE_URL,
-        apiKey: BRIDGE_API_KEY,
-        api: BRIDGE_API,
-        models: [...models],
-        streamSimple: (model, context, options) => provider.streamSimple(model, context, options),
-      };
+      // inside a refreshModels callback Pi gets the list from its return value
+      if (refreshing > 0) return;
       pi.registerProvider(config.providerName, providerConfig);
     },
   });
   catalogRef.current = catalog;
   provider.onDispose(() => catalog.dispose());
-  catalog.startRefresh();
+
+  // The first discovery of a start WITHOUT a snapshot (ADR-0005): one run,
+  // shared by every cache-phase callback, whose wait is bounded by
+  // `startupDiscoveryTimeoutMs` (see awaitFirstDiscovery). A dispose() during
+  // the in-flight discovery (session_shutdown) aborts it intentionally — the
+  // abort hook killed the discovery child (AGENTS.md §15). That is a quiet
+  // shutdown, not a discovery failure: no warning (commit 828f223).
+  let firstDiscovery: Promise<void> | null = null;
+  const startFirstDiscovery = (): Promise<void> => {
+    firstDiscovery ??= (async (): Promise<void> => {
+      try {
+        await catalog.discover();
+      } catch (error) {
+        if (!catalog.isDisposed) {
+          // register NOTHING on failure (an empty models list would replace the
+          // provider's list with nothing); the message tells the user what to do
+          warn({
+            severity: 'error',
+            category: 'discovery-failed',
+            message:
+              `model discovery failed — no "${config.providerName}" models registered; if Vibe is not ` +
+              `signed in run \`vibe-acp --setup\`, then /reload. (${errorNameOf(error)})`,
+          });
+        }
+      }
+    })();
+    return firstDiscovery;
+  };
+
+  /** Hands Pi's model store the list when it differs from what the store holds (ADR-0032). */
+  const persistIfChanged = async (context: RefreshModelsContext): Promise<void> => {
+    if (!config.modelCache || catalog.isDisposed) return;
+    const pending = catalog.persistable();
+    if (pending === null) return;
+    const stored = modelsToStored(pending.models, {
+      api: BRIDGE_API,
+      provider: config.providerName,
+      baseUrl: BRIDGE_BASE_URL,
+    });
+    // `ModelsStoreEntry` is not exported by name; the entry is typed through `publish`
+    if (await context.publish({ persist: { models: stored, checkedAt: Date.now() } })) {
+      catalog.markPersisted(pending.fingerprint);
+    }
+  };
+
+  async function refreshModels(context: RefreshModelsContext): Promise<ProviderModelConfig[]> {
+    if (catalog.isDisposed) return [...catalog.currentModels];
+    refreshing++;
+    try {
+      if (context.allowNetwork) {
+        // live discovery; a failure keeps the previous list and logs an anomaly
+        await catalog.refresh();
+      } else if (catalog.currentModels.length === 0) {
+        const restored = config.modelCache && catalog.applyStored(context.stored?.models ?? []);
+        if (!restored) await awaitFirstDiscovery(startFirstDiscovery(), config, warn);
+      }
+      await persistIfChanged(context);
+      // read the list in the same tick the counter drops: a change landing
+      // later registers the config again instead of being lost
+      return [...catalog.currentModels];
+    } finally {
+      refreshing--;
+    }
+  }
+
+  pi.registerProvider(config.providerName, providerConfig);
   // Diagnostics inside Pi (`/mistral-bridge.doctor`, `/mistral-bridge.models`).
   registerBridgeCommands(pi, {
     config,
@@ -360,45 +424,18 @@ function registerProviderWithStartup(
     write: deps.commandWrite,
   });
 
-  // First discovery (ADR-0005): kicked off at load and awaited by the async
-  // extension factory (bounded by `startupDiscoveryTimeoutMs`, see
-  // awaitFirstDiscovery), so on success the provider is registered before
-  // Pi's first render; the background refresh above keeps the list flowing
-  // afterwards. A dispose() during the in-flight discovery (session_shutdown)
-  // aborts it intentionally — the abort hook killed the discovery child
-  // (AGENTS.md §15). That is a quiet shutdown, not a discovery failure: no
-  // warning (commit 828f223).
-  const firstDiscovery = (async (): Promise<void> => {
-    try {
-      await catalog.discover();
-    } catch (error) {
-      // A dispose() during the in-flight discovery (session_shutdown) aborts it
-      // intentionally — the abort hook killed the discovery child (AGENTS.md
-      // §15). That is a quiet shutdown, not a discovery failure: no warning.
-      if (!catalog.isDisposed) {
-        // register NOTHING on failure (an empty models list would replace the
-        // provider's list with nothing); the message tells the user what to do
-        warn({
-          severity: 'error',
-          category: 'discovery-failed',
-          message:
-            `model discovery failed — no "${config.providerName}" models registered; if Vibe is not ` +
-            `signed in run \`vibe-acp --setup\`, then /reload. (${errorNameOf(error)})`,
-        });
-      }
-    }
-  })();
-  const startupReady = awaitFirstDiscovery(firstDiscovery, config, warn);
-
   pi.on('session_start', (_event, ctx) => {
     errors.setUi(uiOf(ctx));
+    // ADR-0032 rule 8: the background refresh belongs to the Pi session,
+    // not to the factory — no timer runs before the first session starts.
+    catalog.startRefresh();
     void provider.openSession();
   });
   pi.on('session_shutdown', () => {
     errors.setUi(undefined);
     void provider.dispose();
   });
-  return { provider, startupReady };
+  return { provider };
 }
 
 /**
@@ -421,12 +458,10 @@ export function registerMistralProvider(
 /** Test/deps injection for {@link wireExtension} (provider + AskVibe). */
 export interface WireExtensionDeps extends RegisterMistralProviderDeps, RegisterAskVibeDeps {}
 
-/** The wired extension: provider + AskVibe + the bounded startup wait. */
+/** The wired extension: provider + AskVibe. */
 export interface WiredExtension {
   provider: MistralProvider;
   askVibe: AskVibeManager | null;
-  /** Bounded await of the first model discovery (see {@link RegisteredBridge.startupReady}). */
-  startupReady: Promise<void>;
 }
 
 /**
@@ -442,39 +477,33 @@ export function wireExtension(
   deps: WireExtensionDeps = {},
   errors: ExtensionErrorSink = createExtensionErrorSink(deps.logDir)
 ): WiredExtension {
-  const { provider, startupReady } = registerProviderWithStartup(pi, config, deps, errors);
+  const { provider } = registerProviderWithStartup(pi, config, deps, errors);
   const askVibe = config.askVibe.enabled
     ? registerAskVibeTool(pi, config, { ...deps, onAnomaly: deps.onAnomaly ?? errors.sink })
     : null;
-  return { provider, askVibe, startupReady };
+  return { provider, askVibe };
 }
 
 /**
- * Async factory core (the default export delegates here): wires provider +
- * AskVibe and awaits the FIRST model discovery bounded by
- * `startupDiscoveryTimeoutMs`, so on a fast discovery the models are
- * registered before Pi's first render (see the module doc); on timeout
- * startup continues with a quiet warning and the background discovery/refresh
- * keeps the models flowing. Returns the wired runtimes so callers/tests can
+ * Factory core (the default export delegates here): wires provider + AskVibe.
+ * The factory no longer waits for a model discovery (ADR-0032): the model list
+ * reaches Pi through the provider's `refreshModels` callback — from Pi's
+ * persisted snapshot when one exists, otherwise from one bounded discovery
+ * inside Pi's own cache phase. Returns the wired runtimes so callers/tests can
  * dispose them.
  */
-export async function bridgeExtension(
+export function bridgeExtension(
   pi: ExtensionAPI,
   config: BridgeConfig,
   deps: WireExtensionDeps = {},
   errors: ExtensionErrorSink = createExtensionErrorSink(deps.logDir)
 ): Promise<WiredExtension> {
-  const wired = wireExtension(pi, config, deps, errors);
-  await wired.startupReady;
-  return wired;
+  return Promise.resolve(wireExtension(pi, config, deps, errors));
 }
 
 /**
- * Extension factory (async): Pi awaits the returned promise before
- * session_start and before queued registerProvider calls are flushed
- * (pi-coding-agent docs/extensions.md, "Async factory functions") — load
- * config, wire provider + AskVibe, await the first model discovery bounded by
- * `startupDiscoveryTimeoutMs` (see the module doc).
+ * Extension factory: load the config and wire provider + AskVibe. It returns
+ * at once; the model list is served by `refreshModels` (see the module doc).
  */
 export default async function (pi: ExtensionAPI): Promise<void> {
   const errors = createExtensionErrorSink();

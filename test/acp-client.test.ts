@@ -397,6 +397,25 @@ describe('AcpSession.newSession', () => {
     }
   });
 
+  it('exposes the agent version from the initialize result (ADR-0032 doctor)', async () => {
+    const fake = makeFakeSpawn();
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-logs-'));
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'model-discovery',
+    });
+    try {
+      expect(proc.agentVersion).toBe('0.0.0-test');
+    } finally {
+      await proc.terminate('test-done');
+    }
+  });
+
   it('supports a discovery-only process: no alias, no MCP server (ADR-0005)', async () => {
     const fake = makeFakeSpawn();
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-logs-'));

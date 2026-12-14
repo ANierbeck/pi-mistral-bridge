@@ -82,6 +82,7 @@ describe('config defaults', () => {
       startupDiscoveryTimeoutMs: 10_000,
       modelRefreshIntervalMs: 1_800_000,
       heartbeatIntervalMs: 60_000,
+      modelCache: true,
       providerAllowedReadPaths: [
         join(home, '.pi', 'agent', 'skills'),
         join(home, '.pi', 'agent', 'npm'),
@@ -253,6 +254,20 @@ describe('config validation', () => {
     const watchdog = makeSandbox();
     writeProject(watchdog.cwd, JSON.stringify({ abortWatchdogMs: 0 }));
     expect(loadError(watchdog.cwd, watchdog.home)).toContain('abortWatchdogMs');
+  });
+
+  it('modelCache (ADR-0032) defaults to true, accepts false from either layer and rejects non-booleans', () => {
+    const off = makeSandbox();
+    writeGlobal(off.home, JSON.stringify({ modelCache: false }));
+    expect(load(off.cwd, off.home).modelCache).toBe(false);
+
+    const project = makeSandbox();
+    writeProject(project.cwd, JSON.stringify({ modelCache: false }));
+    expect(load(project.cwd, project.home).modelCache).toBe(false);
+
+    const bad = makeSandbox();
+    writeGlobal(bad.home, JSON.stringify({ modelCache: 'no' }));
+    expect(loadError(bad.cwd, bad.home)).toContain('modelCache');
   });
 
   it('accepts heartbeatIntervalMs 0 (disabled) and rejects negative values', () => {

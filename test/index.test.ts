@@ -30,6 +30,7 @@ import {
   wireExtension,
 } from '../src/index.ts';
 import { VIBE_ENV } from '../src/vibe-protocol.ts';
+import { refreshOf } from './helpers/refresh-models.ts';
 import {
   DEFAULT_MODEL_OPTIONS,
   makeFakeSpawn,
@@ -51,6 +52,7 @@ const CONFIG: BridgeConfig = {
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
   heartbeatIntervalMs: 60_000,
+  modelCache: true,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
@@ -151,13 +153,17 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       onWarn: (e) => warns.push(e.message),
     });
     try {
-      await waitFor(() => registrations.length === 1, 'provider registration');
-      expect(warns).toEqual([]);
-
+      // ADR-0032: one registration at once, with no static list; the list is
+      // delivered by the refreshModels callback of Pi's cache phase
+      expect(registrations).toHaveLength(1);
+      expect(fake.spawns).toHaveLength(0); // nothing is discovered before Pi asks
       const { name, config } = registrations[0];
       expect(name).toBe('mistral-bridge');
+      expect(config.models).toBeUndefined();
+      const models = await refreshOf(registrations);
+      expect(warns).toEqual([]);
       // models come from the fake configOptions: id = API id (description), alias = value
-      expect(config.models).toEqual([
+      expect(models).toEqual([
         {
           id: 'api-id-one',
           name: 'Model One',
@@ -207,8 +213,9 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       onWarn: (e) => warns.push(e.message),
     });
     try {
+      const models = await refreshOf(registrations);
+      expect(models).toEqual([]); // nothing is served on failure (an empty list is not published)
       await waitFor(() => warns.length === 1, 'discovery failure warning');
-      expect(registrations).toEqual([]);
       expect(warns[0]).toContain('model discovery failed');
       expect(warns[0]).toContain('vibe-acp --setup');
       // the failed child was killed, not orphaned (AGENTS.md §15)
@@ -294,8 +301,9 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       }
     );
     try {
+      const models = await refreshOf(registrations);
+      expect(models).toEqual([]); // nothing served on timeout
       await waitFor(() => warns.length === 1, 'discovery timeout warning', 5_000);
-      expect(registrations).toEqual([]); // nothing registered on timeout
       expect(warns[0]).toContain('model discovery failed');
       // content-free (ADR-0013): the error class name, never the error text
       expect(warns[0]).toContain('(AcpClientError)');
@@ -320,6 +328,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       onWarn: (e) => warns.push(e.message),
     });
     try {
+      void refreshOf(registrations); // Pi's cache phase starts the first discovery
       await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
       await provider.dispose(); // session_shutdown while discovery is in flight
       await waitFor(() => fake.children[0].killedWith.length > 0, 'discovery child killed', 5_000);
@@ -327,7 +336,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       // the dispose-abort is an intentional shutdown, not a discovery failure:
       // no "model discovery failed" warning (see the quiet-shutdown test below)
       expect(warns.filter((m) => m.includes('model discovery failed'))).toEqual([]);
-      expect(registrations).toEqual([]); // the disposed check before registerProvider held
+      expect(registrations).toHaveLength(1); // the disposed check held: no second registerProvider
     } finally {
       await provider.dispose();
     }
@@ -346,6 +355,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       onWarn: (e) => warns.push(e.message),
     });
     try {
+      void refreshOf(registrations); // Pi's cache phase starts the first discovery
       await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
       await provider.dispose(); // session_shutdown while discovery is in flight
       await waitFor(() => fake.children[0].killedWith.length > 0, 'discovery child killed', 5_000);
@@ -354,7 +364,7 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       // killed the child (AGENTS.md §15), not a discovery failure — so the
       // "model discovery failed" error must NOT be logged.
       expect(warns.filter((m) => m.includes('model discovery failed'))).toEqual([]);
-      expect(registrations).toEqual([]); // nothing registered
+      expect(registrations).toHaveLength(1); // no registration beyond the initial one
     } finally {
       await provider.dispose();
     }
@@ -377,7 +387,7 @@ describe('async extension factory: bounded await of the first model discovery', 
     expect(mod.default.constructor.name).toBe('AsyncFunction');
   });
 
-  it('the factory promise does not resolve before the first discovery resolves (models registered before Pi first render)', async () => {
+  it('the factory resolves at once and spawns nothing (ADR-0032); the first discovery waits inside Pi’s cache phase and is bounded there', async () => {
     let releaseInit!: () => void;
     const initGate = new Promise<void>((resolve) => {
       releaseInit = resolve;
@@ -385,40 +395,38 @@ describe('async extension factory: bounded await of the first model discovery', 
     const fake = makeFakeSpawn({ onInitialize: () => initGate }); // discovery gated on initialize
     const { pi, registrations } = makeFakePi();
     const warns: string[] = [];
-    let factoryResolved = false;
     const config: BridgeConfig = { ...CONFIG, discoveryTimeoutMs: 2_000 };
-    const factoryPromise = bridgeExtension(pi, config, {
+    const wired = await bridgeExtension(pi, config, {
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
       onWarn: (e) => warns.push(e.message),
-    }).then((wired) => {
-      factoryResolved = true;
-      return wired;
     });
     try {
+      // the factory returned without a discovery: startup is not blocked on vibe-acp
+      expect(fake.spawns).toHaveLength(0);
+      expect(registrations).toHaveLength(1);
+
+      let phaseSettled = false;
+      const phase = refreshOf(registrations).then((models) => {
+        phaseSettled = true;
+        return models;
+      });
       await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
       await sleep(100); // initialize still gated: the first discovery is unresolved
-      expect(factoryResolved).toBe(false); // the factory must still be waiting
-      expect(registrations).toEqual([]); // nothing registered yet
+      expect(phaseSettled).toBe(false); // Pi's cache phase waits for it (bounded)
       releaseInit();
-      const wired = await factoryPromise;
-      expect(factoryResolved).toBe(true);
-      // the provider was registered BEFORE the factory promise resolved
-      expect(registrations).toHaveLength(1);
-      expect(registrations[0].name).toBe('mistral-bridge');
+      const models = await phase;
+      expect(models.map((m) => m.id)).toEqual(['devstral-small-latest', 'mistral-medium-3.5']);
+      expect(registrations).toHaveLength(1); // delivered by the callback, no second registration
       expect(warns).toEqual([]);
-      await wired.provider.dispose();
     } finally {
       releaseInit(); // idempotent: a failing test must not hang on the gate
-      await factoryPromise.then(
-        (w) => w.provider.dispose(),
-        () => {}
-      );
+      await wired.provider.dispose();
     }
   });
 
-  it('the factory promise DOES resolve after startupDiscoveryTimeoutMs when the discovery never resolves (quiet warning; the background discovery keeps running)', async () => {
+  it('the cache phase DOES return after startupDiscoveryTimeoutMs when the discovery never resolves (quiet warning; the background discovery keeps running)', async () => {
     const fake = makeFakeSpawn({
       onInitialize: () => new Promise(() => {}), // hangs until killed
     });
@@ -429,18 +437,19 @@ describe('async extension factory: bounded await of the first model discovery', 
       startupDiscoveryTimeoutMs: 150,
       discoveryTimeoutMs: 60_000,
     };
-    const start = Date.now();
     const wired = await bridgeExtension(pi, config, {
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
       onWarn: (e) => warns.push(e.message),
     });
-    const elapsed = Date.now() - start;
+    const start = Date.now();
     try {
+      const models = await refreshOf(registrations);
+      const elapsed = Date.now() - start;
       expect(elapsed).toBeGreaterThanOrEqual(140);
       expect(elapsed).toBeLessThan(5_000);
-      expect(registrations).toEqual([]); // discovery still in flight: nothing registered yet
+      expect(models).toEqual([]); // discovery still in flight: nothing to serve yet
       expect(warns).toHaveLength(1); // a QUIET warning, not an error
       expect(warns[0]).toContain('150 ms');
       expect(warns[0]).toContain('continuing startup');
@@ -467,19 +476,20 @@ describe('async extension factory: bounded await of the first model discovery', 
       startupDiscoveryTimeoutMs: 60_000,
       discoveryTimeoutMs: 60_000,
     };
-    const { provider, startupReady } = wireExtension(pi, config, {
+    const { provider } = wireExtension(pi, config, {
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
       onWarn: (e) => warns.push(e.message),
     });
+    const phase = refreshOf(registrations); // Pi's cache phase is waiting for the discovery
     await waitFor(() => fake.spawns.length === 1, 'discovery child spawned');
-    await provider.dispose(); // session_shutdown while the factory would still be waiting
-    await startupReady; // resolves quietly: the dispose-abort is an intentional shutdown
+    await provider.dispose(); // session_shutdown while the cache phase would still be waiting
+    await phase; // resolves quietly: the dispose-abort is an intentional shutdown
     await waitFor(() => fake.children[0].killedWith.length > 0, 'discovery child killed', 5_000);
     await sleep(200); // let the aborted discovery's catch handler run
     expect(warns).toEqual([]);
-    expect(registrations).toEqual([]);
+    expect(registrations).toHaveLength(1);
   });
 });
 
@@ -537,6 +547,7 @@ describe('extension lifecycle wiring (session_start / session_shutdown)', () => 
     });
     try {
       await waitFor(() => registrations.length === 1, 'provider registration');
+      await refreshOf(registrations); // Pi's cache phase runs the first discovery
       expect([...commands.keys()].sort()).toEqual([
         'mistral-bridge.doctor',
         'mistral-bridge.models',
@@ -650,7 +661,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
   it('with no sink injected, a discovery failure after session_start (UI present) is written to errors-<pid>.jsonl and shown via ctx.ui.notify(…, "error")', async () => {
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-ui-'));
     const fake = hungDiscovery();
-    const { pi, handlers } = makeFakePi();
+    const { pi, handlers, registrations } = makeFakePi();
     const notified: Array<[string, string | undefined]> = [];
     const { provider } = wireExtension(
       pi,
@@ -662,6 +673,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
         { type: 'session_start' },
         { hasUI: true, ui: { notify: (m: string, t?: string) => notified.push([m, t]) } }
       );
+      void refreshOf(registrations); // Pi's cache phase starts the discovery, which fails
       await waitFor(() => notified.length === 1, 'error notification');
       expect(notified[0][1]).toBe('error');
       expect(notified[0][0]).toContain('model discovery failed');
@@ -680,7 +692,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
   it('a discovery failure BEFORE session_start reaches the UI once the session starts; its file record stays notified:false', async () => {
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-early-'));
     const fake = hungDiscovery();
-    const { pi, handlers } = makeFakePi();
+    const { pi, handlers, registrations } = makeFakePi();
     const notified: Array<[string, string | undefined]> = [];
     const { provider } = wireExtension(
       pi,
@@ -688,7 +700,8 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
       { cwd: CWD, spawnChild: fake.spawnChild, logDir }
     );
     try {
-      // Pi awaits the factory first: the failure happens with no UI known yet
+      // Pi's cache phase runs before session_start: the failure happens with no UI known yet
+      void refreshOf(registrations);
       await waitFor(
         () => readdirSync(logDir).includes(`errors-${process.pid}.jsonl`),
         'early error record'
@@ -743,7 +756,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
   it('without a UI (hasUI false) the error is written to the file only, notified:false', async () => {
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-noui-'));
     const fake = hungDiscovery();
-    const { pi, handlers } = makeFakePi();
+    const { pi, handlers, registrations } = makeFakePi();
     const notified: string[] = [];
     const { provider } = wireExtension(
       pi,
@@ -755,6 +768,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
         { type: 'session_start' },
         { hasUI: false, ui: { notify: (m: string) => notified.push(m) } }
       );
+      void refreshOf(registrations);
       await waitFor(
         () => readdirSync(logDir).includes(`errors-${process.pid}.jsonl`),
         'error record'
@@ -772,7 +786,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
   it('a startup-timeout warning is written to the file and never notified', async () => {
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-index-errors-warn-'));
     const fake = hungDiscovery();
-    const { pi, handlers } = makeFakePi();
+    const { pi, handlers, registrations } = makeFakePi();
     const notified: string[] = [];
     const wired = wireExtension(
       pi,
@@ -784,7 +798,7 @@ describe('error log + UI notify wiring (ADR-0013)', () => {
         { type: 'session_start' },
         { hasUI: true, ui: { notify: (m: string) => notified.push(m) } }
       );
-      await wired.startupReady;
+      await refreshOf(registrations); // the bounded wait of Pi's cache phase
       expect(notified).toEqual([]);
       expect(errorRecords(logDir)).toEqual([
         expect.objectContaining({

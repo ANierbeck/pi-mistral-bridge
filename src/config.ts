@@ -68,12 +68,11 @@ export const DEFAULT_ABORT_WATCHDOG_MS = 5_000;
  */
 export const DEFAULT_DISCOVERY_TIMEOUT_MS = 30_000;
 /**
- * Startup race fix: Pi awaits an async extension factory before session_start
- * and before queued registerProvider calls are flushed (pi-coding-agent
- * docs/extensions.md, "Async factory functions"), so the factory awaits the
- * FIRST model discovery with this bound. On timeout a quiet warning is
- * logged and startup continues; the discovery itself is NOT aborted (it is
- * still bounded by `discoveryTimeoutMs`) and keeps running in the background.
+ * ADR-0032: bounds the cache-phase wait of the FIRST model discovery — the
+ * one a start without a stored snapshot runs inside Pi's own model setup. On
+ * timeout a quiet warning is logged and startup continues; the discovery
+ * itself is NOT aborted (it is still bounded by `discoveryTimeoutMs`) and
+ * keeps running in the background. A cached start never waits (rule 3).
  */
 export const DEFAULT_STARTUP_DISCOVERY_TIMEOUT_MS = 10_000;
 /**
@@ -105,6 +104,12 @@ export interface BridgeConfig {
   startupDiscoveryTimeoutMs: number;
   modelRefreshIntervalMs: number;
   heartbeatIntervalMs: number;
+  /**
+   * ADR-0032: persist the discovered model list in Pi's own model store and
+   * serve it at startup (default true). `false` ignores the stored snapshot,
+   * persists nothing and discovers on every start.
+   */
+  modelCache: boolean;
   /**
    * ADR-0014: absolute path prefixes a provider-mode read (a `read_file`
    * builtin call, ADR-0016) may touch. Global-file only (ADR-0020); an
@@ -173,6 +178,7 @@ interface ConfigDraft {
   startupDiscoveryTimeoutMs?: number;
   modelRefreshIntervalMs?: number;
   heartbeatIntervalMs?: number;
+  modelCache?: boolean;
   providerAllowedReadPaths?: string[];
   askVibe?: Partial<AskVibeConfig>;
 }
@@ -341,6 +347,11 @@ function applyLayer(
       case 'debug': {
         if (typeof value !== 'boolean') fail(path, key, 'a boolean', value);
         draft.debug = value;
+        break;
+      }
+      case 'modelCache': {
+        if (typeof value !== 'boolean') fail(path, key, 'a boolean', value);
+        draft.modelCache = value;
         break;
       }
       case 'processIdleTimeoutMs': {
@@ -547,6 +558,7 @@ export function loadConfig(cwd: string, options: LoadConfigOptions = {}): Bridge
     processIdleTimeoutMs: draft.processIdleTimeoutMs ?? DEFAULT_PROCESS_IDLE_TIMEOUT_MS,
     toolPreTimeoutMs: draft.toolPreTimeoutMs ?? DEFAULT_TOOL_PRE_TIMEOUT_MS,
     heartbeatIntervalMs: draft.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
+    modelCache: draft.modelCache ?? true,
     abortWatchdogMs: draft.abortWatchdogMs ?? DEFAULT_ABORT_WATCHDOG_MS,
     discoveryTimeoutMs: draft.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
     startupDiscoveryTimeoutMs:

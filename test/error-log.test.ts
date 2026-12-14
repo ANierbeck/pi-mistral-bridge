@@ -37,6 +37,7 @@ const CONFIG: BridgeConfig = {
   startupDiscoveryTimeoutMs: 30_000,
   modelRefreshIntervalMs: 600_000,
   heartbeatIntervalMs: 60_000,
+  modelCache: true,
   providerAllowedReadPaths: [],
   providerDeniedReadPaths: [],
 };
