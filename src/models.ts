@@ -369,10 +369,16 @@ export function modelsFromStored(stored: readonly unknown[]): ChatModelConfig[] 
     const input = Array.isArray(entry.input)
       ? entry.input.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image')
       : [];
-    // only string / null level values are kept (the file is user-editable)
+    // only KNOWN Pi levels with string / null values are kept: the file is
+    // user-editable, and an unknown key would be handed to Pi as a level it
+    // cannot select (PI_THINKING_LEVELS is the closed set, ADR-0024)
     const rawMap = entry.thinkingLevelMap;
     const levelEntries = isPlainObject(rawMap)
-      ? Object.entries(rawMap).filter(([, v]) => typeof v === 'string' || v === null)
+      ? Object.entries(rawMap).filter(
+          ([level, v]) =>
+            (PI_THINKING_LEVELS as readonly string[]).includes(level) &&
+            (typeof v === 'string' || v === null)
+        )
       : [];
     const levelMap = levelEntries.length > 0 ? Object.fromEntries(levelEntries) : undefined;
     out.push({
@@ -665,6 +671,10 @@ export class ModelCatalog {
       // rejected the list), the catalog keeps the previous state, so the next
       // discovery sees a changed fingerprint and retries the publication
       // instead of leaving Pi with a list the catalog believes it published.
+      // If onModels THROWS after Pi already took the new list, Pi briefly
+      // holds nextAliasByApiId while this catalog still serves the previous
+      // one — a conscious, bounded skew: the failed publish leaves no
+      // committed state behind, and the next discovery realigns both sides.
       this.onModels?.(nextModels, nextAliasByApiId);
     }
     this.entries = discovered;

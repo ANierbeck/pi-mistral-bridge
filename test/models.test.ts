@@ -922,7 +922,7 @@ describe('persisted catalog mapping and bookkeeping (ADR-0032)', () => {
         contextWindow: -5,
         maxTokens: 'big',
         cost: { input: 9, output: 9, cacheRead: 9, cacheWrite: 9 },
-        thinkingLevelMap: { low: 'low', high: 5, off: null },
+        thinkingLevelMap: { low: 'low', high: 5, off: null, bogus: 'x' },
       },
       { id: 'plain', input: 'text', thinkingLevelMap: ['not', 'an', 'object'] },
     ]);
@@ -932,7 +932,7 @@ describe('persisted catalog mapping and bookkeeping (ADR-0032)', () => {
         name: 'ok',
         input: ['image'],
         reasoning: true,
-        thinkingLevelMap: { low: 'low', off: null }, // the non-string level value is dropped
+        thinkingLevelMap: { low: 'low', off: null }, // non-string values and unknown level keys are dropped
         cost: ZERO_COST,
         contextWindow: FALLBACK_CONTEXT_WINDOW,
         maxTokens: FALLBACK_MAX_TOKENS,

@@ -153,7 +153,6 @@ function modelListLines(state: ModelListState | undefined, now: number): string[
   ];
 }
 
-/** The `/mistral-bridge.doctor` report (sanitized: no token, no prompt, no history). */
 /**
  * The doctor's discovery line. With no catalog (provider-name collision) nothing
  * ran, so "not run" is said instead of "still running" (AGENTS.md §6).

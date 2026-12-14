@@ -205,6 +205,15 @@ interface LiveTurn {
    */
   wakeHeartbeatGate?: (() => void) | undefined;
   /**
+   * Latched wake request for the heartbeat gate: set by the re-attach path
+   * BEFORE it calls `wakeHeartbeatGate`, because the handle is `undefined`
+   * whenever the gate is not awaiting a race (it is suspended in a yield while
+   * the consumer handles an event). The gate consumes the latch at the top of
+   * its next loop pass and restarts the beat window, so a wake that reaches no
+   * armed wake promise is honored instead of lost.
+   */
+  wakeRequested?: boolean | undefined;
+  /**
    * Epoch ms of the last event pushed to a Pi stream of this turn (`emit`).
    * The heartbeat gate measures silence from here, NOT from the last ACP
    * event: ACP events that map to no Pi event (Vibe's 60 s usage_update ticks)
@@ -774,7 +783,10 @@ export class MistralProvider {
       // stream (the old turn's delivered message is never touched again)
       for (const event of live.pendingEvents.splice(0)) this.handleAcpEvent(live, event, model);
       // the new stream is not an ACP event: wake the gate so it re-arms its
-      // heartbeat timer against the stream that is now current
+      // heartbeat timer against the stream that is now current. The latch is
+      // set FIRST: the gate may be suspended in a yield (no wake promise
+      // armed) - it then consumes the request on its next loop pass
+      live.wakeRequested = true;
       live.wakeHeartbeatGate?.();
       this.attachAbort(live, state, signal);
       // the session's scope keeps mirroring the CURRENT Pi tool set (ADR-0002)
@@ -1248,6 +1260,14 @@ export class MistralProvider {
     let lastBeatAt = Date.now();
     try {
       for (;;) {
+        // a wake that reached no armed wake promise (the gate was suspended
+        // in a yield while the consumer handled an event) is honored here:
+        // the beat window restarts against the stream that is current NOW,
+        // so an already-expired window cannot fire a stale beat
+        if (live.wakeRequested) {
+          live.wakeRequested = false;
+          lastBeatAt = Date.now();
+        }
         pending ??= iterator.next();
         const eligible = !live.current.ended && live.session.hasActiveToolCalls();
         // both races share one shape: the timer resolves null (beat), a stream
@@ -1279,7 +1299,7 @@ export class MistralProvider {
           continue; // re-evaluate against the new stream
         }
         if (outcome === null) {
-          lastBeatAt = Date.now(); // a skipped beat (no open block) must not spin
+          lastBeatAt = Date.now(); // a beat dropped by the emit-time re-check must not spin
           this.emitHeartbeat(live);
           continue; // the pending next() stays pending: no event is lost
         }

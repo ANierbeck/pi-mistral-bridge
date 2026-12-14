@@ -96,7 +96,8 @@ async function wire(
   env: Env,
   options: FakeBehavior['modelOptions'],
   overrides: Partial<BridgeConfig> = {},
-  behavior: FakeBehavior = {}
+  behavior: FakeBehavior = {},
+  onWarn: (message: string) => void = () => {}
 ): Promise<Wired> {
   const rt = await newRuntime(env);
   const fake = makeFakeSpawn({ ...behavior, modelOptions: options });
@@ -119,7 +120,7 @@ async function wire(
       cwd: CWD,
       spawnChild: fake.spawnChild,
       logDir: LOG_DIR,
-      onWarn: () => {},
+      onWarn: (event) => onWarn(event.message),
       onAnomaly: () => {},
     }
   );
@@ -391,19 +392,25 @@ describe('persisted model catalog through Pi’s own model store (ADR-0032)', ()
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const warnings: string[] = [];
     const w = await wire(
       env,
       OPTIONS_ONE,
       { startupDiscoveryTimeoutMs: 50 },
       {
         onInitialize: () => gate,
-      }
+      },
+      (message) => warnings.push(message)
     );
     try {
       const started = Date.now();
       await cachePhase(w);
       expect(Date.now() - started).toBeLessThan(2_000); // bounded, not the discovery time
       expect(modelIds(w.rt)).toEqual([]); // nothing known yet, nothing registered as empty-garbage
+      // the bounded startup does not fail silently: it warns
+      expect(warnings).toEqual([
+        'startup model discovery still in progress after 50 ms — continuing startup; the "mistral-bridge" models appear as soon as the discovery finishes',
+      ]);
       release();
       await waitFor(() => modelIds(w.rt).length === 2, 'models after the late discovery');
       await waitFor(() => storedModels(env).length === 2, 'late discovery persisted');
