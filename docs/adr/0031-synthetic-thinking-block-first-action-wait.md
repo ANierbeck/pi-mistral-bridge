@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-13; awaiting owner agreement). Extends ADR-0030 (provider
+Accepted (2026-12-13 proposed; accepted 2026-12-14). Extends ADR-0030 (provider
 stream heartbeat); interacts with ADR-0010 (dead-turn detection).
 
 ## Context
