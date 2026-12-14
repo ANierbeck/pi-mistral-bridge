@@ -56,6 +56,11 @@ stays a standalone line, and the indicator block is dropped when assistant
 history is rendered into a later prompt — Vibe never sees it as the model's
 own thinking.
 
+With `debug` on, the provider records every beat and the indicator as a
+content-free `ev: "heartbeat"` entry (`kind` `indicator` or `beat`, plus the
+ACP session id) in the bridge debug log, so the effect can be counted from
+the logs; the indicator wording is never written there.
+
 ## Consequences
 
 - The delivered message of such a turn gains a thinking block with one

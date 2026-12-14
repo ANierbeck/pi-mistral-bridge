@@ -1244,6 +1244,7 @@ export class MistralProvider {
         delta: '',
         partial: turn.message,
       });
+      this.logHeartbeat(live, 'beat');
       return;
     }
     if (turn.openThinking !== null) {
@@ -1253,6 +1254,7 @@ export class MistralProvider {
         delta: '',
         partial: turn.message,
       });
+      this.logHeartbeat(live, 'beat');
       return;
     }
     turn.message.content.push({ type: 'thinking', thinking: '' });
@@ -1271,6 +1273,29 @@ export class MistralProvider {
       delta: WAIT_INDICATOR_TEXT,
       partial: turn.message,
     });
+    this.logHeartbeat(live, 'indicator');
+  }
+
+  /**
+   * Debug log (content-free): one heartbeat event of a live turn. `indicator`
+   * is the one visible keep-alive line of a silent phase without an open block
+   * (ADR-0031), `beat` an invisible empty delta. The ACP session id links the
+   * entry to the session's `vibe-acp-*` debug log; neither the indicator
+   * wording nor any prompt content is written.
+   */
+  private logHeartbeat(live: LiveTurn, kind: 'indicator' | 'beat'): void {
+    try {
+      this.debugLogger?.(
+        JSON.stringify({
+          t: new Date().toISOString(),
+          ev: 'heartbeat',
+          kind,
+          acpSessionId: live.session.sessionId,
+        })
+      );
+    } catch {
+      // debug logging must never break a turn (AGENTS.md §15)
+    }
   }
 
   // ------------------------------------------------------------ batch (park)
