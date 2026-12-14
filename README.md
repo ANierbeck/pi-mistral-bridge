@@ -137,7 +137,8 @@ Vibe's agent / subagent / self builtins are outside this gate
 answers Vibe's permission requests itself — `allow_once` when the request maps
 to one of the bridge's own MCP tools (through the preceding `tool_call`
 update or, for Vibe subagent tool calls that arrive with no preceding update,
-through the tool call carried in the request itself — same checks, issue #91),
+through the tool call carried in the request itself — decided on the same
+`_meta.tool_name` field, never the display title — issue #91),
 or when it is a `read_file` builtin call
 whose locations are all under `providerAllowedReadPaths` and none under the
 fixed deny list ([ADR-0014](docs/adr/0014-provider-mode-read-path-allowlist.md),

@@ -378,7 +378,11 @@ export const SESSION_NEW_META_WORKSPACE_TRUST = 'workspace_trust';
  * `"mcp_pi.pi__echo"`, wire evidence `spikes/out/*-acp-raw.jsonl`); builtins
  * carry their own name (`"file_system.bash"`). Used to map a
  * `session/request_permission`'s `toolCallId` back to the preceding
- * `tool_call` (ADR-0006) — see {@link buildBridgeToolMetaPrefix}.
+ * `tool_call` (ADR-0006) — see {@link buildBridgeToolMetaPrefix}. Since
+ * vibe-acp 3.2.3 the SAME field also arrives on the request itself, in
+ * `toolCall._meta.tool_name`, for subagent tool calls that carry no
+ * preceding `tool_call` update (issue #91,
+ * docs/research/2026-12-14-subagent-permission-requests.md).
  */
 export const TOOL_CALL_META_TOOL_NAME = 'tool_name';
 

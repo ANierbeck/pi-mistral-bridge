@@ -867,25 +867,47 @@ describe('request_permission bridge (ADR-0006)', () => {
 
   it('answers allow_once for a bridge tool whose request carries no preceding tool_call update (Vibe subagent calls, issue #91)', async () => {
     // Vibe 3.2.3 sends subagent tool calls (its agent builtin, outside the
-    // env gate — ADR-0011 Consequences) with the tool call ONLY inside the
-    // request: no preceding tool_call session update exists to map the id.
+    // env gate - ADR-0011 Consequences) with the tool call ONLY inside the
+    // request, carrying _meta.tool_name exactly like a tool_call update
+    // (wire evidence: docs/research/2026-12-15-subagent-permission-requests.md):
+    // no preceding tool_call session update exists to map the id.
     const script: PromptScript = async (params, agent, fake) => {
       const sessionId = params.sessionId;
+      // the subagent's bridge tool: this session's own server prefix
       await requestPermission(fake, sessionId, 'effect-sub', {
         title: 'mcp_pi.pi__echo',
         kind: 'other',
         rawInput: { text: 'hi' },
+        meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_pi.pi__echo' },
       });
-      await requestPermission(fake, sessionId, 'effect-sub-evil', {
-        title: 'file_system.bash',
+      // a builtin tool name fails closed
+      await requestPermission(fake, sessionId, 'effect-sub-builtin', {
+        title: 'bash: ls',
         kind: 'other',
         rawInput: { command: 'ls' },
+        meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.bash' },
       });
       // ADR-0019 holds through the fallback too: another server's pi__ tool
       await requestPermission(fake, sessionId, 'effect-sub-other-server', {
         title: 'mcp_evil.pi__echo',
         kind: 'other',
         rawInput: {},
+        meta: { [TOOL_CALL_META_TOOL_NAME]: 'mcp_evil.pi__echo' },
+      });
+      // a request without _meta.tool_name fails closed: the display title is
+      // never a decision input
+      await requestPermission(fake, sessionId, 'effect-sub-no-meta', {
+        title: 'mcp_pi.pi__echo',
+        kind: 'other',
+        rawInput: {},
+      });
+      // a request-carried read-kind call without locations fails closed
+      // (ADR-0014: vibe-acp 3.2.3 sends no locations on requests)
+      await requestPermission(fake, sessionId, 'effect-sub-read', {
+        title: 'read_file',
+        kind: 'read',
+        rawInput: { path: '/tmp/x' },
+        meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
       });
       return { stopReason: 'end_turn' };
     };
@@ -898,19 +920,18 @@ describe('request_permission bridge (ADR-0006)', () => {
       const decisions = h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
       // the subagent's bridge tool is this session's own bridge tool: allow_once
       expect(decisions[0]).toEqual({ outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE });
-      // a non-bridge title fails closed
-      expect(decisions[1]).toEqual({
-        outcome: 'selected',
-        optionId: PERMISSION_OPTION_REJECT_ONCE,
-      });
-      // another server's pi__ tool fails closed too (ADR-0019)
-      expect(decisions[2]).toEqual({
-        outcome: 'selected',
-        optionId: PERMISSION_OPTION_REJECT_ONCE,
-      });
-      expect(h.anomalies).toHaveLength(2);
-      expect(h.anomalies[0]).not.toMatch(/effect-sub-evil|file_system/);
-      expect(h.anomalies[1]).not.toMatch(/effect-sub-other-server|mcp_evil/);
+      // builtin, foreign server, missing _meta and location-less read: all fail closed
+      expect(decisions.slice(1)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+      expect(h.anomalies).toHaveLength(4);
+      // constant text (ADR-0013): no ids, no tool names, no arguments
+      for (const anomaly of h.anomalies) {
+        expect(anomaly).not.toMatch(/effect-sub|pi__|file_system|read_file|tmp/);
+      }
     } finally {
       await h.pool.dispose();
     }
