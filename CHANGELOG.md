@@ -14,6 +14,18 @@ Semantic Versioning.
   (ADR-0032).
 - `/mistral-bridge.doctor` shows where the model list came from (stored
   snapshot or live discovery), its age and the `vibe-acp` version.
+- A keep-alive indicator for silent first-action tool phases (ADR-0031): when
+  a heartbeat beat is due while a Vibe tool call is active and no text or
+  thinking block is open, the bridge opens a thinking block and emits one
+  visible line, so such turns survive downstream first-token inactivity
+  windows too and the user sees the wait. The synthetic block is not the
+  model's own thinking and is filtered from history rendering. The 0.4.0
+  limitation ("a tool phase that starts before any block is open gets no
+  heartbeat") is gone.
+- With `debug` on, every heartbeat beat and the keep-alive indicator are
+  recorded as content-free `ev: "heartbeat"` entries (kind `indicator` /
+  `beat`, ACP session id) in the bridge debug log; the indicator wording is
+  never logged.
 
 ### Changed
 
@@ -31,6 +43,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- The `(N occurrences)` suffix stays inside the error-notification length
+  limit: a message near the limit is trimmed so the running per-category
+  total survives; the JSONL record keeps the raw message (issue #84).
+- The stream heartbeat measures silence from the last Pi stream event, not
+  from the last ACP event: Vibe's periodic `usage_update` ticks arrive as
+  ACP events that map to no Pi event, so they silently re-armed the beat
+  window and postponed beats past long silent tool phases (issue #85).
 - Provider mode no longer rejects the Pi tool calls of a Vibe subagent
   (issue #91): `vibe-acp` 3.2.3 sends `session/request_permission` for
   subagent tool calls with the tool call ONLY inside the request, so the

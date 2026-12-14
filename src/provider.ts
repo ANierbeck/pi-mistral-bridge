@@ -1279,7 +1279,7 @@ export class MistralProvider {
           continue; // re-evaluate against the new stream
         }
         if (outcome === null) {
-          lastBeatAt = Date.now(); // a skipped beat (no open block) must not spin
+          lastBeatAt = Date.now(); // a beat dropped by the emit-time re-check must not spin
           this.emitHeartbeat(live);
           continue; // the pending next() stays pending: no event is lost
         }

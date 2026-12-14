@@ -43,7 +43,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0027](0027-tool-set-change-warning.md) | A mid-session change of the Pi tool set is recorded as a warning (issue #40) | Proposed | — |
 | [0028](0028-askvibe-always-is-a-pi-session-grant.md) | AskVibe: an explicit "Allow always" is a grant for the Pi session, never forwarded to Vibe | Proposed | — |
 | [0029](0029-follow-pis-agent-directory.md) | The bridge follows Pi's agent directory (`PI_CODING_AGENT_DIR`) | Proposed | — |
-| [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Accepted | — |
+| [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Accepted | Partially amended by [0031](0031-synthetic-thinking-block-first-action-wait.md) (a due beat with no open block now opens a synthetic thinking block with one visible indicator line) |
 | [0031](0031-synthetic-thinking-block-first-action-wait.md) | Synthetic thinking block when a silent tool phase precedes all content (extends ADR-0030) | Accepted | — |
 | [0032](0032-persisted-model-catalog-cache.md) | Persisted model catalog through Pi's own model store (fast startup) | Accepted | Revisits [0008](0008-implementation-deviations.md) §5 (in-memory catalog only); completes the cache mechanism of [0005](0005-models-and-auth-come-from-vibe.md) that was never implemented |
 

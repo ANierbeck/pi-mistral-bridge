@@ -2,7 +2,10 @@
 
 ## Status
 
-In progress (2026-12-14). Companion ADR:
+Done (2026-12-14; implementation, review fixes and docs complete on the
+release branch `feat/persisted-model-catalog`). Still pending before the
+0.5.0 release: the owner-approved integration run against the real
+`vibe-acp` (one discovery, no prompt). Companion ADR:
 [ADR-0032](../adr/0032-persisted-model-catalog-cache.md) (Accepted 2026-12-14).
 Target release: **0.5.0** (minor: new startup behaviour, new config key, raised
 Pi peer range). Not part of 0.4.1, which is bugfixes only.

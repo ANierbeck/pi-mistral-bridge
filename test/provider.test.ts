@@ -2514,6 +2514,47 @@ describe('MistralProvider: heartbeat debug events (ADR-0031)', () => {
   });
 });
 
+// The gate's eligibility snapshot can lose a race against the watched tool
+// call's terminal update, so emitHeartbeat re-checks at emit time; this pins
+// that re-check directly (it also guards the indicator line, ADR-0031).
+describe('MistralProvider: emit-time heartbeat eligibility re-check', () => {
+  it('drops a beat whose tool phase already ended - no event, no indicator (cast)', async () => {
+    const provider = new MistralProvider({
+      config: { ...CONFIG, heartbeatIntervalMs: 40 },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: makeFakeSpawn({}).spawnChild,
+      onAnomaly: () => {},
+    });
+    try {
+      let emitted = 0;
+      (
+        provider as unknown as {
+          emit(live: unknown, event: unknown): void;
+        }
+      ).emit = () => {
+        emitted += 1;
+      };
+      const internals = provider as unknown as { emitHeartbeat(live: unknown): void };
+      // an open text block would normally receive the empty-delta beat; the
+      // session state is what the re-check must trust over the snapshot
+      const live = {
+        current: {
+          ended: false,
+          openText: 0,
+          openThinking: null,
+          message: { role: 'assistant', content: [] },
+        },
+        session: { hasActiveToolCalls: () => false },
+      };
+      internals.emitHeartbeat(live);
+      expect(emitted).toBe(0);
+    } finally {
+      await provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: late events while parked (ADR-0002)', () => {
   it('events arriving while the turn is parked never mutate the delivered message and are replayed into the continuation stream', async () => {
     const h = makeProvider({

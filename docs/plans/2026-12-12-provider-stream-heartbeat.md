@@ -47,6 +47,9 @@ stream event so downstream inactivity detectors see liveness.
    is enough. When no block is open (e.g. a builtin call before any
    output), no heartbeat is possible without polluting the message — the
    gate skips (documented limitation; covered by B's larger window).
+   Superseded by ADR-0031 (2026-12-13): a due beat with no open block now
+   opens a synthetic thinking block with one visible keep-alive line - the
+   limitation is gone.
 4. No heartbeat after the stream parked on a bridge batch (turn ended):
    the Pi side has no open stream then, and `session/prompt` events are
    parked for replay anyway. Attaching the next stream is not an ACP event,

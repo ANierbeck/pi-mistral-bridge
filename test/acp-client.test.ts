@@ -888,7 +888,7 @@ describe('request_permission bridge (ADR-0006)', () => {
     // Vibe 3.2.3 sends subagent tool calls (its agent builtin, outside the
     // env gate - ADR-0011 Consequences) with the tool call ONLY inside the
     // request, carrying _meta.tool_name exactly like a tool_call update
-    // (wire evidence: docs/research/2026-12-15-subagent-permission-requests.md):
+    // (wire evidence: docs/research/2026-12-14-subagent-permission-requests.md):
     // no preceding tool_call session update exists to map the id.
     const script: PromptScript = async (params, agent, fake) => {
       const sessionId = params.sessionId;
