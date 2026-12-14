@@ -41,11 +41,15 @@ first turn.
    doctor from the last live `initialize`, not stored.
 4. **Learned context window:** persist it. Checked: Vibe reports no capability
    data, the fallback is 128 000, the logs show 200 000 and 400 000; the spike
-   (rows D and E of the research note) persists the value through a cache-phase
+   (rows D–F of the research note) persists the value through a cache-phase
    refresh and restores it in a fresh process.
 5. **Pi's own store:** use it (it has a documented public interface). No
    bridge-owned file.
-6. **Minimum Pi version:** raise the `@earendil-works/pi-coding-agent` peer
+6. **No stored Pi context:** a learned context window is persisted by calling
+   `pi.registerProvider` again with the unchanged configuration; Pi then runs
+   the cache-phase refresh itself. The bridge keeps no `ctx` (owner direction
+   2026-12-14: holding it would be poor design). Verified in the spike, row F.
+7. **Minimum Pi version:** raise the `@earendil-works/pi-coding-agent` peer
    range from `"*"` to `">=1.10.0"` in 0.5.0 (ADR-0032 rule 11). No fallback
    path for older Pi versions.
 
@@ -54,7 +58,7 @@ first turn.
 | File | Change |
 |------|--------|
 | `src/models.ts` | Map stored Pi models to the bridge's `ProviderModelConfig` and back (`api`, `provider`, `baseUrl` supplied from the bridge constants); `ModelCatalog` gets `applyStored(models)` (source `cache`), `ensureLive()` (shared in-flight discovery, awaited by the provider), `lastLiveAt`, and persists when the list changed. The alias map is filled from live discovery only. |
-| `src/index.ts` | One `registerProvider` with `refreshModels` and no static `models`. Cache phase: `stored` present → return it, no spawn; absent → one bounded discovery (`startupDiscoveryTimeoutMs`) as today, then persist. Network phase: discovery, `context.publish({ persist })`, return the live list. Remove the factory's blocking `startupReady` for the cached case. `session_start`: capture `ctx`, start the refresh timer, wire `ctx.modelRegistry.refresh({ providers, allowNetwork: false })` for publications that need a callback run (learned context window, timer refresh). |
+| `src/index.ts` | One `registerProvider` with `refreshModels` and no static `models`. Cache phase: `stored` present → return it, no spawn; absent → one bounded discovery (`startupDiscoveryTimeoutMs`) as today, then persist. Network phase: discovery, `context.publish({ persist })`, return the live list. Remove the factory's blocking `startupReady` for the cached case. `session_start`: start the refresh timer (no context object is stored). A learned context window or a timer refresh that changed the list is persisted by re-registering the provider with the unchanged config, which makes Pi run its cache-phase refresh. |
 | `src/provider.ts` | Before routing a turn, await `ensureLive()` when no live alias map exists; unknown API id after live discovery → turn fails with the `/mistral-bridge.models refresh` hint. |
 | `src/config.ts` | `modelCache` (default `true`) with validation; `false` ignores `stored`, persists nothing. |
 | `src/commands.ts` | Doctor: list source (`cache`/`live`), age of the last live discovery, Vibe version from the last live `initialize`. |
@@ -82,7 +86,7 @@ the existing fake agent (AGENTS.md §4: no network, no real `vibe-acp`).
    the live alias. (red: aliases would otherwise come from the store)
 5. A model missing from the live discovery fails its turn with the hint.
 6. Learned context window: `usage_update.size` changes the in-memory list, a
-   cache-phase refresh persists it, a fresh runtime shows the learned value.
+   re-registration makes Pi's cache-phase refresh persist it, a fresh runtime shows the learned value.
 7. Failed or empty discovery never overwrites the snapshot.
 8. `modelCache: false`: `stored` ignored, nothing persisted.
 9. Pin the Pi contract: the cache phase completes before the initial model is
@@ -102,12 +106,7 @@ process: it needs the owner's explicit approval naming the run (AGENTS.md §4).
 
 ## Open decisions
 
-1. **Where `ctx` for the refresh request comes from.** `session_start` gives a
-   context; a refresh requested later through a stale context can fail after a
-   session replacement. Recommendation: capture it per `session_start`, drop it
-   on `session_shutdown`, and treat a failed request as non-fatal (the list is
-   persisted at the next refresh).
-2. **First-run timeout.** With no snapshot the blocking path bounded by
+1. **First-run timeout.** With no snapshot the blocking path bounded by
    `startupDiscoveryTimeoutMs` stays. Recommendation: keep it as is.
 
 ## Verified against

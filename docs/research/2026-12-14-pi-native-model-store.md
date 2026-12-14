@@ -73,6 +73,8 @@ refreshOnCreate: false })`, then `registerProvider` and `refresh`:
 | C: store plus changed live list | cache phase shows the old list (15 ms), network phase replaces it with `model-y:200000` |
 | D: runtime observation | a cache-phase refresh requested through `refresh({ providers, allowNetwork: false })` persisted a changed context window (`publish -> true` in the cache phase) |
 | E: fresh runtime after D | cache phase restores `model-y:123456`, the learned value |
+| F: re-registration, no context object | calling `registerProvider` again with the same config started Pi's own cache-phase refresh; the callback persisted the learned window (`model-y:777777`), and a fresh runtime restored it (row G of the output) |
+| provider of the models | all models carry the provider name they were registered under (`spike-prov`); nothing appeared under `mistral` |
 | extra field | an unknown field on a persisted model survived the round trip when written and was dropped when the next write omitted it. The bridge does not rely on it. |
 
 The `ms` figures include Pi's own work in a test process; they are not a

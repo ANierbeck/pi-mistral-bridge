@@ -95,11 +95,14 @@ Option 3, with these rules.
    `/mistral-bridge.models refresh`. The wait is bounded by the discovery
    timeout.
 7. **Runtime observations.** The context window learned from `usage_update.size`
-   becomes part of the stored models: when it changes, the bridge requests a
-   cache-phase refresh through the documented
-   `ctx.modelRegistry.refresh({ providers, allowNetwork: false })`, and the
-   callback persists the current in-memory list. A fresh Pi start then shows the
-   real window from frame 1 instead of the 128 000 fallback.
+   becomes part of the stored models. When it changes, the bridge calls
+   `pi.registerProvider` again with its unchanged configuration (documented as
+   taking effect immediately after load). Pi then runs a cache-phase refresh on
+   its own, and the callback persists the current in-memory list. The bridge
+   keeps no Pi context object: the only handle it uses is the `pi` object it
+   received in the factory. A fresh Pi start then shows the real window from
+   frame 1 instead of the 128 000 fallback. That a re-registration starts a
+   refresh is observed in Pi's code, not documented; a test pins it.
 8. **Staleness.** A stored list is replaced as soon as a discovery succeeds, at
    the latest by the network phase of the next interactive start or by the
    background refresh (`modelRefreshIntervalMs`, started at `session_start`,

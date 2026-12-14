@@ -100,6 +100,22 @@ await run('C third run (store + changed live list)', [{ id: 'model-y', ctx: 2000
   await rt.refresh({ providers: [PROVIDER], allowNetwork: false });
   log.push(`[D learned] in memory: ${JSON.stringify(rt.getModels(PROVIDER).map((m) => m.id + ':' + m.contextWindow))}`);
 }
+// F: variant B, no ctx: re-registering the provider triggers Pi's own cache-phase refresh,
+// whose callback persists the learned in-memory list
+{
+  const rt = await ModelRuntime.create(opts as any);
+  const cfg = makeConfig([{ id: 'model-y', ctx: 200000 }]);
+  rt.registerProvider(PROVIDER, cfg as any);
+  await rt.refresh({ allowNetwork: false });
+  pendingLearned = [{ id: 'model-y', ctx: 777777 }];
+  rt.registerProvider(PROVIDER, cfg as any); // no ctx, no modelRegistry.refresh
+  await new Promise((r) => setTimeout(r, 300)); // Pi starts the refresh in the background
+  const models = rt.getModels(PROVIDER);
+  log.push(`[F re-register] in memory: ${JSON.stringify(models.map((m) => m.id + ':' + m.contextWindow))}`);
+  log.push(`[F re-register] provider field of models: ${JSON.stringify([...new Set(models.map((m) => m.provider))])}`);
+  log.push(`[F re-register] registered under other providers too? mistral models: ${rt.getModels('mistral').filter((m) => m.id === 'model-y').length}`);
+}
+await run('G fresh process after F', [{ id: 'model-y', ctx: 200000 }], false);
 await run('E fresh process after D', [{ id: 'model-y', ctx: 200000 }], false);
 
 const store = JSON.parse((await import('node:fs')).readFileSync(opts.modelsStorePath, 'utf8'));
