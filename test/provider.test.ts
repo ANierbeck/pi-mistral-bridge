@@ -2443,6 +2443,76 @@ describe('MistralProvider: session_scope debug event', () => {
   });
 });
 
+describe('MistralProvider: heartbeat debug events (ADR-0031)', () => {
+  it('records the keep-alive indicator and every beat in the bridge debug log, content-free', async () => {
+    const fake = makeFakeSpawn({
+      promptScript: async (params, agent) => {
+        const sessionId = params.sessionId;
+        // first action of the turn: no open block, so the indicator opens
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'wait-1',
+          title: 'self.wait',
+          status: 'in_progress',
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'self.wait' },
+        });
+        await sleep(190); // indicator at ~40 ms, then empty beats
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'wait-1',
+          status: 'completed',
+        });
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'done' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-provider-heartbeat-log-'));
+    const provider = new MistralProvider({
+      config: { ...CONFIG, debug: true, heartbeatIntervalMs: 40 },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: () => {},
+      logDir,
+      createBridge: async (options: CreateMcpBridgeOptions) => {
+        const bridge = await createMcpBridge({ batchWindowMs: 30, ...options });
+        bridges.push(bridge);
+        return bridge;
+      },
+    });
+    try {
+      await collectStream(
+        provider.streamSimple(MODEL, contextOf([user('SECRET-PROMPT-TEXT')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      const text = readFileSync(join(logDir, `mcp-bridge-${process.pid}.jsonl`), 'utf8');
+      const entries = text
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const heartbeats = entries.filter((entry) => entry.ev === 'heartbeat');
+      // the indicator exactly once, first; every later beat is a plain beat
+      expect(heartbeats[0]).toMatchObject({
+        ev: 'heartbeat',
+        kind: 'indicator',
+        acpSessionId: 'sess-1',
+      });
+      expect(heartbeats.filter((entry) => entry.kind === 'indicator')).toHaveLength(1);
+      expect(heartbeats.filter((entry) => entry.kind === 'beat').length).toBeGreaterThanOrEqual(1);
+      for (const entry of heartbeats) expect(typeof entry.t).toBe('string');
+      // content-free: neither the prompt nor the indicator wording is logged
+      expect(text).not.toContain('SECRET-PROMPT-TEXT');
+      expect(text).not.toContain('keeping the stream alive');
+    } finally {
+      await provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: late events while parked (ADR-0002)', () => {
   it('events arriving while the turn is parked never mutate the delivered message and are replayed into the continuation stream', async () => {
     const h = makeProvider({
