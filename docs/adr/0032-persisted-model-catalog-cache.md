@@ -2,11 +2,11 @@
 
 ## Status
 
-Proposed (2026-12-14, revised the same day: owner direction to use Pi's own
-mechanism instead of a bridge-owned file). Revisits ADR-0008 §5 (in-memory
-catalog, no cache file) and completes the cache that ADR-0005 described but the
-code never implemented. ADR-0005 and ADR-0008 stay unchanged (§12); the index
-records the relation. Research:
+Accepted (2026-12-14). Revisits ADR-0008 §5 (in-memory catalog, no cache file)
+and completes the cache that ADR-0005 described but the code never implemented.
+ADR-0005 and ADR-0008 stay unchanged (§12); the index records the relation.
+The owner directed the use of Pi's own mechanism instead of a bridge-owned file
+and answered the plan's open decisions on the same day. Research:
 [2026-12-14-pi-native-model-store](../research/2026-12-14-pi-native-model-store.md).
 Plan: [2026-12-14-persisted-model-catalog](../plans/2026-12-14-persisted-model-catalog.md).
 

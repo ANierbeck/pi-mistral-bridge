@@ -2,14 +2,13 @@
 
 ## Status
 
-Proposed (2026-12-14, revised the same day). Companion ADR:
-[ADR-0032](../adr/0032-persisted-model-catalog-cache.md) (Proposed).
+In progress (2026-12-14). Companion ADR:
+[ADR-0032](../adr/0032-persisted-model-catalog-cache.md) (Accepted 2026-12-14).
 Target release: **0.5.0** (minor: new startup behaviour, new config key, raised
 Pi peer range). Not part of 0.4.1, which is bugfixes only.
-Owner decisions 2026-12-14: fix issue #88 and release as 0.5.0; the five open
+Owner decisions 2026-12-14: fix issue #88 and release as 0.5.0; the open
 decisions were answered (section "Decisions taken"); use Pi's own store, no
-bridge-owned file. Implementation starts after the ADR is accepted
-(AGENTS.md §12, §17).
+bridge-owned file; the owner approved the ADR and the start of implementation.
 
 ## Problem
 
