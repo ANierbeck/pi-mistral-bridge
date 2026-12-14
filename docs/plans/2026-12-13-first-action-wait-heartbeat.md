@@ -2,8 +2,9 @@
 
 ## Status
 
-In progress (2026-12-13; owner approved the direction in chat the same day).
-Companion Proposed ADR: [ADR-0031](../adr/0031-synthetic-thinking-block-first-action-wait.md).
+Done (2026-12-14; implemented and merged via PRs #86 and #87, ADR-0031
+accepted by the owner 2026-12-14). Companion ADR:
+[ADR-0031](../adr/0031-synthetic-thinking-block-first-action-wait.md).
 
 ## Problem
 
@@ -33,7 +34,7 @@ in progress stays unmasked (ADR-0030 rules unchanged).
 
 ## Open decisions
 
-- Indicator wording (constant `WAIT_INDICATOR_TEXT` in `src/provider.ts`) —
+- Indicator wording (constant `WAIT_INDICATOR_TEXT` in `src/transcript.ts`) —
   trivial, changed in place if the owner wants different words.
 
 ## Verified against
@@ -55,4 +56,5 @@ in progress stays unmasked (ADR-0030 rules unchanged).
 - [x] Implementation in `emitHeartbeat` + `WAIT_INDICATOR_TEXT` constant.
 - [x] Review round 1 (Sourcery, 7 findings): eligibility re-check at emit time, synthetic block ended before model thinking, indicator filtered from history rendering (red-first tests for the last two), ADR sections and index row added; two findings justified on the PR.
 - [x] Gates: tsc, lint, format:check, vitest, coverage, build.
-- [ ] Commit, PR, reviews, merge.
+- [x] Commit, PR, reviews, merge (PR #86, commit 87d73cd; the debug-log
+      beats and indicator landed with PR #87, commit ce725e1).
