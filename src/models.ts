@@ -359,10 +359,13 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as const;
  */
 export function modelsFromStored(stored: readonly unknown[]): ChatModelConfig[] {
   const out: ChatModelConfig[] = [];
+  if (!Array.isArray(stored)) return []; // Pi owns the file: anything can be in it
+  const seen = new Set<string>();
   for (const entry of stored) {
     if (!isPlainObject(entry)) continue;
     const { id, name } = entry;
-    if (typeof id !== 'string' || id.length === 0) continue;
+    if (typeof id !== 'string' || id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
     const input = Array.isArray(entry.input)
       ? entry.input.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image')
       : [];

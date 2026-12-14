@@ -197,8 +197,9 @@ export interface RegisteredBridge {
 }
 
 /**
- * Bounded await of the first model discovery (startup race fix, see the
- * module doc): races `firstDiscovery` against `config.startupDiscoveryTimeoutMs`.
+ * Bounded await of the first model discovery: the cache-phase callback of a
+ * start WITHOUT a stored snapshot (ADR-0032) races `firstDiscovery` against
+ * `config.startupDiscoveryTimeoutMs`.
  * The discovery itself is NOT aborted on timeout — only the wait is bounded —
  * so the models still land via the background discovery/refresh. Never
  * rejects; the timeout path logs a quiet warning (not an error).
@@ -236,11 +237,12 @@ async function awaitFirstDiscovery(
 }
 
 /**
- * Wires the bridge provider into Pi: creates the {@link MistralProvider},
- * starts the model discovery, registers the provider once the list is known,
- * hooks `session_start` / `session_shutdown`, and returns the provider
- * together with {@link RegisteredBridge.startupReady} — the bounded await of
- * the first discovery that the async extension factory waits on.
+ * Wires the bridge provider into Pi: creates the {@link MistralProvider} and
+ * the {@link ModelCatalog}, registers the provider ONCE with its
+ * `refreshModels` callback and no static model list (ADR-0032), hooks
+ * `session_start` / `session_shutdown` (the background refresh starts with
+ * the session, ADR-0032 rule 8), and returns the provider. The factory
+ * resolves at once — the list is served through the callback.
  */
 function registerProviderWithStartup(
   pi: ExtensionAPI,
@@ -347,7 +349,6 @@ function registerProviderWithStartup(
   });
   catalogRef.current = catalog;
   provider.onDispose(() => catalog.dispose());
-  catalog.startRefresh();
 
   // The first discovery of a start WITHOUT a snapshot (ADR-0005): one run,
   // shared by every cache-phase callback, whose wait is bounded by
@@ -425,6 +426,9 @@ function registerProviderWithStartup(
 
   pi.on('session_start', (_event, ctx) => {
     errors.setUi(uiOf(ctx));
+    // ADR-0032 rule 8: the background refresh belongs to the Pi session,
+    // not to the factory — no timer runs before the first session starts.
+    catalog.startRefresh();
     void provider.openSession();
   });
   pi.on('session_shutdown', () => {

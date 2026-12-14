@@ -4672,3 +4672,56 @@ describe('MistralProvider.streamSimple: stream heartbeat during silent Vibe tool
     }
   });
 });
+
+describe('MistralProvider.streamSimple: the awaitLiveModels gate (ADR-0032)', () => {
+  it('a rejecting gate fails the turn before it starts, without spawning vibe-acp', async () => {
+    const fake = makeFakeSpawn();
+    const provider = new MistralProvider({
+      config: CONFIG,
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: () => {},
+      logDir: LOG_DIR,
+      awaitLiveModels: () => Promise.reject(new Error('vibe-acp discovery exploded')),
+    });
+    try {
+      const collected = await collectStream(provider.streamSimple(MODEL, contextOf([user('hi')])));
+      expect(collected.message.stopReason).toBe('error');
+      expect(collected.message.errorMessage).toContain(
+        'model discovery failed before the first turn'
+      );
+      expect(collected.message.errorMessage).toContain('vibe-acp discovery exploded');
+      expect(fake.spawns).toHaveLength(0); // no session state was ever created
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it('an abort while the gate is pending ends the stream as aborted before the turn started', async () => {
+    const fake = makeFakeSpawn();
+    const controller = new AbortController();
+    const provider = new MistralProvider({
+      config: CONFIG,
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: fake.spawnChild,
+      onAnomaly: () => {},
+      logDir: LOG_DIR,
+      // a discovery that never settles
+      awaitLiveModels: () => new Promise<void>(() => {}),
+    });
+    try {
+      const stream = provider.streamSimple(MODEL, contextOf([user('hi')]), {
+        signal: controller.signal,
+      });
+      const collectedP = collectStream(stream);
+      controller.abort();
+      const collected = await collectedP;
+      expect(collected.message.stopReason).toBe('aborted');
+      expect(collected.message.errorMessage).toContain('aborted before the turn started');
+    } finally {
+      await provider.dispose();
+    }
+  });
+});

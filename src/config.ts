@@ -68,12 +68,11 @@ export const DEFAULT_ABORT_WATCHDOG_MS = 5_000;
  */
 export const DEFAULT_DISCOVERY_TIMEOUT_MS = 30_000;
 /**
- * Startup race fix: Pi awaits an async extension factory before session_start
- * and before queued registerProvider calls are flushed (pi-coding-agent
- * docs/extensions.md, "Async factory functions"), so the factory awaits the
- * FIRST model discovery with this bound. On timeout a quiet warning is
- * logged and startup continues; the discovery itself is NOT aborted (it is
- * still bounded by `discoveryTimeoutMs`) and keeps running in the background.
+ * ADR-0032: bounds the cache-phase wait of the FIRST model discovery — the
+ * one a start without a stored snapshot runs inside Pi's own model setup. On
+ * timeout a quiet warning is logged and startup continues; the discovery
+ * itself is NOT aborted (it is still bounded by `discoveryTimeoutMs`) and
+ * keeps running in the background. A cached start never waits (rule 3).
  */
 export const DEFAULT_STARTUP_DISCOVERY_TIMEOUT_MS = 10_000;
 /**

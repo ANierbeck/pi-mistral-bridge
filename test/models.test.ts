@@ -547,6 +547,17 @@ interface FakePi {
   handlers: Map<string, (event: any, ctx: any) => unknown>;
 }
 
+/** Fires the captured session_start handler the way Pi does (ADR-0032 rule 8). */
+async function fireSessionStart(handlers: FakePi['handlers']): Promise<void> {
+  await handlers.get('session_start')!(
+    { type: 'session_start' },
+    {
+      hasUI: true,
+      ui: { notify: () => {} },
+    }
+  );
+}
+
 function makeFakePi(): FakePi {
   const registrations: FakePi['registrations'] = [];
   const handlers: FakePi['handlers'] = new Map();
@@ -586,11 +597,46 @@ function ctxOf(text: string): TranscriptContext {
 }
 
 describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
+  it('the background refresh starts at session_start, not in the factory (ADR-0032 rule 8)', async () => {
+    const fake = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
+    });
+    const { pi, registrations, handlers } = makeFakePi();
+    const provider = registerMistralProvider(
+      pi,
+      { ...CONFIG, modelRefreshIntervalMs: 25 },
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: () => {},
+      }
+    );
+    try {
+      expect((await refreshOf(registrations)).map((m: any) => m.id)).toEqual(['api-id-one']);
+      fake.behavior.modelOptions = [
+        { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
+        { value: 'alias-two', name: 'Model Two', description: 'api-id-two' },
+      ];
+      await sleep(90); // several intervals pass with no Pi session running
+      expect(registrations).toHaveLength(1); // no timer before session_start
+
+      await fireSessionStart(handlers);
+      await waitFor(
+        () => registrations.length === 2,
+        'refresh re-registration after session_start'
+      );
+      expect(registrations[1].config).toBe(registrations[0].config);
+    } finally {
+      await provider.dispose();
+    }
+  });
+
   it('background refresh re-registers the provider with the FULL new list (registerProvider REPLACES, AGENTS.md §6) and updates the alias map', async () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, modelRefreshIntervalMs: 25 },
@@ -606,6 +652,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
       // Pi's cache phase delivers the first list through the refreshModels callback
       expect((await refreshOf(registrations)).map((m: any) => m.id)).toEqual(['api-id-one']);
       expect(registrations).toHaveLength(1); // no re-registration for the first list
+      await fireSessionStart(handlers); // the background refresh starts with the session
 
       fake.behavior.modelOptions = [
         { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
@@ -631,7 +678,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const anomalies: string[] = [];
     const provider = registerMistralProvider(
       pi,
@@ -647,6 +694,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     try {
       await refreshOf(registrations); // the first list, delivered by Pi's cache phase
       expect(registrations).toHaveLength(1);
+      await fireSessionStart(handlers); // the background refresh starts with the session
       fake.behavior.failInitialize = true; // every refresh spawn now fails
       await sleep(120); // several refresh intervals pass
       expect(registrations).toHaveLength(1); // old list kept, nothing re-registered
@@ -706,7 +754,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     const fake = makeFakeSpawn({
       modelOptions: [{ value: 'alias-one', name: 'Model One', description: 'api-id-one' }],
     });
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, handlers } = makeFakePi();
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, modelRefreshIntervalMs: 20 },
@@ -719,6 +767,7 @@ describe('T7 wiring through registerMistralProvider (src/index.ts)', () => {
     );
     try {
       await waitFor(() => registrations.length === 1, 'initial registration');
+      await fireSessionStart(handlers); // the background refresh starts with the session
       fake.behavior.modelOptions = [
         { value: 'alias-one', name: 'Model One', description: 'api-id-one' },
         { value: 'alias-two', name: 'Model Two', description: 'api-id-two' },
@@ -897,6 +946,16 @@ describe('persisted catalog mapping and bookkeeping (ADR-0032)', () => {
         contextWindow: FALLBACK_CONTEXT_WINDOW,
         maxTokens: FALLBACK_MAX_TOKENS,
       },
+    ]);
+  });
+
+  it('modelsFromStored survives a non-array store value and keeps the first entry per id', () => {
+    // Pi owns the file: a hand-edit can leave anything there
+    expect(modelsFromStored({} as never)).toEqual([]);
+    expect(modelsFromStored('nonsense' as never)).toEqual([]);
+    expect(modelsFromStored([chat('dup', 1), chat('dup', 2), chat('other', 3)])).toEqual([
+      expect.objectContaining({ id: 'dup', contextWindow: 1 }),
+      expect.objectContaining({ id: 'other' }),
     ]);
   });
 

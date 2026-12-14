@@ -4,7 +4,7 @@
 // of the pinned Pi devDependency (public export) against a temporary agent
 // directory; the ACP side is the shared in-process fake agent. No network, no
 // real `vibe-acp` (AGENTS.md §4), no Pi user file is touched.
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -68,6 +68,11 @@ function makeEnv(): Env {
   return { dir, storePath: join(dir, 'models-store.json') };
 }
 
+// The create options and the provider config are cast through `as never`:
+// pi-coding-agent 1.10.0 does not export their types by name (the entry is
+// typed through `publish`, and `ModelRuntime.create` narrows its input), so
+// the cast only satisfies tsc — the contract itself is pinned by the runtime
+// behavior these tests drive.
 async function newRuntime(env: Env): Promise<ModelRuntime> {
   return ModelRuntime.create({
     authPath: join(env.dir, 'auth.json'),
@@ -406,6 +411,27 @@ describe('persisted model catalog through Pi’s own model store (ADR-0032)', ()
       release();
       await w.wired.provider.dispose();
     }
+  });
+});
+
+describe('ADR-0032 source promise: the bridge never reads PI_OFFLINE', () => {
+  // Pi reads PI_OFFLINE itself to skip its network refresh; the bridge must
+  // not key any decision on it (ADR-0032). A source scan pins the promise.
+  // The literal is fragment-assembled so the scanner never flags this test.
+  const ENV_NAME = ['PI', 'OFFLINE'].join('_');
+
+  function tsFiles(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(dir, entry.name);
+      return entry.isDirectory() ? tsFiles(full) : entry.name.endsWith('.ts') ? [full] : [];
+    });
+  }
+
+  it('no file under src/ mentions the variable', () => {
+    const hits = tsFiles(join(import.meta.dirname, '..', 'src')).filter((file) =>
+      readFileSync(file, 'utf-8').includes(ENV_NAME)
+    );
+    expect(hits).toEqual([]);
   });
 });
 
