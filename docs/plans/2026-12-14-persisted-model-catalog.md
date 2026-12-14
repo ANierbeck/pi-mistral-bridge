@@ -45,6 +45,9 @@ first turn.
    refresh and restores it in a fresh process.
 5. **Pi's own store:** use it (it has a documented public interface). No
    bridge-owned file.
+6. **Minimum Pi version:** raise the `@earendil-works/pi-coding-agent` peer
+   range from `"*"` to `">=1.10.0"` in 0.5.0 (ADR-0032 rule 11). No fallback
+   path for older Pi versions.
 
 ### Changes by file
 
@@ -99,15 +102,12 @@ process: it needs the owner's explicit approval naming the run (AGENTS.md §4).
 
 ## Open decisions
 
-1. **Minimum Pi version.** ADR-0032 rule 11 raises the peer range to
-   `>=1.10.0`. Recommendation: yes, in 0.5.0. The alternative (keep `"*"` and
-   fall back to static registration on older Pi) doubles the code paths.
-2. **Where `ctx` for the refresh request comes from.** `session_start` gives a
+1. **Where `ctx` for the refresh request comes from.** `session_start` gives a
    context; a refresh requested later through a stale context can fail after a
    session replacement. Recommendation: capture it per `session_start`, drop it
    on `session_shutdown`, and treat a failed request as non-fatal (the list is
    persisted at the next refresh).
-3. **First-run timeout.** With no snapshot the blocking path bounded by
+2. **First-run timeout.** With no snapshot the blocking path bounded by
    `startupDiscoveryTimeoutMs` stays. Recommendation: keep it as is.
 
 ## Verified against
