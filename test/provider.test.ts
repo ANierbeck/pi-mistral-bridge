@@ -2555,6 +2555,79 @@ describe('MistralProvider: emit-time heartbeat eligibility re-check', () => {
   });
 });
 
+// While the gate is suspended in a yield (the consumer handles an event) no
+// wake promise is armed, so a re-attach wake arrived at a moment it could not
+// reach - the gate kept its expired beat window. The wake is now latched and
+// consumed at the next loop top (release review finding, 2026-12-14).
+describe('MistralProvider: heartbeat gate wake latch', () => {
+  it('honors a wake requested while the gate is suspended in a yield: the beat window restarts, no stale beat fires', async () => {
+    const provider = new MistralProvider({
+      config: { ...CONFIG, heartbeatIntervalMs: 40 },
+      cwd: CWD,
+      aliasByApiId: ALIAS_BY_API_ID,
+      spawnChild: makeFakeSpawn({}).spawnChild,
+      onAnomaly: () => {},
+    });
+    try {
+      type FakeLive = {
+        current: {
+          ended: boolean;
+          openText: number | null;
+          openThinking: number | null;
+          openThinkingSynthetic: boolean;
+          message: { role: string; content: unknown[] };
+          stream: unknown[];
+        };
+        session: { hasActiveToolCalls(): boolean };
+        lastEmitAt?: number | undefined;
+        wakeHeartbeatGate?: (() => void) | undefined;
+        wakeRequested?: boolean | undefined;
+        prompt: AsyncIterable<unknown>;
+      };
+      // holder object: a closure-assigned variable is narrowed to never by tsc
+      const resolver: { pending?: (r: IteratorResult<unknown>) => void } = {};
+      const live: FakeLive = {
+        current: {
+          ended: false,
+          openText: 0,
+          openThinking: null,
+          openThinkingSynthetic: false,
+          message: { role: 'assistant', content: [{ type: 'text', text: '' }] },
+          stream: [],
+        },
+        session: { hasActiveToolCalls: () => true },
+        prompt: {
+          [Symbol.asyncIterator]: () => ({
+            next: () =>
+              new Promise<IteratorResult<unknown>>((resolve) => {
+                resolver.pending = resolve;
+              }),
+          }),
+        },
+      };
+      const internals = provider as unknown as {
+        heartbeatGate(l: unknown): AsyncGenerator<unknown>;
+      };
+      const gate = internals.heartbeatGate(live);
+      const first = gate.next();
+      resolver.pending?.({ done: false, value: { kind: 'event-1' } });
+      // the gate is now suspended in the yield: no wake promise is armed
+      expect((await first).value).toEqual({ kind: 'event-1' });
+      // the re-attach wake arrives in that window (latched request)
+      live.wakeRequested = true;
+      live.wakeHeartbeatGate?.();
+      await sleep(50); // the pre-wake beat window (40 ms) has fully expired
+      const second = gate.next(); // the gate resumes: the wake must be honored
+      await sleep(20); // less than one fresh interval
+      expect(live.current.stream).toEqual([]); // no beat from the expired window
+      resolver.pending?.({ done: true, value: undefined });
+      expect((await second).done).toBe(true);
+    } finally {
+      await provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: late events while parked (ADR-0002)', () => {
   it('events arriving while the turn is parked never mutate the delivered message and are replayed into the continuation stream', async () => {
     const h = makeProvider({
