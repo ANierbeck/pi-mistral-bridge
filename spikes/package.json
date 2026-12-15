@@ -5,10 +5,10 @@
   "type": "module",
   "description": "Throw-away research scripts (not shipped, not covered, not imported by src/).",
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.13.2",
+    "@agentclientprotocol/sdk": "^2.15.0",
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "devDependencies": {
-    "tsx": "^4.20.0"
+    "tsx": "^4.23.16"
   }
 }
