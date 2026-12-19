@@ -50,6 +50,19 @@ changing behaviour.
   in the shipped defaults).
 - Before a release is proposed, include the current `npm audit` summary and
   the `vibe-acp` version the release was verified against (§10).
+- **Black-box check.** Unit tests run against in-process fakes (§4), so they
+  share the author's assumptions. Every release proposal therefore names one
+  owner-approved integration run against the real `vibe-acp` with its budget
+  (max prompts, which model, §13), or the owner's explicit waiver for that
+  release. A waiver is recorded in the release report and is not inherited by
+  the next release.
+- **Mutation spot-check.** Before a release is proposed, the driving tests of
+  the release's behaviour changes (at least those in §15 areas) are checked
+  with hand mutations in a throwaway worktree, by someone other than the
+  author of those tests (a `worker` or `reviewer` subagent, §13). Each
+  mutation must turn exactly its own test red and no other. The release report
+  names the mutations and the red evidence. A gap found is reported to the
+  owner; it does not block the release by itself.
 
 ## 2. Single source of truth for rules
 
