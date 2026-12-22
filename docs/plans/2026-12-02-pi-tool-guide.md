@@ -3,7 +3,8 @@
 ## Status
 
 Done (2026-12-02). Checked against Vibe 3.2.0 and Pi 1.7.0. Decision in
-ADR-0023 (Proposed). Evidence in
+ADR-0023 (Accepted 2026-12-22). Implementation issue #102 remains open for the
+per-session MCP server name. Evidence in
 `docs/research/2026-12-02-pi-tool-path-on-vibe-3-2.md`.
 
 ## Problem

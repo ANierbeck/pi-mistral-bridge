@@ -1,6 +1,7 @@
 # Provider-Mode Tool-UX: Implementation Plan
 
-**Status:** approved (owner, 2026-12-12; design presented same day)
+**Status:** done via PR #77 on 2026-12-12 (owner, 2026-12-12; design
+presented same day)
 **Problem:** in provider mode the model sees Vibe's own builtin definitions and burns turns calling `bash`/`edit`/`process.*` (denied, `tool_denied` / "denied by approval policy"), and every rejected non-Pi permission request surfaces as an identical "Error:" notification.
 **Solution:** L1 rework `PROVIDER_TOOL_GUIDANCE` into an imperative mapping (which Vibe-native names fail, which `pi__` tools to use); L2 extend the dampened anomaly notification with a running per-category count so the owner sees the storm size. No security-invariant changes (ADR-0006/0011/0013 hold).
 **Verified against:** vibe-acp 3.2.1 (installed) and v3.2.3 (GitHub source): `RUST_BUILTIN_TOOL_SOURCES` identical, no hide mechanism on the sanctioned surface (research note `docs/research/2026-12-12-vibe-builtin-tool-visibility.md`).

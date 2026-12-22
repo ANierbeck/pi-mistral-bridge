@@ -1,6 +1,7 @@
 # Report rate limits through Pi's `onResponse` stream option
 
-**Status:** done — 2026-11-27 (unreleased; owner chose "429 without retry-after").
+**Status:** done — 2026-11-27 (ships with 0.1.4; owner chose "429 without
+retry-after").
 
 ## Problem
 
