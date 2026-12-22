@@ -2,18 +2,21 @@
 
 ## Status
 
-proposed — 2026-12-07. Waiting for the owner's approval of the solution and
-the open decisions. Independent of
-`docs/plans/2026-12-07-provider-usage-per-step.md` (the compaction loop);
-either plan can land first.
+in progress — 2026-12-07; updated 2026-12-22. Guidance step 1 and Vibe
+research step 4 are done (PRs #44/#47/#77 and
+`docs/research/2026-12-12-vibe-builtin-tool-visibility.md`);
+README/temp-directory work and the two npm rejection explanations remain open.
+Independent of `docs/plans/2026-12-07-provider-usage-per-step.md` (the
+compaction loop); either plan can land first.
 
 Update 2026-12-07 (research addendum in
 `docs/research/2026-12-07-provider-compaction-loop-and-read-rejections.md`):
 vibe-acp 3.2.1 does not change the builtin gate, and it does not stop the
 model from seeing denied builtins, as far as the source shows. The rejections
 are the bridge's own allowlist decision, so a Vibe upgrade cannot remove them.
-Steps 1 and 2 below stay the fix. Blocker for any upgrade: 3.2.1 refuses the
-`permission = "allow"` line under `[tools.task]` in the owner's Vibe config.
+Step 1 below stays the fix; step 2 was declined by the owner on 2026-12-22.
+Blocker for any upgrade: 3.2.1 refuses the `permission = "allow"` line under
+`[tools.task]` in the owner's Vibe config.
 
 Update 2026-12-07 (owner observation, confirmed in the logs): the main
 damage in this project is not `read_file` but the gated shell and write
@@ -64,12 +67,16 @@ but does not hide builtin definitions, `src/vibe-protocol.ts`).
    its own server prefix (ADR-0019). The sentence names tool
    categories, not the session's tool list, because Pi's tool names can
    differ per session. This is prompt text, inside ADR-0001/§14.
-2. **Allow Pi's git package directory by default.** Add `~/.pi/agent/git` to
-   the default read allowlist — the same trust class as the already allowed
-   `~/.pi/agent/npm` (packages the user installed into Pi). The fixed deny
-   list (ADR-0014/0015/0017) keeps precedence. This changes an ADR-0014
-   default, so it needs a new ADR (Proposed ADR-0022, "default read
-   allowlist includes Pi's git package directory", citing ADR-0014).
+2. **Allow Pi's git package directory by default.** **Declined (2026-12-22,
+   owner decision):** `~/.pi/agent/git` must NOT be added to the default read
+   allowlist; no new ADR shall be created for it. Number 0022 is already taken
+   by the accepted askVibe default-mode ADR; the declined proposal has no
+   number. Historical text: Add `~/.pi/agent/git` to the default read
+   allowlist — the same trust class as the already allowed `~/.pi/agent/npm`
+   (packages the user installed into Pi). The fixed deny list
+   (ADR-0014/0015/0017) keeps precedence. This changes an ADR-0014 default, so
+   it needs a new ADR (no number assigned, "default read allowlist includes
+   Pi's git package directory", citing ADR-0014).
 3. **No default for temp directories.** `/tmp` and `/var/folders` can hold
    other programs' data; users who want it set `providerAllowedReadPaths` in
    the global `mistral-bridge.json` (project config cannot, ADR-0020).
@@ -88,9 +95,11 @@ but does not hide builtin definitions, `src/vibe-protocol.ts`).
 
 ## Open decisions
 
-1. Approve adding `~/.pi/agent/git` to the default allowlist (step 2,
-   ADR-0022)? Recommendation: yes — same trust level as `npm`, and skills
-   are explicitly meant to be read.
+1. **Declined (2026-12-22, owner decision):** `~/.pi/agent/git` must NOT be
+   added to the default allowlist; no new ADR shall be created. Historical
+   text: Approve adding `~/.pi/agent/git` to the default allowlist (step 2,
+   a new ADR, number unassigned)? Recommendation: yes — same trust level as
+   `npm`, and skills are explicitly meant to be read.
 2. Wording of the preamble sentence: keep it generic ("allowlisted
    locations") or list the effective prefixes in the prompt? Recommendation:
    generic — listing paths would put owner-machine paths into every prompt.
@@ -117,23 +126,25 @@ but does not hide builtin definitions, `src/vibe-protocol.ts`).
 Execution per AGENTS.md §13/§17: implementer = builtin `worker` on
 `router/dynamic`, reviews = builtin `reviewer`; worktree
 `.worktrees/fix-provider-read-rejections`, branch
-`fix/provider-read-rejections`. Step 2 starts only after ADR-0022 is
-accepted.
+`fix/provider-read-rejections`. Step 2 was declined on 2026-12-22; no
+new ADR will be created.
 
-### Task 1 — preamble guidance (solution step 1)
+### Task 1 — preamble guidance (solution step 1) — **Done (PRs #44/#47/#77)**
 
 - Red test in `test/transcript.test.ts`: the rebuild prompt contains the
   `pi__read` fallback sentence (observed RED against `f5fd86f`), then the
   text change. Update snapshots only where the preamble is pinned, naming
   each.
 
-### Task 2 — ADR-0022 (Proposed) and default allowlist (solution step 2)
+### Task 2 — new ADR/allowlist (step 2) — **Declined 2026-12-22**
 
-- Controller writes ADR-0022 (Proposed) and the index line; owner accepts.
-- Red tests in `test/config.test.ts` (default contains `~/.pi/agent/git`)
+- ~~Controller writes a new ADR (Proposed; number unassigned) and the index
+  line; owner accepts.~~ Declined: no new ADR shall be created;
+  `~/.pi/agent/git` must NOT be added to the default allowlist.
+- ~~Red tests in `test/config.test.ts` (default contains `~/.pi/agent/git`)
   and `test/acp-client.test.ts` (a `read_file` permission request for a path
   under it is `allow_once`; `~/.pi/agent/git/../sessions/x` stays rejected),
-  then the change.
+  then the change.~~ Declined with the task.
 
 ### Task 3 — README troubleshooting (solution step 3)
 
@@ -142,10 +153,10 @@ accepted.
 - Content-free log analysis by a worker; defect → red test → fix, or a
   documented not-a-defect in the research note.
 
-### Task 5 — Vibe research (solution step 4)
+### Task 5 — Vibe research (solution step 4) — **Done**
 
 - `scout` subagent reads the installed Vibe source; result in
-  `docs/research/2026-12-xx-vibe-builtin-definition-hiding.md` with version
+  `docs/research/2026-12-12-vibe-builtin-tool-visibility.md` with version
   and file citations (§16).
 
 ### Task 6 — gates and review

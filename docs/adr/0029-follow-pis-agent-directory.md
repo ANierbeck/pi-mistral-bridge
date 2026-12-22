@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed (2026-12-12). Refines ADR-0014 and ADR-0015 (the provider read deny
-list and allowlist defaults); ADR-0013 (error log location) and AGENTS.md §6
-(where the global config lives) are unchanged in intent.
+Accepted (2026-12-22, owner decision; proposed 2026-12-12). Refines ADR-0014
+and ADR-0015 (the provider read deny list and allowlist defaults); ADR-0013
+(error log location) and AGENTS.md §6 (where the global config lives) are
+unchanged in intent.
 
 ## Context
 

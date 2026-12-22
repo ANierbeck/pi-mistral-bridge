@@ -3,7 +3,7 @@
 ## Status
 
 Done (2026-12-02). Checked against Vibe 3.2.0 and Pi 1.7.0. Decision in
-ADR-0024 (Proposed). Evidence in
+ADR-0024 (Accepted 2026-12-22). Evidence in
 `docs/research/2026-12-02-thinking-levels.md`.
 
 ## Problem

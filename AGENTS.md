@@ -373,6 +373,12 @@ does not. Loading is therefore not left to judgement here:
 
 - Spikes follow the same loop in short form: brief → subagent → findings in
   `docs/research/` → load-bearing results as a Proposed ADR.
+- **Reviews use the pi-superpowers review skills and nothing else.** Code
+  review is done with `requesting-code-review` (dispatching the builtin
+  `reviewer`) and answered with `receiving-code-review`. No other automated
+  review tool is wired into the workflow (no commit hooks, no review bots as a
+  replacement). Advisory review bots on a PR are still read (§8), but they
+  never stand in for the skill-driven review (§1).
 - Known skill quirks to work around: `using-git-worktrees` commits a
   `.gitignore` fix on whatever branch is checked out (not needed here,
   `.worktrees/` is ignored); `finishing-a-development-branch` computes the

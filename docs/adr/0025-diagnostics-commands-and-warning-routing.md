@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed (2026-11-28; renumbered from 0011 on 2026-12-07 because ADR-0011 is
-taken on main). Implementation: PR #23 (`/mistral-bridge.doctor`,
-`/mistral-bridge.models`). The warning channel described below was replaced
-by ADR-0013's sink during the rebase (see Decision).
+Accepted (2026-12-22, owner decision; proposed 2026-11-28; renumbered from
+0011 on 2026-12-07 because ADR-0011 is taken on main). Implementation: PR #49
+(carries external PR #23) (`/mistral-bridge.doctor`, `/mistral-bridge.models`).
+The warning channel described below was replaced by ADR-0013's sink during the
+rebase (see Decision).
 
 ## Context
 

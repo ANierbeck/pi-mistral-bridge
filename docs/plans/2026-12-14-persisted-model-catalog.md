@@ -2,16 +2,16 @@
 
 ## Status
 
-Done (2026-12-14; implementation, review fixes and docs complete on the
-release branch `feat/persisted-model-catalog`). Still pending before the
-0.5.0 release: the owner-approved integration run against the real
-`vibe-acp` (one discovery, no prompt). Companion ADR:
+in progress — implementation and review fixes merged via PR #94 and released
+in 0.5.0 (2026-12-14). The owner-approved integration run against the real
+`vibe-acp` was NOT performed before release and remains open; it needs
+separate owner approval (PR #96 body). Companion ADR:
 [ADR-0032](../adr/0032-persisted-model-catalog-cache.md) (Accepted 2026-12-14).
-Target release: **0.5.0** (minor: new startup behaviour, new config key, raised
-Pi peer range). Not part of 0.4.1, which is bugfixes only.
-Owner decisions 2026-12-14: fix issue #88 and release as 0.5.0; the open
-decisions were answered (section "Decisions taken"); use Pi's own store, no
-bridge-owned file; the owner approved the ADR and the start of implementation.
+Released as **0.5.0** (minor: new startup behaviour, new config key, raised
+Pi peer range), not as 0.4.1. Owner decisions 2026-12-14: fix issue #88 and
+release as 0.5.0; the open decisions were answered (section "Decisions taken");
+use Pi's own store, no bridge-owned file; the owner approved the ADR and the
+start of implementation.
 
 ## Problem
 

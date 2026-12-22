@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed (2026-12-07). Taken over from external PR #28 (wiechapeter, ADR-0014
-there; renumbered because 0014 is taken). Builds on the per-step delta design of
+Accepted (2026-12-22, owner decision; proposed 2026-12-07). Taken over from
+external PR #28 (wiechapeter, ADR-0014 there; renumbered because 0014 is
+taken). Builds on the per-step delta design of
 `docs/plans/2026-12-07-provider-usage-per-step.md`, which `main` already had.
 
 ## Context

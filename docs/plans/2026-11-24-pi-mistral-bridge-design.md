@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved (2026-11-24). ADRs 0001–0007 accepted by the owner (2026-11-24).
+Done (approved 2026-11-24; steps 1-7 implemented in 0.1.0; follow-up work
+through 0.5.0). ADRs 0001–0007 accepted by the owner (2026-11-24).
 Spike done: `docs/research/2026-11-24-vibe-acp-surface.md`; open decisions 1–5
 answered, ADR-0006/0007 record the two design changes the evidence forced
 (permission bridge + 60 s effect budget; one process per model, env config).
@@ -120,17 +121,17 @@ session files; any direct Mistral API access.
 
 ## Steps
 
-- [ ] 1. Spike in `spikes/` (one owner-approved real run). Answers the open
+- [x] 1. Spike in `spikes/` (one owner-approved real run). Answers the open
       decisions below; results to `docs/research/`, load-bearing results to
       a new ADR.
-- [ ] 2. Scaffold: package.json (pi manifest), tsconfig strict, esbuild,
+- [x] 2. Scaffold: package.json (pi manifest), tsconfig strict, esbuild,
       vitest + coverage, eslint/prettier gates, secret-scan + pre-push hook,
       CI, README skeleton, LICENSE (MIT, crediting `pi-claude-bridge`).
-- [ ] 3. ACP client + provider, text only.
-- [ ] 4. MCP bridge + tool round-trip.
-- [ ] 5. History: delta and rebuild.
-- [ ] 6. AskVibe + permission bridge.
-- [ ] 7. README, review (AGENTS.md §1), owner decision on publishing.
+- [x] 3. ACP client + provider, text only.
+- [x] 4. MCP bridge + tool round-trip.
+- [x] 5. History: delta and rebuild.
+- [x] 6. AskVibe + permission bridge.
+- [x] 7. README, review (AGENTS.md §1), owner decision on publishing.
 
 ## Open decisions — resolved by the spike (docs/research/2026-11-24-vibe-acp-surface.md)
 
