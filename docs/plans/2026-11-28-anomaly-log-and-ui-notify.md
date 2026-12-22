@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted for implementation (2026-11-28). Owner decided: error records are always on, in their
-own file, separate from debug logs; default level `error`. Recorded in
-ADR-0013 (Accepted 2026-11-28). Implementation: this branch.
+Done (2026-12-03). Owner decided (2026-11-28): error records are always on,
+in their own file, separate from debug logs; default level `error`. Recorded in
+ADR-0013 (Accepted 2026-11-28). Implemented and merged via PR #27 on 2026-12-03.
 
 ## Problem
 

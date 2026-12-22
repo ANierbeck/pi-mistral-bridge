@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed (2026-12-08). Refines ADR-0004 (permission bridge); ADR-0006 (never
-answer a persisting option to Vibe) is unchanged.
+Accepted (2026-12-22, owner decision; proposed 2026-12-08). Refines ADR-0004
+(permission bridge); ADR-0006 (never answer a persisting option to Vibe) is
+unchanged.
 
 ## Context
 

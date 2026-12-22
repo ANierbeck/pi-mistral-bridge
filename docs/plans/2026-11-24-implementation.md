@@ -5,8 +5,8 @@
 
 ## Status
 
-Approved (2026-11-24) — owner approved the design, ADRs 0001–0007 and the
-spike path. Execution starts with Task 1.
+Done (approved 2026-11-24; T1-T8 implemented in 0.1.0; follow-up work
+through 0.5.0).
 
 ## Problem
 
@@ -23,9 +23,9 @@ real `vibe-acp` only with per-run owner approval (`MISTRAL_BRIDGE_IT=1`).
 
 ## Open decisions
 
-- **Owner:** GitHub repo name/visibility and npm publishing (§1). No remote
-  exists yet; nothing is pushed until this is decided and the PR flow (§8)
-  is set up.
+None — the original GitHub repository/npm publishing decision is resolved:
+the public repository and PR flow (§8) exist, and npm publishing is active
+(`@anierbeck/pi-mistral-bridge` latest 0.5.0, verified 2026-12-22).
 
 ## Verified against
 
@@ -122,7 +122,7 @@ real `vibe-acp` only with per-run owner approval (`MISTRAL_BRIDGE_IT=1`).
   `providerName` is now `mistral-bridge`, so models are addressed as
   `mistral-bridge/<apiModelId>`. ADR-0002's body is immutable (§12), so this
   plan records the amendment instead of editing the ADR.
-- [ ] **T8 Docs + review.** README (install, config, both modes, verified
+- [x] **T8 Docs + review.** README (install, config, both modes, verified
       Vibe versions, honest note on provider-mode policy risk per ADR-0002),
       (PI.md was later dropped — pi.dev renders the package README; see
       CHANGELOG), then `requesting-code-review` with builtin `reviewer` (§1),
