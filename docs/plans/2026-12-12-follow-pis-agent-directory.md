@@ -2,9 +2,9 @@
 
 ## Status
 
-in progress — 2026-12-12. Found while smoke-testing the bundle under Pi 1.10
-with an isolated agent directory; the owner asked for it to be fixed
-("das sollte ja nicht passieren"). ADR-0029 (Proposed).
+done via PR #73 on 2026-12-12. Found while smoke-testing the bundle under
+Pi 1.10 with an isolated agent directory; the owner asked for it to be fixed
+("das sollte ja nicht passieren"). ADR-0029 (Accepted 2026-12-22).
 
 ## Problem
 
@@ -38,7 +38,7 @@ config key; project config unchanged.
 - [x] `src/pi-paths.ts` and the five call sites.
 - [x] `test/setup-env.ts` so tests ignore the developer's relocation.
 - [x] README, AGENTS.md (§6, §15), CHANGELOG, ADR-0029.
-- [ ] Review, merge. A run under a really relocated Pi is not part of this
+- [x] Review, merge. A run under a really relocated Pi is not part of this
       plan; the unit tests cover the resolution, not Pi's startup.
 
 ## Verified against

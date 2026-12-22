@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed (2026-12-07). Cites ADR-0013 (error records), ADR-0018 (no-tools anomaly)
-and ADR-0023 (tool-set digest). Responds to issue #40.
+Accepted (2026-12-22, owner decision; proposed 2026-12-07). Cites ADR-0013
+(error records), ADR-0018 (no-tools anomaly) and ADR-0023 (tool-set digest).
+Responds to issue #40.
 
 ## Context
 

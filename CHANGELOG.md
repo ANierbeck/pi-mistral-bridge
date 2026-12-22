@@ -314,6 +314,16 @@ Semantic Versioning.
 
 ### Added
 
+- `/mistral-bridge.doctor` renders one sanitized diagnostic report inside Pi:
+  provider name, `vibe-acp` command, which config files exist, the effective
+  timeouts and `ask_vibe`/debug state, the registered models with their Vibe
+  aliases, the last discovery outcome and a remediation hint (no token, prompt
+  or transcript content). `/mistral-bridge.models [refresh]` lists the models,
+  and `refresh` forces a new discovery. Both explain a provider-name collision
+  instead of printing an empty list, and write to `ui.notify` in TUI/RPC mode
+  and to stdout when there is no UI.
+- `ModelCatalog.lastDiscovery` records the outcome of the most recent discovery
+  (initial or background refresh) for the doctor.
 - New error category `provider-no-tools`: a turn that arrives with
   an empty Pi tool list in a session that had tools is recorded
   content-free as a warning in the error log (no UI notification)
@@ -398,20 +408,6 @@ Semantic Versioning.
 
 ### Added
 
-- `/mistral-bridge.doctor` renders one sanitized diagnostic report inside Pi:
-  provider name, `vibe-acp` command, which config files exist, the effective
-  timeouts and `ask_vibe`/debug state, the registered models with their Vibe
-  aliases, the last discovery outcome and a remediation hint (no token, prompt
-  or transcript content). `/mistral-bridge.models [refresh]` lists the models,
-  and `refresh` forces a new discovery. Both explain a provider-name collision
-  instead of printing an empty list, and write to `ui.notify` in TUI/RPC mode
-  and to stdout when there is no UI.
-- Warnings and anomalies go through the ADR-0013 sink: `ctx.ui.notify` while a
-  session UI is attached, so they show up in the transcript instead of painting
-  over the TUI, and a record in `errors-<pid>.jsonl`. Nothing is written to
-  stderr on the runtime path.
-- `ModelCatalog.lastDiscovery` records the outcome of the most recent discovery
-  (initial or background refresh) for the doctor.
 - Provider mode reports a Vibe rate limit to Pi through the `onResponse`
   stream option: status `429` with empty headers, once per failed attempt and
   before the terminal error event. No `retry-after` is sent because Vibe gives

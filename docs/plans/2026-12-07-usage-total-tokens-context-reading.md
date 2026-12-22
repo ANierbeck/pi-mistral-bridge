@@ -1,8 +1,10 @@
 # Plan: `usage.totalTokens` carries the context reading (partial merge of PR #28)
 
-- **Status**: in progress (implemented, PR open) — approved 2026-12-07 (owner decision in session: take over the parts
-  of external PR #28 that are missing on `main`, then close #28 as partially
-  merged with a documentation comment)
+- **Status**: done via PR #51 on 2026-12-07 — approved 2026-12-07 (owner
+  decision in session: take over the parts of external PR #28 that are missing
+  on `main`, then close #28 as partially merged with a documentation comment).
+  External PR #28 was closed on 2026-12-07 after the partial take-over.
+  ADR-0026 accepted 2026-12-22.
 - **Problem**: after PR #45/#46, `main` reports per-step *deltas* of Vibe's
   cumulative `_meta` counters (`stepUsage` in `src/acp-client.ts:789`).
   `totalTokens` is the delta of the session counter, which only approximates
@@ -44,8 +46,8 @@
    (`mapUsageUpdate` reading fallback, `stepUsage` signature + reading/cap
    logic, usage_update handler, prompt-response path).
 3. Docs: new `docs/adr/0026-usage-total-tokens-is-the-context-reading.md`
-   (Proposed; content adapted from PR #28's ADR-0014, citing PR #28 as the
-   source of the partial merge), index entry in `docs/adr/README.md`,
+   (Accepted 2026-12-22; content adapted from PR #28's ADR-0014, citing PR #28
+   as the source of the partial merge), index entry in `docs/adr/README.md`,
    CHANGELOG 0.3.0 entry. All in English (§3).
 4. Gates before commit: `npx tsc --noEmit`, `npm run lint`,
    `npm run format:check`, `npx vitest run` — all clean.
