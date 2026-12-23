@@ -14,6 +14,8 @@ Semantic Versioning.
   refs #102).
 - The rebuild-prompt tool hint now says callable names end in `pi__<name>`;
   the `<name>` placeholder was missing.
+- The `discovery-slow` startup warning is reported once per first discovery,
+  also when Pi runs the cache phase again while that discovery is still pending.
 
 ## 0.5.0 - 2026-12-14
 
