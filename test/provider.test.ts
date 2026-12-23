@@ -37,7 +37,7 @@ import {
 } from '../src/mcp-bridge.ts';
 import { MistralProvider } from '../src/provider.ts';
 import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
-import { renderToolGuide } from '../src/tool-guide.ts';
+import { renderToolGuide, toolPath } from '../src/tool-guide.ts';
 import {
   PROMPT_RESPONSE_USAGE,
   TOOL_CALL_META_TOOL_NAME,
@@ -299,6 +299,16 @@ function urlOfSessionNew(record: { method: string; params: any }): string {
   return String(record.params?.mcpServers?.[0]?.url ?? '');
 }
 
+/** The MCP server name of a session/new mcpServers entry (the per-session name, ADR-0019). */
+function nameOfSessionNew(record: { method: string; params: any }): string {
+  return String(record.params?.mcpServers?.[0]?.name ?? '');
+}
+
+/** The recorded session/new requests of all fake agents, agent by agent in wire order. */
+function recordedSessionNews(h: ProviderHarness): Array<{ method: string; params: any }> {
+  return h.fake.agents.flatMap((a) => a.recorded).filter((r) => r.method === 'session/new');
+}
+
 /**
  * Waits until the scope's listener refuses connections at the TCP level. The
  * provider closes a superseded scope in the background (state at once,
@@ -500,11 +510,14 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(text1).toContain(HISTORY_PREAMBLE);
       // the tool hint: Vibe's gated builtins always fail, use the pi__ tools
       expect(text1).toContain(PROVIDER_TOOL_GUIDANCE);
-      // (b) exactly after the system prompt and before the first [user] line
+      // (b) exactly after the system prompt and before the first [user] line; the tool
+      // guide names THIS session's per-session MCP server (ADR-0019/0023), taken from
+      // the recorded session/new, not the family-only spawn name
+      const sessionName = nameOfSessionNew(recordedSessionNews(h)[0]);
       expect(text1).toBe(
-        `${SYSTEM_PROMPT}\n\n${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${SYSTEM_PROMPT}\n\n${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, sessionName)}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
-      expect(text1).toContain('`tools.mcp_pi.pi__echo({ text: string })`');
+      expect(text1).toContain(`\`${toolPath('echo', sessionName)}({ text: string })\``);
       expect(text1.indexOf(SYSTEM_PROMPT)).toBeLessThan(text1.indexOf(PROVIDER_TOOL_GUIDANCE));
       expect(text1.indexOf(PROVIDER_TOOL_GUIDANCE)).toBeLessThan(
         text1.indexOf('## Calling this session')
@@ -567,8 +580,9 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       expect(h.prompts()).toHaveLength(1);
       const text1 = h.prompts()[0].params.prompt[0].text as string;
       // exactly guidance + tool guide + preamble + transcript: no system prompt, no leading "\n\n"
+      const sessionName = nameOfSessionNew(recordedSessionNews(h)[0]);
       expect(text1).toBe(
-        `${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, 'pi')}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
+        `${PROVIDER_TOOL_GUIDANCE}\n\n${renderToolGuide(TOOLS, sessionName)}\n\n${HISTORY_PREAMBLE}\n\n${renderTranscript(messages)}`
       );
       expect(text1.startsWith(PROVIDER_TOOL_GUIDANCE)).toBe(true);
       expect(text1).not.toContain(SYSTEM_PROMPT);
@@ -3962,13 +3976,26 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
         })
       );
       await waitFor(() => h.fake.spawns.length === 2, 'rebuild pool spawn');
-      const names = h.fake.agents
-        .flatMap((a) => a.recorded)
-        .filter((r) => r.method === 'session/new')
-        .map((r) => String(r.params?.mcpServers?.[0]?.name));
+      const names = recordedSessionNews(h).map(nameOfSessionNew);
       expect(names).toHaveLength(3);
       for (const name of names) expect(name).toMatch(/^pi_[0-9]+$/);
       expect(new Set(names).size).toBe(3);
+      // ADR-0023 (refs #102): each rebuild prompt must render the tool guide with
+      // the per-session server name of its OWN session/new — paired in wire order
+      // within the same fake agent recording — not with the family-only spawn
+      // name, which is the tool group no session actually serves
+      for (const agent of h.fake.agents) {
+        const recorded = agent.recorded;
+        for (let i = 0; i < recorded.length; i++) {
+          if (recorded[i].method !== 'session/new') continue;
+          const name = nameOfSessionNew(recorded[i]);
+          const promptRecord = recorded.slice(i + 1).find((r) => r.method === 'session/prompt');
+          expect(promptRecord, `no rebuild prompt recorded after session/new ${name}`).toBeTruthy();
+          const promptText = String(promptRecord?.params?.prompt?.[0]?.text ?? '');
+          expect(promptText).toContain(renderToolGuide(TOOLS, name));
+          expect(promptText).not.toContain(renderToolGuide(TOOLS, 'pi'));
+        }
+      }
     } finally {
       await h.provider.dispose();
     }
