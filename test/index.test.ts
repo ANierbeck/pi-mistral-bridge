@@ -486,7 +486,11 @@ describe('async extension factory: bounded await of the first model discovery', 
     try {
       // Pi starts a newer cache phase while the older one still waits (a superseding refresh)
       await Promise.all([refreshOf(registrations), refreshOf(registrations)]);
+      const start = Date.now();
       await refreshOf(registrations); // and another one after the bound has elapsed
+      const elapsed = Date.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(40); // it still does its own bounded wait
+      expect(elapsed).toBeLessThan(5_000);
       expect(warned).toEqual(['discovery-slow']);
       failInitialize(new Error('initialize failed'));
       await waitFor(() => warned.length > 1, 'discovery failure warning');
