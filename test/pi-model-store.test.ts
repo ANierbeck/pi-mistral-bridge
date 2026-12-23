@@ -407,7 +407,9 @@ describe('persisted model catalog through Pi’s own model store (ADR-0032)', ()
       await cachePhase(w);
       expect(Date.now() - started).toBeLessThan(2_000); // bounded, not the discovery time
       expect(modelIds(w.rt)).toEqual([]); // nothing known yet, nothing registered as empty-garbage
-      // the bounded startup does not fail silently: it warns
+      // the bounded startup does not fail silently: it warns. A superseded refresh
+      // returns before the callback's bound elapses, so wait for the warning itself
+      await waitFor(() => warnings.length > 0, 'startup warning');
       expect(warnings).toEqual([
         'startup model discovery still in progress after 50 ms — continuing startup; the "mistral-bridge" models appear as soon as the discovery finishes',
       ]);
