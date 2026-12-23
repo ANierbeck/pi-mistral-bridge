@@ -2,12 +2,13 @@
 
 ## Status
 
-Done (2026-12-23) for local implementation and verification; the owner
-approved the design before any test or production-code edit. Full gates and
-the final review passed. The review found no Critical or Important issues;
-its two Minor findings (stale plan status and comment rationale) were
-addressed. Push, PR, merge, tag, release and publish remain blocked pending
-the owner's explicit GO.
+Done (2026-12-23). Merged to `main` as `36edb814c69a440cebcf7001a80bbe2fe82db211`
+(PR #109, refs #102); issue #102 closed as completed with a pointer to that
+commit. The owner approved the design before any test or production-code
+edit. Full gates and the final review passed before the merge. The review
+found no Critical or Important issues; its two Minor findings were addressed.
+The fix is in `Unreleased` and not yet in a published version. No real
+`vibe-acp` integration run was performed.
 
 ## Problem
 

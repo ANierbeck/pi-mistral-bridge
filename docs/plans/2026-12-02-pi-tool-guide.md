@@ -3,8 +3,9 @@
 ## Status
 
 Done (2026-12-02). Checked against Vibe 3.2.0 and Pi 1.7.0. Decision in
-ADR-0023 (Accepted 2026-12-22). The per-session MCP server name follow-up is
-tracked in `docs/plans/2026-12-23-fix-102-tool-guide-mcp-scope.md` (refs #102).
+ADR-0023 (Accepted 2026-12-22). The per-session MCP server name follow-up was
+delivered in `36edb81` (PR #109, refs #102); plan
+`docs/plans/2026-12-23-fix-102-tool-guide-mcp-scope.md`.
 Evidence in `docs/research/2026-12-02-pi-tool-path-on-vibe-3-2.md`.
 
 ## Problem
