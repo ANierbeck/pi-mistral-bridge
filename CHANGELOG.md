@@ -13,6 +13,15 @@ Semantic Versioning.
   `tools.mcp_<server>.pi__<name>` path matches the sandbox (ADR-0019/0023,
   refs #102).
 
+### Dependencies
+
+- Bundled `@agentclientprotocol/sdk` 2.13.2 -> 2.15.0,
+  `@modelcontextprotocol/sdk` 1.32.2 -> 1.32.3 and `hono` 4.13.21 -> 4.13.28.
+- Dev tooling only: the Pi devDependencies are aligned from 1.10.0 to 1.11.0,
+  and the scoped `minimatch` 11.0.10 overrides are removed. They had become a
+  downgrade below the version Pi declares; every copy now resolves to 11.0.13,
+  outside the GHSA-3924-r96c-gp9w range (11.0.6-11.0.9).
+
 ## 0.5.0 - 2026-12-14
 
 ### Added

@@ -7,7 +7,7 @@ Done (2026-12-23). Merged to `main` as `36edb814c69a440cebcf7001a80bbe2fe82db211
 commit. The owner approved the design before any test or production-code
 edit. Full gates and the final review passed before the merge. The review
 found no Critical or Important issues; its two Minor findings were addressed.
-The fix is in `Unreleased` and not yet in a published version. No real
+The fix is prepared for 0.5.1 and not yet published. No real
 `vibe-acp` integration run was performed.
 
 ## Problem
