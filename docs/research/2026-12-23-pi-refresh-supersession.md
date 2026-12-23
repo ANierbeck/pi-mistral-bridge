@@ -26,7 +26,7 @@ The supersession mechanism was already recorded here on Pi 1.10.0. This investig
 
 - [Refresh races: an awaited refresh() is not a barrier (2026-12-15)](2026-12-14-pi-native-model-store.md#refresh-races-an-awaited-refresh-is-not-a-barrier-2026-12-15) describes a superseded refresh returning before its list is applied.
 - [spikes/spike-pi-refresh-race.ts](../../spikes/spike-pi-refresh-race.ts) drives the same register-then-awaited-refresh startup shape against a stored catalog.
-- The `modelsOf` comment at [test/pi-model-store.test.ts:145-149](../../test/pi-model-store.test.ts#L145-L149) rejects an awaited refresh() as a barrier.
+- The `modelsOf` comment at [test/pi-model-store.test.ts:183-187](../../test/pi-model-store.test.ts#L183-L187) rejects an awaited refresh() as a barrier.
 
 The older spike's stored-catalog callback returns immediately. The 2026-12-14 note reports reproduced failures over 300 runs but records no failure counts, whereas the separate synthetic investigation (see "Synthetic reproduction evidence") saw the model missing in 0 of 500 immediate-callback runs. The two results are not reconciled (see "Open evidence items before posting").
 
