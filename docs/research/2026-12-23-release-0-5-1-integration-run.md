@@ -18,5 +18,5 @@ Result: PASS (exit 0). Actually consumed: 3 prompts, no retries.
 
 - This is the owner-approved black-box run named for the 0.5.1 release proposal.
 - The reused 3.2.x turn-check spike drives VibeAcpProcess, discoverModels and createMcpBridge directly with its synthetic echo_a tool. It does not exercise MistralProvider, Pi's refreshModels or rebuild prompts, so it is not evidence for the 0.5.1 behaviour fixes.
-- It does not by itself close the older open integration item in docs/plans/2026-12-14-persisted-model-catalog.md; that plan needs a separate owner decision.
+- The run does not by itself close the older open integration item in docs/plans/2026-12-14-persisted-model-catalog.md; that plan needs a separate owner decision.
 - No retry was run. No real prompt, credential, session content or owner-machine path is recorded here.
