@@ -465,6 +465,41 @@ describe('async extension factory: bounded await of the first model discovery', 
     }
   });
 
+  it('cache phases that run again while the first discovery is pending warn discovery-slow once; its later failure still warns', async () => {
+    let failInitialize!: (error: Error) => void;
+    const initGate = new Promise<void>((_resolve, reject) => {
+      failInitialize = reject;
+    });
+    const fake = makeFakeSpawn({ onInitialize: () => initGate });
+    const { pi, registrations } = makeFakePi();
+    const warned: string[] = [];
+    const wired = wireExtension(
+      pi,
+      { ...CONFIG, startupDiscoveryTimeoutMs: 50, discoveryTimeoutMs: 60_000 },
+      {
+        cwd: CWD,
+        spawnChild: fake.spawnChild,
+        logDir: LOG_DIR,
+        onWarn: (e) => warned.push(e.category),
+      }
+    );
+    try {
+      // Pi starts a newer cache phase while the older one still waits (a superseding refresh)
+      await Promise.all([refreshOf(registrations), refreshOf(registrations)]);
+      const start = Date.now();
+      await refreshOf(registrations); // and another one after the bound has elapsed
+      const elapsed = Date.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(40); // it still does its own bounded wait
+      expect(elapsed).toBeLessThan(5_000);
+      expect(warned).toEqual(['discovery-slow']);
+      failInitialize(new Error('initialize failed'));
+      await waitFor(() => warned.length > 1, 'discovery failure warning');
+      expect(warned).toEqual(['discovery-slow', 'discovery-failed']);
+    } finally {
+      await wired.provider.dispose();
+    }
+  });
+
   it('dispose during the startup wait stays silent (no startup-timeout warning, no discovery-failure warning — 828f223 behavior)', async () => {
     const fake = makeFakeSpawn({
       onInitialize: () => new Promise(() => {}), // hangs until killed
