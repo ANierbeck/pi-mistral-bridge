@@ -53,6 +53,11 @@ the fix were completed as PR #109.
 registers the per-session name. Existing `test/provider.test.ts:505-507` and
 `:571` pin the family-only guide.
 
+Post-merge status checked against `origin/main` `8ff4d8f` (2026-12-23):
+`36edb814c69a440cebcf7001a80bbe2fe82db211` is the merge commit of PR #109.
+GitHub reports PR #109 merged at 2026-12-23T11:03:32Z and issue #102 closed
+as completed at 2026-12-23T12:09:52Z.
+
 Implementation evidence (2026-12-23): the regression test was observed RED
 against the unfixed provider (`npx vitest run test/provider.test.ts
 --reporter=verbose`: 3 failed, 97 passed), then GREEN after the minimal fix
