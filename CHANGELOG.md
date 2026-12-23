@@ -12,6 +12,8 @@ Semantic Versioning.
   MCP server name registered by `session/new`, so the documented
   `tools.mcp_<server>.pi__<name>` path matches the sandbox (ADR-0019/0023,
   refs #102).
+- The rebuild-prompt tool hint now says callable names end in `pi__<name>`;
+  the `<name>` placeholder was missing.
 
 ## 0.5.0 - 2026-12-14
 
