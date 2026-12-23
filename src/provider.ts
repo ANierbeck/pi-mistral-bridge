@@ -913,23 +913,11 @@ export class MistralProvider {
     state.acpSessionId = null;
     state.pendingToolBatch = null;
     state.dirty = false;
-    // computed before any process, session or scope exists, so nothing that
-    // can throw sits between scope registration and the prompt cleanup below
+    // Render the transcript before this turn's pool.get and bridge.openScope(),
+    // so a rendering failure needs no cleanup for this turn's process or scope.
+    // The tool guide and prompt text are built later, inside the prompt try block,
+    // once the session's MCP server name is known (ADR-0019/0023, refs #102).
     const transcript = renderTranscript(context.messages);
-    // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
-    // model does not imitate the past-tool-call records as text (real-run
-    // finding after an abort-triggered rebuild, ADR-0003; record shape and
-    // detection per ADR-0010).
-    // PROVIDER_TOOL_GUIDANCE comes first: Vibe's gated builtins (bash, edit,
-    // write_file, ...) stay visible to the model and always fail (ADR-0006/0011).
-    // ADR-0023: the tool guide names the programmatic path of every Pi tool
-    const toolGuide = renderToolGuide(tools, bridge.serverName);
-    const framing = [PROVIDER_TOOL_GUIDANCE, toolGuide, HISTORY_PREAMBLE]
-      .filter((part) => part.length > 0)
-      .join('\n\n');
-    const promptText = systemPrompt
-      ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
-      : `${framing}\n\n${transcript}`;
     const proc = await pool.get(modelAlias, thinking);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
     // and batch handler; the session/new entry below points Vibe at it under
@@ -961,6 +949,22 @@ export class MistralProvider {
     state.toolsDigest = toolSetDigest(tools);
     let prompt: AcpPrompt;
     try {
+      // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
+      // model does not imitate the past-tool-call records as text (real-run
+      // finding after an abort-triggered rebuild, ADR-0003; record shape and
+      // detection per ADR-0010).
+      // PROVIDER_TOOL_GUIDANCE comes first: Vibe's gated builtins (bash, edit,
+      // write_file, ...) stay visible to the model and always fail (ADR-0006/0011).
+      // ADR-0023: the tool guide names the programmatic path of every Pi tool
+      // under THIS session's per-session MCP server name (ADR-0019), not the
+      // family-only spawn name (refs #102).
+      const toolGuide = renderToolGuide(tools, mcpServerName);
+      const framing = [PROVIDER_TOOL_GUIDANCE, toolGuide, HISTORY_PREAMBLE]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+      const promptText = systemPrompt
+        ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
+        : `${framing}\n\n${transcript}`;
       prompt = session.prompt(promptText);
     } catch (error) {
       // never leak the ACP session when the prompt cannot even start
