@@ -16,7 +16,7 @@ The ADR-0032 spike cited Pi 1.10.0. This investigation tested only the installed
 
 ## Summary
 
-During startup, extension providers are registered before Pi awaits a cache-phase refresh. Registration itself starts an unawaited refresh. Both refreshes load model configuration and rebuild providers. A later rebuild calls clearProviders(), which supersedes and aborts the provider refresh already in flight; in the failing interleaving that is the awaited one. A registerProvider() call made while a refresh is in flight also supersedes it directly (control flow item 3). The aborted refresh can return normally even though its provider callback has not published models. Initial model selection does not wait for the newer refresh.
+During startup, extension providers are registered before Pi awaits a cache-phase refresh. Registration itself starts an unawaited refresh. Both refreshes load model configuration and rebuild providers. The following interleaving is inferred from the code, not instrumented. A later rebuild calls clearProviders(), which supersedes and aborts the provider refresh already in flight; in the failing interleaving that is the awaited one. A registerProvider() call made while a refresh is in flight also supersedes it directly (control flow item 3). The aborted refresh can return normally even though its provider callback has not published models. Initial model selection does not wait for the newer refresh.
 
 The issue is therefore not merely that a refresh is slow: an awaited refresh can cease to be a barrier for model availability.
 
@@ -28,7 +28,7 @@ The supersession mechanism was already recorded here on Pi 1.10.0. This investig
 - [spikes/spike-pi-refresh-race.ts](../../spikes/spike-pi-refresh-race.ts) drives the same register-then-awaited-refresh startup shape against a stored catalog.
 - The `modelsOf` comment at [test/pi-model-store.test.ts:145-149](../../test/pi-model-store.test.ts#L145-L149) rejects an awaited refresh() as a barrier.
 
-The older spike's stored-catalog callback returns immediately. The 2026-12-14 note reports reproduced failures over 300 runs but records no failure counts, whereas this investigation saw the model missing in 0 of 500 immediate-callback runs. The two results are not reconciled (see "Open evidence items before posting").
+The older spike's stored-catalog callback returns immediately. The 2026-12-14 note reports reproduced failures over 300 runs but records no failure counts, whereas the separate synthetic investigation (see "Synthetic reproduction evidence") saw the model missing in 0 of 500 immediate-callback runs. The two results are not reconciled (see "Open evidence items before posting").
 
 ## Control flow evidence
 
@@ -41,10 +41,11 @@ These are the unbundled library files. The CLI bundle that package.json maps bin
 3. registerProvider() also supersedes directly, before it fires that refresh: it calls recomposeProvider() at line 730 (implemented at model-runtime.js:150-160), which calls models.setProvider(). @earendil-works/pi-ai/dist/models.js:56-59 implements setProvider(); its first statement is this.supersedeProviderRefresh(provider.id). A refresh already in flight for that provider is therefore aborted by the registerProvider() call itself. In the startup shape of item 1, registration (line 74) precedes the awaited refresh (line 111), so there the awaited refresh is superseded through the later rebuild in items 4 and 5.
 4. model-runtime.js:180-186 implements rebuildProviders(); its first statement is this.models.clearProviders() at line 181.
 5. @earendil-works/pi-ai/dist/models.js:64-69 implements clearProviders() by superseding each provider refresh. Lines 131-171 track generations/controllers and race queued work against the abort signal. Lines 184-239 implement refresh() and race the operation against the caller signal.
-6. @earendil-works/pi-coding-agent/dist/core/provider-composer.js:535 drops a callback result when context.signal.aborted is set.
-7. findInitialModel(), starting at @earendil-works/pi-coding-agent/dist/core/model-resolver.js:398, selects the initial model; the discovery branch is limited to providers with getDefaultModelId. No later wait for the superseding refresh was found in the inspected path.
+6. An aborted provider refresh does not end ModelRuntime.refresh(). After this.models.refresh(...) returns, a call without options.providers (the startup shape of item 1) still updates the snapshot and awaits this.queueAvailabilityRefresh(signal) (model-runtime.js:675-682). Supersession does not abort that signal, which combines only the caller signal and the runtime lifetime signal (line 638). The pass (lines 195-234) awaits getAvailable(), checkAuth() for every provider and credentials.list(). It does not wait for the superseding provider refresh.
+7. @earendil-works/pi-coding-agent/dist/core/provider-composer.js:535 drops a callback result when context.signal.aborted is set.
+8. findInitialModel(), starting at @earendil-works/pi-coding-agent/dist/core/model-resolver.js:398, selects the initial model; the discovery branch is limited to providers with getDefaultModelId. No later wait for the superseding refresh was found in the inspected path.
 
-The interleaving inferred from the code (not instrumented) is: the awaited startup refresh is in flight; the registration-triggered refresh finishes its config load later; its rebuild supersedes the awaited refresh; the awaited refresh returns after abort handling without waiting for the newer operation; model selection can then observe no published models. The relative completion order of the two config loads was inferred, not measured.
+The interleaving inferred from the code (not instrumented) is: the awaited startup refresh is in flight; the registration-triggered refresh finishes its config load later; its rebuild supersedes the awaited refresh; the awaited refresh finishes abort handling, runs its own availability pass (item 6) and returns without waiting for the newer operation; model selection can then observe no published models. The relative completion order of the two config loads was inferred, not measured.
 
 ## Synthetic reproduction evidence
 
@@ -63,25 +64,30 @@ These are designs only; none has been written or run. Which fix upstream should 
 
 This design tests one proposed contract: an older refresh() waits for the latest superseding generation. Its bounded-wait assertion is specific to that contract and is not a universal test for every possible fix. It supersedes through rebuildProviders() and clearProviders(), as the startup failure does.
 
-1. Give the test provider a refreshModels callback that records each entry and its context.signal, waits on a gate and then returns two models, `a` and `b`, so that the provider publishes both. Keep the gate closed.
-2. Register the provider and wait, within a bounded wait, until the registration-triggered refresh has entered the callback.
-3. Start the original refresh with refresh({ allowNetwork: false }) without awaiting it, and wait, within a bounded wait, until it has entered the callback too.
-4. Start a second refresh({ allowNetwork: false }), also without awaiting it.
-5. Prove that the later rebuild has superseded the original refresh: wait, within a bounded wait, until the context.signal recorded for the original refresh is aborted and the second refresh has entered the callback.
-6. Assert that the original refresh does not settle, within a bounded wait, while the gate is closed.
-7. Open the gate, await the original refresh within a bounded wait, and assert that both `a` and `b` are present.
+1. Give the test provider a refreshModels callback that records each invocation and its context.signal, waits on a gate that belongs to that invocation alone and then returns two models, `a` and `b`, so that the provider publishes both. All gates start closed.
+2. Create the runtime with ModelRuntime.create() and a test credential store passed as its `credentials` option. The store's list() records when a call made by the original refresh has been entered and has returned. An AsyncLocalStorage context set around that one refresh() call can identify those calls.
+3. Register the provider and wait, within a bounded wait, until the registration-triggered refresh has entered the callback (invocation 1).
+4. Start the original refresh with refresh({ allowNetwork: false }) without awaiting it, and wait, within a bounded wait, until it has entered the callback too (invocation 2).
+5. Start a second refresh({ allowNetwork: false }), also without awaiting it.
+6. Prove that the later rebuild has superseded the original refresh: wait, within a bounded wait, until the context.signal of invocation 2 is aborted and the second refresh has entered the callback (invocation 3, the latest generation).
+7. Open the gates of invocations 1 and 2 and keep the gate of invocation 3 closed. A refresh() that merely waits for its own superseded callback can then finish, so it cannot pass for one that waits for the latest generation.
+8. Wait, within a bounded wait, until the list() call of the original refresh has returned. An expired wait is not a failure here: a fix may wait for the latest generation before the availability pass.
+9. Assert that the original refresh does not settle, within a further bounded wait, while the gate of invocation 3 is closed. This wait has to cover the rest of the post-abort availability pass (control flow item 6).
+10. Open the gate of invocation 3, await the original refresh within a bounded wait, and assert that both `a` and `b` are present.
 
-Expected on the affected code, from code reading and not observed: RED at step 6, because clearProviders() supersedes the original refresh and lets it return while the gate is still closed.
+Step 9 is not deterministic. ModelRuntime.refresh() still awaits its availability pass after the abort, and list() is only one of the operations in that pass, so a bound that is too short reports "pending" on affected code and the test passes falsely. Step 8 synchronizes with the part of the pass that the test can observe through the public `credentials` option; it does not remove the time bound. A pass of this test is not to be trusted until the same test, with the same bounds, has been observed RED on the affected code.
+
+Expected on the affected code, from code reading and not observed: RED at step 9, because clearProviders() supersedes the original refresh and lets it return, after its availability pass, while the gate of invocation 3 is still closed.
 
 #### Proposed variant: direct setProvider() supersession (not the startup path)
 
-Replace step 4 with a second registerProvider() call, and in step 5 wait for the callback entry of the refresh that call triggers. This exercises the direct supersession through recomposeProvider() and setProvider() (control flow item 3). It does not exercise the startup path, where a later rebuild supersedes the awaited refresh. Expected on the affected code, from code reading and not observed: RED at step 6, because setProvider() supersedes the original refresh and lets it return while the gate is still closed.
+Replace step 5 with a second registerProvider() call, and in step 6 wait for the callback entry of the refresh that call triggers (invocation 3). The gates stay per invocation: open those of invocations 1 and 2, keep that of invocation 3 closed while asserting that the original refresh remains pending, and only then open it. This exercises the direct supersession through recomposeProvider() and setProvider() (control flow item 3). It does not exercise the startup path, where a later rebuild supersedes the awaited refresh. The limit on the time bound in step 9 applies here too. Expected on the affected code, from code reading and not observed: RED at step 9, because setProvider() supersedes the original refresh and lets it return while the gate of invocation 3 is still closed.
 
 #### Proposed startup-level requirement: startup awaits the registration-triggered refresh
 
 For the alternative fix, where startup awaits the registration-triggered refresh, a separate test has to run at startup level:
 
-- Use the same gated callback returning `a` and `b`. Keep the gate closed until startup reaches initial model selection or a bounded wait expires, then open it.
+- Use a gated callback returning `a` and `b`. Here all invocations can share one gate, because this test does not distinguish generations. Keep the gate closed until startup reaches initial model selection or a bounded wait expires, then open it.
 - Assert that both `a` and `b` are present when startup reaches initial model selection.
 - Do not require the superseded original refresh itself to remain pending.
 - A pass is evidence only if the same test fails on the affected code, which depends on the later rebuild superseding the awaited refresh. How to force that ordering from a startup-level test is open.
@@ -102,7 +108,7 @@ The accepted ADR is immutable. Any bridge-side workaround requires a separate Pr
 
 ## Open evidence items before posting
 
-- Reconcile the older spike's immediate-callback failures (Pi 1.10.0, no failure counts) with this investigation's 0 of 500 immediate-callback runs.
+- Reconcile the older spike's immediate-callback failures (Pi 1.10.0, no failure counts) with the 0 of 500 immediate-callback runs of the separate synthetic investigation.
 - Attach the synthetic reproduction script and its exact package versions.
 - Record the exact availability probe and the stored-snapshot precondition of the synthetic reproduction before posting; the reproduction script is not yet attached.
 - Independently rerun the reproduction, and run the proposed regression test that matches the chosen contract.
