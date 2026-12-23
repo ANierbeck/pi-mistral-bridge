@@ -91,7 +91,8 @@ interface Wired {
   registrations: () => number;
   /**
    * Resolves once a live (`allowNetwork`) `refreshModels` call was made and
-   * every call so far has settled, store writes included. `runtime.refresh()`
+   * every call so far and its publish promises have settled. An aborted publish
+   * can settle before its underlying store write finishes. `runtime.refresh()`
    * is no such barrier: superseded, it returns while the callback still runs.
    */
   liveRefreshSettled: () => Promise<void>;
@@ -397,7 +398,7 @@ describe('persisted model catalog through Pi’s own model store (ADR-0032)', ()
       try {
         await cachePhase(w);
         await w.rt.refresh({ allowNetwork: true });
-        await w.liveRefreshSettled(); // the live discovery and any store write are over
+        await w.liveRefreshSettled(); // live discovery and publish promises are settled
         expect(await modelsOf(w.rt, ['api-one', 'api-two'])).toEqual(['api-one', 'api-two']); // still served
         expect(w.fake.spawns.length).toBeGreaterThan(0); // the live attempt did run
         expect(storeText(env)).toBe(before);
