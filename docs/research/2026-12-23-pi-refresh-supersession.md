@@ -5,7 +5,7 @@ Related: [ADR-0032](../adr/0032-persisted-model-catalog-cache.md)
 Verified against: repo commit `a1d7e4ee6a873006502b2ccb6574ebaf35690c67`,
 `@earendil-works/pi-coding-agent` 1.11.0, `@earendil-works/pi-ai` 1.11.0
 
-Status: committed local research note, 2026-12-23; not posted upstream. No upstream repository URL was present in the evidence, so none is invented here.
+Status: committed local research note, 2026-12-23; not posted upstream. The installed @earendil-works/pi-coding-agent 1.11.0 package.json names the upstream repository: repository.url git+https://github.com/earendil-works/pi.git, repository.directory packages/coding-agent.
 
 ## Affected versions
 
@@ -34,6 +34,8 @@ The older spike's stored-catalog callback returns immediately. The 2026-12-14 no
 
 Package-relative references are to the installed 1.11.0 dist files:
 
+These are the unbundled library files. The CLI bundle that package.json maps bin.pi to (dist/bundle/cli.js) was not inspected, and the line numbers here are not claimed for it.
+
 1. @earendil-works/pi-coding-agent/dist/core/agent-session-services.js:74 calls modelRuntime.registerProvider(...); line 111 subsequently awaits modelRuntime.refresh({ allowNetwork: false }) and discards the result.
 2. @earendil-works/pi-coding-agent/dist/core/model-runtime.js:636-685 implements refresh(). It awaits ModelConfig.load() at line 641, calls rebuildProviders() at line 648, and awaits this.models.refresh(...) at line 657. The registration path called in item 1, registerProvider() (lines 716-734), fires void this.refresh({ allowNetwork: false }) at line 733; the native path, registerNativeProvider() (lines 686-695), does the same at line 694.
 3. registerProvider() also supersedes directly, before it fires that refresh: it calls recomposeProvider() at line 730 (implemented at model-runtime.js:150-160), which calls models.setProvider(). @earendil-works/pi-ai/dist/models.js:56-59 implements setProvider(); its first statement is this.supersedeProviderRefresh(provider.id). A refresh already in flight for that provider is therefore aborted by the registerProvider() call itself. In the startup shape of item 1, registration (line 74) precedes the awaited refresh (line 111), so there the awaited refresh is superseded through the later rebuild in items 4 and 5.
@@ -42,48 +44,67 @@ Package-relative references are to the installed 1.11.0 dist files:
 6. @earendil-works/pi-coding-agent/dist/core/provider-composer.js:535 drops a callback result when context.signal.aborted is set.
 7. findInitialModel(), starting at @earendil-works/pi-coding-agent/dist/core/model-resolver.js:398, selects the initial model; the discovery branch is limited to providers with getDefaultModelId. No later wait for the superseding refresh was found in the inspected path.
 
-The resulting interleaving is: the awaited startup refresh is in flight; the registration-triggered refresh finishes its config load later; its rebuild supersedes the awaited refresh; the awaited refresh returns after abort handling without waiting for the newer operation; model selection can then observe no published models.
+The interleaving inferred from the code (not instrumented) is: the awaited startup refresh is in flight; the registration-triggered refresh finishes its config load later; its rebuild supersedes the awaited refresh; the awaited refresh returns after abort handling without waiting for the newer operation; model selection can then observe no published models. The relative completion order of the two config loads was inferred, not measured.
 
 ## Synthetic reproduction evidence
 
-A read-only scout ran the real Pi ModelRuntime with a synthetic provider, without the bridge, offline and without a models.json. It reproduced the register-then-awaited-refresh startup shape:
+A separate read-only investigation ran the real Pi ModelRuntime with a synthetic provider, without the bridge, offline and without a models.json. It reproduced the register-then-awaited-refresh startup shape:
 
 - Provider callback delayed by 60 ms: 71 of 300 runs returned from the awaited refresh before the model was available.
 - Immediate callback: 0 of 500 runs showed the model missing.
 
-These are synthetic trial counts, not a production frequency or user-impact rate. The controller inspected the cited control flow but did not independently rerun the 300/500 trials. The reproduction script should be attached to the upstream report before posting.
+These are synthetic trial counts, not a production frequency or user-impact rate. The author of this note inspected the cited control flow but did not independently rerun the 300/500 trials. The reproduction script should be attached to the upstream report before posting.
 
-### Proposed regression test (not run)
+### Proposed regression tests (not run)
 
-This test is a design only; it has not been written or run.
+These are designs only; none has been written or run. Which fix upstream should make is open, and the two contracts below need different tests.
 
-1. Give the test provider a refreshModels callback that waits on a gate and then returns two models, `a` and `b`, so that the provider publishes both. Keep the gate closed.
-2. Register the provider and wait until the registration-triggered refresh has entered the callback.
-3. Start the original refresh with refresh({ allowNetwork: false }) and wait until it has entered the callback too.
-4. Call registerProvider again while that discovery is in flight.
-5. Assert that the original refresh does not settle, within a bounded wait, while the gate is closed.
-6. Open the gate, await the original refresh, and assert that both `a` and `b` are present.
+#### Proposed: refresh() waits for the latest superseding generation (later-rebuild path)
 
-Expected on the affected code, from code reading and not observed: RED at step 5, because setProvider() supersedes the original refresh and lets it return while the gate is still closed.
+This design tests one proposed contract: an older refresh() waits for the latest superseding generation. Its bounded-wait assertion is specific to that contract and is not a universal test for every possible fix. It supersedes through rebuildProviders() and clearProviders(), as the startup failure does.
+
+1. Give the test provider a refreshModels callback that records each entry and its context.signal, waits on a gate and then returns two models, `a` and `b`, so that the provider publishes both. Keep the gate closed.
+2. Register the provider and wait, within a bounded wait, until the registration-triggered refresh has entered the callback.
+3. Start the original refresh with refresh({ allowNetwork: false }) without awaiting it, and wait, within a bounded wait, until it has entered the callback too.
+4. Start a second refresh({ allowNetwork: false }), also without awaiting it.
+5. Prove that the later rebuild has superseded the original refresh: wait, within a bounded wait, until the context.signal recorded for the original refresh is aborted and the second refresh has entered the callback.
+6. Assert that the original refresh does not settle, within a bounded wait, while the gate is closed.
+7. Open the gate, await the original refresh within a bounded wait, and assert that both `a` and `b` are present.
+
+Expected on the affected code, from code reading and not observed: RED at step 6, because clearProviders() supersedes the original refresh and lets it return while the gate is still closed.
+
+#### Proposed variant: direct setProvider() supersession (not the startup path)
+
+Replace step 4 with a second registerProvider() call, and in step 5 wait for the callback entry of the refresh that call triggers. This exercises the direct supersession through recomposeProvider() and setProvider() (control flow item 3). It does not exercise the startup path, where a later rebuild supersedes the awaited refresh. Expected on the affected code, from code reading and not observed: RED at step 6, because setProvider() supersedes the original refresh and lets it return while the gate is still closed.
+
+#### Proposed startup-level requirement: startup awaits the registration-triggered refresh
+
+For the alternative fix, where startup awaits the registration-triggered refresh, a separate test has to run at startup level:
+
+- Use the same gated callback returning `a` and `b`. Keep the gate closed until startup reaches initial model selection or a bounded wait expires, then open it.
+- Assert that both `a` and `b` are present when startup reaches initial model selection.
+- Do not require the superseded original refresh itself to remain pending.
+- A pass is evidence only if the same test fails on the affected code, which depends on the later rebuild superseding the awaited refresh. How to force that ordering from a startup-level test is open.
 
 ## Impact on pi-mistral-bridge
 
 ADR-0032 states that Pi awaits the cache phase at startup before picking the initial model (docs/adr/0032-persisted-model-catalog-cache.md:71) and explicitly relies on that ordering (line 140). The synthetic result contradicts the implied stronger assumption that return from the awaited refresh guarantees publication of the callback's models.
 
-No user-facing symptom was reproduced. Statements about a fallback model, a non-interactive exit, or production frequency would currently be inference and should not be presented as observed facts. Cached-start risk, slow store reads, --list-models, --model, and --models were not established by this investigation.
+What was reproduced is the synthetic cache-phase result above: with a real ModelRuntime and no models.json, the awaited refresh returned before the model was available. No end-to-end user-facing symptom was reproduced with the bridge or the Pi CLI. Statements about a fallback model, a non-interactive exit, or production frequency would currently be inference and should not be presented as observed facts. The user-facing impact was not established for the first run without a stored snapshot (ADR-0032 rule 3) or for modelCache: false, which takes that path on every start. It was also not established for cached starts, slow store reads, --list-models, --model, or --models.
 
 The accepted ADR is immutable. Any bridge-side workaround requires a separate Proposed ADR and owner approval; this note proposes no workaround.
 
 ## Suggested upstream investigation
 
 - Define whether refresh() must wait for the latest superseding generation before returning, or whether startup must explicitly await the registration-triggered refresh.
-- Add the gated regression test above against the real ModelRuntime.
+- Add the gated regression test above that matches the chosen contract, against the real ModelRuntime.
 - Check all callers that treat refresh() as a publication barrier, not only initial model selection.
 
 ## Open evidence items before posting
 
 - Reconcile the older spike's immediate-callback failures (Pi 1.10.0, no failure counts) with this investigation's 0 of 500 immediate-callback runs.
 - Attach the synthetic reproduction script and its exact package versions.
-- Independently rerun the reproduction and the proposed regression test.
-- Confirm the upstream issue tracker and supported report format.
+- Record the exact availability probe and the stored-snapshot precondition of the synthetic reproduction before posting; the reproduction script is not yet attached.
+- Independently rerun the reproduction, and run the proposed regression test that matches the chosen contract.
+- Confirm the issue tracker and supported report format for the identified upstream repository (github.com/earendil-works/pi); neither is confirmed.
 - Reproduce or explicitly omit any claimed user-facing symptom.
