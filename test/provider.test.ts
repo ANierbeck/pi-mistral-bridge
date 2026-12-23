@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as acp from '@agentclientprotocol/sdk';
 import {
   createAssistantMessageEventStream,
@@ -4087,46 +4087,59 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
     }
   });
 
-  it('a prompt that cannot be built (tool guide throws after session/new) closes the ACP session and its scope and detaches the state', async () => {
-    const h = makeProvider({ promptScript: textTurnScript });
-    const internals = h.provider as unknown as {
-      scopes: Map<string, BridgeScope>;
-      endWithError: (...args: unknown[]) => Promise<void>;
-    };
-    const renderError = new Error('synthetic tool guide failure');
-    const beforeThrow = { sessionNews: 0, scopes: 0 };
-    vi.mocked(renderToolGuide).mockImplementationOnce(() => {
-      beforeThrow.sessionNews = h.sessionNews();
-      beforeThrow.scopes = internals.scopes.size;
-      throw renderError;
-    });
-    let closeSettled = false;
-    const originalClose = AcpSession.prototype.close;
-    const close = vi.spyOn(AcpSession.prototype, 'close').mockImplementation(async function (
-      this: AcpSession
-    ) {
-      await originalClose.call(this);
-      closeSettled = true;
-    });
-    const prompt = vi.spyOn(AcpSession.prototype, 'prompt');
-    // observes the state and the close progress at the moment the error arrives
-    const atError: { error?: unknown; closeSettled?: boolean; acpSessionId?: string | null } = {};
-    const originalEndWithError = internals.endWithError.bind(h.provider);
-    vi.spyOn(internals, 'endWithError').mockImplementation((...args) => {
-      atError.error = args[4];
-      atError.closeSettled = closeSettled;
-      atError.acpSessionId = (args[1] as { acpSessionId: string | null }).acpSessionId;
-      return originalEndWithError(...args);
-    });
-    try {
+  it.each(['resolves', 'rejects'] as const)(
+    'a prompt that cannot be built (tool guide throws after session/new; session.close() %s) closes the ACP session and its scope and detaches the state',
+    async (closeOutcome) => {
+      const h = makeProvider({ promptScript: textTurnScript });
+      // each cleanup is registered before or as soon as its mock exists, so a
+      // failing setup step or assertion cannot leak it into other tests
+      onTestFinished(() => h.provider.dispose());
+      const internals = h.provider as unknown as {
+        scopes: Map<string, BridgeScope>;
+        endWithError: (...args: unknown[]) => Promise<void>;
+      };
+      const renderError = new Error('synthetic tool guide failure');
+      const beforeThrow = { sessionNews: 0, scopes: 0 };
+      onTestFinished(() => {
+        vi.mocked(renderToolGuide).mockReset();
+      });
+      vi.mocked(renderToolGuide).mockImplementationOnce(() => {
+        beforeThrow.sessionNews = h.sessionNews();
+        beforeThrow.scopes = internals.scopes.size;
+        throw renderError;
+      });
+      let closeSettled = false;
+      const originalClose = AcpSession.prototype.close;
+      const close = vi.spyOn(AcpSession.prototype, 'close');
+      onTestFinished(() => close.mockRestore());
+      close.mockImplementation(async function (this: AcpSession) {
+        await originalClose.call(this);
+        closeSettled = true;
+        if (closeOutcome === 'rejects') throw new Error('synthetic session close failure');
+      });
+      const prompt = vi.spyOn(AcpSession.prototype, 'prompt');
+      onTestFinished(() => prompt.mockRestore());
+      // observes the state and the close progress at the moment the error arrives
+      const atError: { error?: unknown; closeSettled?: boolean; acpSessionId?: string | null } = {};
+      const originalEndWithError = internals.endWithError.bind(h.provider);
+      const endWithError = vi.spyOn(internals, 'endWithError');
+      onTestFinished(() => endWithError.mockRestore());
+      endWithError.mockImplementation((...args) => {
+        atError.error = args[4];
+        atError.closeSettled = closeSettled;
+        atError.acpSessionId = (args[1] as { acpSessionId: string | null }).acpSessionId;
+        return originalEndWithError(...args);
+      });
+
       const turn = await collectStream(
         h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
       );
       // the failure hit after the ACP session and its scope existed
       expect(beforeThrow).toEqual({ sessionNews: 1, scopes: 1 });
       expect(turn.message.stopReason).toBe('error');
-      expect(turn.message.errorMessage).toContain(renderError.message);
-      expect(atError.error).toBe(renderError);
+      // the rendering error reaches the caller, not a failure of the cleanup
+      expect.soft(turn.message.errorMessage).toContain(renderError.message);
+      expect.soft(atError.error).toBe(renderError);
       expect(prompt).not.toHaveBeenCalled();
       expect(h.prompts()).toHaveLength(0);
       // session.close() was called and had settled before the error propagated
@@ -4136,13 +4149,8 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       expect.soft(internals.scopes.size).toBe(0);
       expect.soft(atError.acpSessionId).toBeNull();
       await expectPortRefused(urlOfSessionNew(recordedSessionNews(h)[0]));
-    } finally {
-      vi.mocked(renderToolGuide).mockReset();
-      close.mockRestore();
-      prompt.mockRestore();
-      await h.provider.dispose();
     }
-  });
+  );
 
   it("two overlapping turns on one session key serialize their rebuilds: the superseded first session's scope is closed, not leaked", async () => {
     // Hold the FIRST session/new response back: against the unfixed code
