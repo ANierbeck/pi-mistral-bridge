@@ -427,8 +427,10 @@ describe('PROVIDER_TOOL_GUIDANCE (rebuild prompt tool hint, ADR-0006/0011)', () 
     for (const piTool of ['`pi__bash`', '`pi__edit`', '`pi__write`', '`pi__read`']) {
       expect(PROVIDER_TOOL_GUIDANCE).toContain(piTool);
     }
-    // session-prefixed MCP names: the hint matches by suffix, never a bare callable name
-    expect(PROVIDER_TOOL_GUIDANCE).toMatch(/names end in/);
+    // session-prefixed MCP names: the hint matches the pi__<name> suffix, never a bare callable path
+    expect(PROVIDER_TOOL_GUIDANCE).toContain('callable names end in `pi__<name>`');
+    expect(PROVIDER_TOOL_GUIDANCE).not.toContain('names end in `pi__`:');
+    expect(PROVIDER_TOOL_GUIDANCE).toContain('tool ending in `pi__read`');
     // a refused sensitive read must not be steered around (review finding)
     expect(PROVIDER_TOOL_GUIDANCE).toMatch(/do not work around it/);
     // regression guard: an older phrasing steered around the refusal; keep it out

@@ -357,6 +357,15 @@ function registerProviderWithStartup(
   // abort hook killed the discovery child (AGENTS.md §15). That is a quiet
   // shutdown, not a discovery failure: no warning (commit 828f223).
   let firstDiscovery: Promise<void> | null = null;
+  // Pi may run the cache phase again while that discovery is still pending (a
+  // newer refresh supersedes the waiting one). Every callback keeps its own
+  // bounded wait, but the one slow discovery is reported only once.
+  let discoverySlowWarned = false;
+  const warnDiscoverySlowOnce: ErrorSink = (event) => {
+    if (discoverySlowWarned) return;
+    discoverySlowWarned = true;
+    warn(event);
+  };
   const startFirstDiscovery = (): Promise<void> => {
     firstDiscovery ??= (async (): Promise<void> => {
       try {
@@ -403,7 +412,9 @@ function registerProviderWithStartup(
         await catalog.refresh();
       } else if (catalog.currentModels.length === 0) {
         const restored = config.modelCache && catalog.applyStored(context.stored?.models ?? []);
-        if (!restored) await awaitFirstDiscovery(startFirstDiscovery(), config, warn);
+        if (!restored) {
+          await awaitFirstDiscovery(startFirstDiscovery(), config, warnDiscoverySlowOnce);
+        }
       }
       await persistIfChanged(context);
       // read the list in the same tick the counter drops: a change landing
