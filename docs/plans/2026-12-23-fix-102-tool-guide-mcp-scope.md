@@ -35,12 +35,14 @@ family-only path. Pure `renderToolGuide()` unit tests with an explicit
 
 ## Open decisions
 
-- Issue #102 stays referenced as `refs #102`, not closed by a merge keyword;
-  the owner decides when to close it after the fix is released.
+Resolved on 2026-12-23: the owner explicitly instructed closing #102 before a
+release; it was closed as completed with a pointer to `36edb81`, while the
+merge commit keeps the `refs #102` reference. Push, PR creation and merge for
+the fix were completed as PR #109.
+
 - No run against the real `vibe-acp` is included. Such a run needs a separate
   owner approval with an explicit prompt/model budget (AGENTS.md sections 4
   and 13).
-- Push, PR creation and merge each need the owner's explicit GO.
 
 ## Verified against
 
@@ -151,9 +153,10 @@ Dispatch the builtin `reviewer` using the `requesting-code-review` skill and
 the filled template. Resolve every Critical or Important finding with the same
 red-first bar. The controller reads the diff and re-runs the gates.
 
-### Task 6: Commit locally and stop for the owner GO — Done locally with this commit; push/PR require owner GO
+### Task 6: Commit, push, PR and merge — Done, merged as `36edb81` (PR #109)
 
-Batch the logical fix into one conventional `fix:` commit with the red
+The logical fix was batched into one conventional `fix:` commit with the red
 evidence, gates, `Assisted-by: pi coding agent (router/dynamic)` and the
-required generator trailer. Do not push, open a PR, merge, tag, release or
-publish without the owner's explicit GO.
+required generator trailer. Push, PR creation and merge were explicitly
+approved by the owner and completed as PR #109. No tag, release or publish
+was performed.
