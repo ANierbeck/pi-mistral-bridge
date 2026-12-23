@@ -4137,6 +4137,7 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       expect.soft(atError.acpSessionId).toBeNull();
       await expectPortRefused(urlOfSessionNew(recordedSessionNews(h)[0]));
     } finally {
+      vi.mocked(renderToolGuide).mockReset();
       close.mockRestore();
       prompt.mockRestore();
       await h.provider.dispose();
