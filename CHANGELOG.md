@@ -26,6 +26,9 @@ Semantic Versioning.
   under `pi-coding-agent` was below that parent's declared version; every copy
   now resolves to 11.0.13, outside the GHSA-3924-r96c-gp9w range
   (11.0.6-11.0.9).
+- Dev tooling only: a version-scoped override resolves `semver` under
+  `pi-coding-agent` 1.11.0 to `>=7.8.6 <8` (7.8.5 is in the
+  GHSA-rfgr-cjwv-66j6 range). It no longer applies once the Pi version changes.
 
 ## 0.5.0 - 2026-12-14
 
