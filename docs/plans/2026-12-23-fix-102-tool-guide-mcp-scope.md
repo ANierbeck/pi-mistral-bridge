@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed (2026-12-23). Owner design approval is required before any test or
-production-code edit.
+Approved (2026-12-23); implementation in progress. The owner approved the
+design before any test or production-code edit.
 
 ## Problem
 
@@ -30,7 +30,6 @@ family-only path. Pure `renderToolGuide()` unit tests with an explicit
 
 ## Open decisions
 
-- Owner approval of this design is pending.
 - Issue #102 stays referenced as `refs #102`, not closed by a merge keyword;
   the owner decides when to close it after the fix is released.
 - No run against the real `vibe-acp` is included. Such a run needs a separate
