@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
-## Unreleased
+## 0.5.1 - 2026-12-23
 
 ### Fixed
 
@@ -16,6 +16,19 @@ Semantic Versioning.
   the `<name>` placeholder was missing.
 - The `discovery-slow` startup warning is reported once per first discovery,
   also when Pi runs the cache phase again while that discovery is still pending.
+
+### Dependencies
+
+- Bundled `@agentclientprotocol/sdk` 2.13.2 -> 2.15.0,
+  `@modelcontextprotocol/sdk` 1.32.2 -> 1.32.3 and `hono` 4.13.21 -> 4.13.28.
+- Dev tooling only: the Pi devDependencies are aligned from 1.10.0 to 1.11.0,
+  and the scoped `minimatch` 11.0.10 overrides are removed. Only the override
+  under `pi-coding-agent` was below that parent's declared version; every copy
+  now resolves to 11.0.13, outside the GHSA-3924-r96c-gp9w range
+  (11.0.6-11.0.9).
+- Dev tooling only: a version-scoped override resolves `semver` under
+  `pi-coding-agent` 1.11.0 to `>=7.8.6 <8` (7.8.5 is in the
+  GHSA-rfgr-cjwv-66j6 range). It no longer applies once the Pi version changes.
 
 ## 0.5.0 - 2026-12-14
 
