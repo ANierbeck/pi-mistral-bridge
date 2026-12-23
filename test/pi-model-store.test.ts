@@ -89,6 +89,12 @@ interface Wired {
   /** The provider config the extension handed to `registerProvider` (last call). */
   config: () => any;
   registrations: () => number;
+  /**
+   * Resolves once a live (`allowNetwork`) `refreshModels` call was made and
+   * every call so far has settled, store writes included. `runtime.refresh()`
+   * is no such barrier: superseded, it returns while the callback still runs.
+   */
+  liveRefreshSettled: () => Promise<void>;
 }
 
 /** Wires the extension into a REAL ModelRuntime: `pi.registerProvider` forwards to it. */
@@ -103,11 +109,30 @@ async function wire(
   const fake = makeFakeSpawn({ ...behavior, modelOptions: options });
   let last: any;
   let count = 0;
+  let liveCalls = 0;
+  const pending: Promise<unknown>[] = [];
+  /** Passes Pi's call through and records the promises `liveRefreshSettled` awaits. */
+  const tracked = (config: any) => ({
+    ...config,
+    refreshModels: (context: any) => {
+      if (context.allowNetwork) liveCalls++;
+      const call = config.refreshModels({
+        ...context,
+        publish: (publication: unknown) => {
+          const write = context.publish(publication);
+          pending.push(write);
+          return write;
+        },
+      });
+      pending.push(call);
+      return call;
+    },
+  });
   const pi = {
     registerProvider: (name: string, config: unknown) => {
       last = config;
       count++;
-      rt.registerProvider(name, config as never);
+      rt.registerProvider(name, tracked(config) as never);
     },
     registerTool: () => {},
     registerCommand: () => {},
@@ -124,7 +149,19 @@ async function wire(
       onAnomaly: () => {},
     }
   );
-  return { rt, fake, wired, config: () => last, registrations: () => count };
+  const liveRefreshSettled = async (): Promise<void> => {
+    await waitFor(() => liveCalls > 0, 'live refreshModels call');
+    // indexed on purpose: promises recorded while waiting are awaited too
+    for (let i = 0; i < pending.length; i++) await Promise.allSettled([pending[i]]);
+  };
+  return {
+    rt,
+    fake,
+    wired,
+    config: () => last,
+    registrations: () => count,
+    liveRefreshSettled,
+  };
 }
 
 async function waitFor(cond: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
@@ -360,6 +397,7 @@ describe('persisted model catalog through Pi’s own model store (ADR-0032)', ()
       try {
         await cachePhase(w);
         await w.rt.refresh({ allowNetwork: true });
+        await w.liveRefreshSettled(); // the live discovery and any store write are over
         expect(await modelsOf(w.rt, ['api-one', 'api-two'])).toEqual(['api-one', 'api-two']); // still served
         expect(w.fake.spawns.length).toBeGreaterThan(0); // the live attempt did run
         expect(storeText(env)).toBe(before);
