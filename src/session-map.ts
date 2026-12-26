@@ -21,8 +21,9 @@
  *   `digestOfSentPrefix` and only new user message(s) follow: send just
  *   {@link renderDelta} of them (ADR-0003).
  * - `rebuild` — anything else (no session yet, dirty after abort/crash/
- *   steering, model or thinking switch, changed system prompt, edited/compacted history):
- *   new ACP session, prompt = system prompt + HISTORY_PREAMBLE + transcript (ADR-0003).
+ *   steering, model or thinking switch, changed system prompt or tool set,
+ *   edited/compacted history): new ACP session, prompt = system prompt +
+ *   tool guide + HISTORY_PREAMBLE + transcript (ADR-0003, ADR-0023).
  */
 import { createHash } from 'node:crypto';
 import type { Message, ToolResultMessage } from '@earendil-works/pi-ai';

@@ -2,7 +2,7 @@
 
 ## Status
 
-in progress — implementation and review fixes merged via PR #94 and released
+done — implementation and review fixes merged via PR #94 and released
 in 0.5.0 (2026-12-14). The owner-approved integration run against the real
 `vibe-acp` was NOT performed before release and remains open; it needs
 separate owner approval (PR #96 body). Companion ADR:

@@ -7,8 +7,10 @@ body:
       value: |
         Do **not** paste prompts, session content, API keys or tokens. Debug logs
         contain full prompts and tool results: attach only the lines you have read
-        and are happy to publish. Bridge error records (`errors-<pid>.jsonl`) are
-        content-free and safe to paste.
+        and are happy to publish. Bridge error records (`errors-<pid>.jsonl`) hold
+        no prompts or tool data, but some include local file paths (e.g.
+        `config-project-key-ignored` names the project config path) — check
+        before pasting.
         For a security problem, do not post details here (see CONTRIBUTING.md).
   - type: textarea
     id: what

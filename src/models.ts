@@ -80,7 +80,7 @@ export interface DiscoveredModel {
   /**
    * The thinking levels Vibe reports for this model
    * ({@link MODEL_OPTION_META_THINKING_LEVELS}, vibe-acp 3.2.0+); undefined
-   * when the option carries none (ADR-0015).
+   * when the option carries none (ADR-0024).
    */
   thinkingLevels?: string[] | undefined;
 }

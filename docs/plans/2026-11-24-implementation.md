@@ -6,7 +6,7 @@
 ## Status
 
 Done (approved 2026-11-24; T1-T8 implemented in 0.1.0; follow-up work
-through 0.5.0).
+through 0.6.0).
 
 ## Problem
 
@@ -25,7 +25,7 @@ real `vibe-acp` only with per-run owner approval (`MISTRAL_BRIDGE_IT=1`).
 
 None — the original GitHub repository/npm publishing decision is resolved:
 the public repository and PR flow (§8) exist, and npm publishing is active
-(`@anierbeck/pi-mistral-bridge` latest 0.5.0, verified 2026-12-22).
+(`@anierbeck/pi-mistral-bridge` latest 0.6.0).
 
 ## Verified against
 

@@ -22,8 +22,8 @@
  * the prompt response, cost is
  * forced to 0 (ADR-0003).
  *
- * Wire shapes verified against `vibe-acp` 3.1.4 —
- * docs/research/2026-11-24-vibe-acp-surface.md.
+ * Wire shapes verified against `vibe-acp` 3.1.4 (base surface; later additions
+ * name their own version in place) — docs/research/2026-11-24-vibe-acp-surface.md.
  */
 import { spawn } from 'node:child_process';
 import { join, posix } from 'node:path';
@@ -384,9 +384,10 @@ function contextReading(used: unknown, meta: Record<string, unknown>): number {
  * `session/request_permission` (Vibe's agent / subagent / self builtins are
  * outside this gate, ADR-0011 Consequences; docs/research/2026-11-24-vibe-acp-surface.md,
  * paid run prompt 2: `tool_denied` / `approvalSource:"never"` without any
- * request to the client). (b) Permission requests are approved only for
- * bridge tools: a request for any other toolCallId — a read Vibe flagged,
- * or an anomaly — is answered `reject_once` and logged.
+ * request to the client). (b) Permission requests are answered `allow_once`
+ * for bridge tools and for allowed `read_file` calls (ADR-0014); a request for
+ * any other toolCallId — a read Vibe flagged outside the allowlist, or an
+ * anomaly — is answered `reject_once` and logged.
  */
 export function isBridgeToolName(
   toolName: unknown,

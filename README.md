@@ -74,8 +74,9 @@ pi install npm:@anierbeck/pi-mistral-bridge
 Or from a local checkout:
 
 ```bash
-npm ci
-npm run build
+# run from the directory that CONTAINS the checkout
+npm ci --prefix pi-mistral-bridge
+npm run build --prefix pi-mistral-bridge
 pi install ./pi-mistral-bridge   # or an absolute path to the checkout
 ```
 
@@ -92,8 +93,8 @@ Restart or `/reload` Pi afterwards.
    agent loop. (Do not use `mistral/<id>`: that is Pi's builtin HTTP provider,
    not this bridge — see the warning above.)
 3. To delegate a task to Vibe itself, ask the agent to use the `ask_vibe` tool
-   (for example: "use ask_vibe to …"), or invoke `ask_vibe` directly from the
-   input line.
+   (for example: "use ask_vibe to …"). `ask_vibe` is a tool only — there is no
+   slash command for it.
 
 ## Commands
 
@@ -101,16 +102,18 @@ Two slash commands make the bridge's state readable inside Pi:
 
 | Command | What it does |
 | --- | --- |
-| `/mistral-bridge.doctor` | One sanitized report: provider name, `vibe-acp` command, which config files exist (global and project), the effective timeouts plus the `ask_vibe` and debug state, the registered models with their Vibe aliases, where the list came from (Pi's stored snapshot or a live discovery, with its age), the `vibe-acp` version, the last discovery outcome, and a remediation hint when something is wrong. Never prints tokens or prompt content. |
+| `/mistral-bridge.doctor` | One sanitized report: provider name, `vibe-acp` command, which config files exist (global and project), the effective timeouts plus the `ask_vibe` and debug state, the registered models with their Vibe aliases, where the list came from (Pi's stored snapshot or a live discovery, with its age), the `vibe-acp` version, the last discovery outcome, and a remediation hint when something is wrong. `heartbeatIntervalMs` and `providerAllowedReadPaths` are not included. Never prints tokens or prompt content. |
 | `/mistral-bridge.models [refresh]` | Lists the registered models with their aliases; `refresh` runs a fresh discovery first (the same code path as the background refresh). |
 
-Warnings and anomalies are shown through Pi's UI (`ui.notify`) once a session
-is running, so they appear in the transcript rather than being written to the
-raw terminal; stderr is used only before `session_start`. Repeated errors of
+Errors (not warnings) are shown through Pi's UI (`ui.notify`) once a session
+is running, so they appear in the transcript; warnings go to the error log
+only. Nothing is written to stderr on the runtime path. Repeated errors of
 one category are rate-limited to one notification per minute per category, and
 the notified message carries the running total (`(N occurrences)`); the error
-log records every event unsuffixed. In print/RPC mode (`hasUI: false`) command
-output goes to stdout.
+log records every event unsuffixed. Warning categories include
+`provider-tool-set-changed`, `provider-no-tools`, `usage-implausible` and
+`vibe-compaction`. In print/json mode (`hasUI: false`) command output goes to
+stdout; TUI and RPC modes show it through `ui.notify`.
 
 ## The two modes
 
@@ -181,9 +184,12 @@ on `vibe-acp` >= 3.0 plan mode no longer exists, so `plan` falls back to `ask`
 in the tool result. Vibe's permission requests are shown in Pi's UI; "Allow always" is
 remembered for the current Pi session only (never sent to Vibe, not saved);
 without a UI (print mode, subagents) requests are rejected, unless
-`askVibe.autoApprove` is explicitly enabled. The tool result includes a summary of changed files.
+`askVibe.autoApprove` is explicitly enabled (headless only; with a UI the dialog
+is still shown). The tool result includes a summary of changed files.
 Errors map like in provider mode, including the `Mistral Vibe quota exceeded`
-prefix for quota errors. See
+prefix for quota errors. Calls are serialized (one sub-agent at a time), the
+answer is cut at 20,000 characters, and no Pi transcript is sent — the prompt
+is the `question` verbatim. See
 [ADR-0004](docs/adr/0004-askvibe-agent-mode-and-permission-bridge.md).
 
 ## Limitations
@@ -207,6 +213,14 @@ prefix for quota errors. See
   with a "did not finish within `<n>` ms" result (see Provider mode above).
 - **AskVibe `plan` mode no longer exists on `vibe-acp` >= 3.0** and falls
   back to `ask` (likewise `edit` falls back `accept-edits` → `ask`).
+- **A dead turn gets one corrective prompt, then fails.** A response that
+  imitates a tool call as plain text and calls nothing gets exactly one fixed
+  corrective prompt in the same ACP session; if the next response is still a
+  dead turn, the turn fails with a `mistral-bridge:` error (ADR-0010).
+- **Pi thinking levels come from what Vibe reports.** The levels Pi offers for
+  a `mistral-bridge` model are the ones Vibe reports on the model's config
+  option (`_meta.thinking_levels`, vibe-acp 3.2.0+); a model that reports none
+  offers no thinking-level choice (ADR-0024).
 - **Thinking-level turns assume Vibe's default provider.** A turn that runs at
   a Pi-chosen thinking level starts its `vibe-acp` process with a
   `VIBE_MODELS` entry that names Vibe's built-in `mistral` provider
@@ -330,7 +344,7 @@ The bridge reads two JSON files; the project file overrides the global one
 key by key, except for security-sensitive keys (see Trust model below):
 
 - `~/.pi/agent/mistral-bridge.json` — global (user-level)
-- `.pi/mistral-bridge.json` — project-level, relative to the project root
+- `.pi/mistral-bridge.json` — project-level, read from Pi's working directory when the extension loads (no upward search)
 
 If you move Pi's agent directory (`PI_CODING_AGENT_DIR` or `--agent-dir`), the
 bridge follows: the global config, the logs and the provider read allow- and
@@ -343,10 +357,11 @@ ignored; invalid values are a hard error that names the file and the key.
 **Trust model.** The project file is repository-controlled input: it may set
 non-sensitive keys, but **not** security-sensitive ones. `vibeAcpPath`
 (spawned as a program), `providerAllowedReadPaths` (widens provider-mode
-file reads), `askVibe.autoApprove` (auto-approves Vibe permission
-requests) and `debug` (persists full prompts and tool inputs/outputs to the
+file reads), `askVibe.autoApprove` (answers Vibe permission requests
+headless) and `debug` (persists full prompts and tool inputs/outputs to the
 debug log under your home directory) are honoured **only from the global
-file**. Such a key in the project file is ignored and produces a warning
+file**. `askVibe.defaultMode` may be set from the project file only to
+**tighten** it (e.g. `edit` → `ask`), never to loosen it (ADR-0022). Such a key in the project file is ignored and produces a warning
 record of the form `project config key "<key>" ignored (global-only,
 ADR-0020): <path>`, naming the key and the project file path, never the
 value. **The warning is written to the error log only
@@ -360,15 +375,15 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | Key                     | Default       | What it does                                                                                                                                                              |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `vibeAcpPath`           | `"vibe-acp"`  | Command or path used to spawn the `vibe-acp` process. **Global file only** (ADR-0020); a project file setting it is ignored with a warning.                                |
-| `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with a provider Pi already registers (e.g. Pi's builtin `mistral`); in that case the bridge registers nothing and warns. |
+| `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with Pi's builtin providers or `mistral` (checked at runtime against pi-ai's builtin catalog); in that case the bridge registers nothing and reports an error (`provider-name-collision`). A name already used by `models.json` or another extension is **not** detected — the bridge would replace that provider's model list. |
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
-| `askVibe.autoApprove`   | `false`       | Auto-approve Vibe permission requests in AskVibe mode. Off by default; without a UI, permission requests are always rejected regardless. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
+| `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
 | `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/` (authorization headers and tokens redacted). Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
-| `heartbeatIntervalMs`   | `60000`       | While a Vibe tool call is in progress (e.g. the `self.wait` builtin, silent for up to 240 s), the provider stream emits an empty-delta heartbeat event every this many milliseconds so downstream inactivity detectors do not abort healthy turns. If the tool call is the first thing in the turn (no text or thinking block open yet), the first beat opens a thinking block with one visible line, "Vibe tool call still running; keeping the stream alive." (ADR-0031). With `debug` on, every beat and that indicator are recorded content-free as `ev: "heartbeat"` entries in `mcp-bridge-<pid>.jsonl`, linked to the session's `vibe-acp-*` log by `acpSessionId`. `0` disables. Silence with no tool call in progress (a stalled model stream) is never masked. |
+| `heartbeatIntervalMs`   | `60000`       | While a Vibe tool call is in progress (e.g. the `self.wait` builtin, silent for up to 240 s), the provider stream emits an empty-delta heartbeat event every this many milliseconds so downstream inactivity detectors do not abort healthy turns. If the tool call is the first thing in the turn (no text or thinking block open yet), the first beat opens a thinking block with one visible line, "Vibe tool call still running; keeping the stream alive." (ADR-0031). With `debug` on, every beat and that indicator are recorded content-free as `ev: "heartbeat"` entries in `mcp-bridge-<pid>.jsonl`, linked to the session's `vibe-acp-*` log by `acpSessionId`. `0` disables; values 1–999 ms are a config error (minimum 1000 ms). Silence with no tool call in progress (a stalled model stream) is never masked. |
 | `discoveryTimeoutMs`    | `30000`       | Timeout for the short-lived discovery `vibe-acp` process that reads the model list at startup.                                                                             |
 | `startupDiscoveryTimeoutMs` | `10000`   | How long Pi's model setup waits for the first model discovery when no stored snapshot exists yet, before startup continues anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). Not used while a snapshot is served. |
 | `modelCache`            | `true`        | ADR-0032: keep the discovered model list in Pi's own model store and serve it at startup without spawning `vibe-acp`. `false` ignores the stored snapshot, persists nothing and discovers on every start. |

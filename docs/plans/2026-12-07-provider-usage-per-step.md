@@ -2,10 +2,12 @@
 
 ## Status
 
-in progress — 2026-12-07. Approved by the owner 2026-12-07 ("Mir gefallen die
-Pläne"); open decisions taken as recommended (last step only, per-step
-deltas, no ADR). Tasks 1-5 implemented on `fix/provider-usage-per-step`; task 6
-(integration check) waits for the owner's approval of a run.
+done — released in 0.3.0 (PR #45, merged 2026-12-08). Approved by the owner
+2026-12-07 ("Mir gefallen die Pläne"); open decisions taken as recommended
+(last step only, per-step deltas, no ADR). Tasks 1-5 implemented on
+`fix/provider-usage-per-step`. For Task 6 (integration check against the real
+`vibe-acp`) no record of such a run exists in this plan or in `docs/research/`
+(checked 2026-12-26).
 
 ## Problem
 
