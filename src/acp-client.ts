@@ -276,6 +276,25 @@ function toUsage(input: number, output: number, cacheRead: number, totalTokens: 
   return { input, output, cacheRead, cacheWrite: 0, totalTokens, cost: zeroCost() };
 }
 
+/**
+ * Growth of the cumulative counters from `base` to `cumulative`; if any counter
+ * decreased, they were reset and `cumulative` counts from zero.
+ */
+function counterGrowth(base: Usage, cumulative: Usage): Usage {
+  const reset =
+    cumulative.input < base.input ||
+    cumulative.output < base.output ||
+    cumulative.cacheRead < base.cacheRead ||
+    cumulative.totalTokens < base.totalTokens;
+  if (reset) return cumulative;
+  return toUsage(
+    cumulative.input - base.input,
+    cumulative.output - base.output,
+    cumulative.cacheRead - base.cacheRead,
+    cumulative.totalTokens - base.totalTokens
+  );
+}
+
 /** Wire shape of the unstable `session/prompt` response `usage` field. */
 interface WirePromptUsage {
   totalTokens?: unknown;
@@ -650,6 +669,30 @@ export class AcpSession {
   private lastStepUsage: Usage | null = null;
   /** The last context reading Vibe sent, kept across prompts (ADR-0026); 0 = none seen yet. */
   private lastReading = 0;
+  /**
+   * Uncapped counter growth per usage step, summed since the last
+   * {@link takeBilled} (ADR-0034 `billed`). Fed per counter snapshot against
+   * the billed baseline below — separate from `usageBaseline`, which only
+   * serves message.usage (ADR-0026) — so a counter reset between two takes
+   * can neither lose nor double-count growth. `billedPrompt` includes the
+   * cached tokens Vibe's `promptTokens` includes.
+   */
+  private billedPrompt = 0;
+  private billedCompletion = 0;
+  private billedCached = 0;
+  /**
+   * The cumulative counter baseline of `billed` alone; null while no counter
+   * snapshot was seen. The prompt-response fallback feeds it only on the
+   * session's first prompt and only while nothing was counted (null or an
+   * all-zero snapshot): that response is cumulative from zero in every
+   * measured version. Any later response adds nothing — on vibe-acp 3.2.3 a
+   * 2nd+ prompt's response is the per-prompt DELTA
+   * (docs/research/2026-12-26-vibe-acp-usage-telemetry.md section 5), and
+   * storing it as a baseline would inflate the next snapshot's growth. The
+   * next usage_update's cumulative counters then cover the growth.
+   */
+  private billedBaseline: Usage | null = null;
+  private promptsStarted = 0;
   /** True once a usage_update of the ACTIVE prompt was mapped (the response usage is then ignored). */
   private stepSeenInPrompt = false;
   private usageWarned = false;
@@ -676,6 +719,42 @@ export class AcpSession {
 
   markDirty(): void {
     this.dirtyFlag = true;
+  }
+
+  /**
+   * Counter growth since the previous call, uncapped (ADR-0034 `billed`): the
+   * summed per-step deltas, cleared by the call. `input` excludes the cached
+   * tokens that Vibe's `promptTokens` counter includes.
+   */
+  takeBilled(): { input: number; output: number; cacheRead: number } {
+    const prompt = this.billedPrompt;
+    const completion = this.billedCompletion;
+    const cached = this.billedCached;
+    this.billedPrompt = 0;
+    this.billedCompletion = 0;
+    this.billedCached = 0;
+    return {
+      input: Math.max(0, prompt - cached),
+      output: completion,
+      cacheRead: cached,
+    };
+  }
+
+  /** Vibe's last context reading (ADR-0026); 0 while unknown. */
+  get contextReading(): number {
+    return this.lastReading;
+  }
+
+  /**
+   * Feeds one cumulative counter snapshot into the billed accumulators
+   * (ADR-0034): the uncapped growth against the billed baseline.
+   */
+  private feedBilled(cumulative: Usage): void {
+    const growth = counterGrowth(this.billedBaseline ?? toUsage(0, 0, 0, 0), cumulative);
+    this.billedPrompt += growth.input;
+    this.billedCompletion += growth.output;
+    this.billedCached += growth.cacheRead;
+    this.billedBaseline = cumulative;
   }
 
   /** All toolCallIds seen on this session (permission mapping, ADR-0006). */
@@ -737,6 +816,7 @@ export class AcpSession {
       typeof input === 'string' ? [{ type: 'text', text: input }] : input;
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
+    this.promptsStarted += 1;
     this.stepSeenInPrompt = false;
     // a fresh prompt starts with no tool call in flight
     this.activeToolCalls.clear();
@@ -751,14 +831,18 @@ export class AcpSession {
         prompt: blocks,
       });
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
-      // the response counters are cumulative like the usage_updates (they grow
-      // across the prompts of one ACP session, checked in the debug logs): the
-      // last step seen on the stream wins; only a prompt without any
-      // usage_update derives its step from the response, as a delta
+      // The response usage semantics are version-dependent (measured in the
+      // debug logs, docs/research/2026-12-26-vibe-acp-usage-telemetry.md
+      // section 5): up to vibe-acp 3.2.1 the response counters are cumulative
+      // across the prompts of one ACP session like the usage_updates; on
+      // 3.2.3 the response of a 2nd+ prompt carries the per-prompt delta
+      // instead (1st prompts read the same in both).
+      // The last step seen on the stream wins; only a prompt without any
+      // usage_update derives its step from the response, as a delta.
       const usage =
         this.stepSeenInPrompt && this.lastStepUsage
           ? this.lastStepUsage
-          : this.stepUsage(mapWireUsage(rawUsage, null), undefined, this.lastReading);
+          : this.stepFromResponse(mapWireUsage(rawUsage, null));
       prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
@@ -882,6 +966,17 @@ export class AcpSession {
   }
 
   /**
+   * The step of a prompt that streamed no usage_update, derived from the
+   * prompt response. message.usage keeps the ADR-0026 computation; billed is
+   * fed from the first prompt's response only (see {@link billedBaseline}).
+   */
+  private stepFromResponse(cumulative: Usage): Usage {
+    const nothingCounted = (this.billedBaseline?.totalTokens ?? 0) === 0;
+    if (this.promptsStarted === 1 && nothingCounted) this.feedBilled(cumulative);
+    return this.stepUsage(cumulative, undefined, this.lastReading);
+  }
+
+  /**
    * Usage of the last model call from a cumulative snapshot: the difference to
    * the previous snapshot of this ACP session (`input` excludes the cached
    * tokens that `promptTokens` includes). An unchanged snapshot (Vibe repeats
@@ -890,17 +985,8 @@ export class AcpSession {
    * context window the same update reports (counter semantics changed).
    */
   private stepUsage(cumulative: Usage, contextSize: number | undefined, reading: number): Usage {
-    const base = this.usageBaseline;
-    const reset =
-      cumulative.input < base.input ||
-      cumulative.output < base.output ||
-      cumulative.cacheRead < base.cacheRead ||
-      cumulative.totalTokens < base.totalTokens;
-    const from = reset ? toUsage(0, 0, 0, 0) : base;
-    const prompt = cumulative.input - from.input;
-    const completion = cumulative.output - from.output;
-    const cached = cumulative.cacheRead - from.cacheRead;
-    const total = cumulative.totalTokens - from.totalTokens;
+    const growth = counterGrowth(this.usageBaseline, cumulative);
+    const { input: prompt, output: completion, cacheRead: cached, totalTokens: total } = growth;
     this.usageBaseline = cumulative;
     if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
       return this.repeatLastStep();
@@ -1004,6 +1090,7 @@ export class AcpSession {
       }
       case 'usage_update': {
         const mapped = mapUsageUpdate(update);
+        if (mapped.hasCounters) this.feedBilled(mapped.usage);
         return {
           type: 'usage',
           usage: mapped.hasCounters

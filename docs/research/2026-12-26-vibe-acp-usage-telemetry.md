@@ -3,11 +3,10 @@
 This document is the measured data basis for ADR-0034
 ([request diagnostics on the assistant message](../adr/0034-request-diagnostics-on-the-assistant-message.md)):
 it records what vibe-acp actually reports about usage over ACP - which fields
-arrive, how the counters behave and when - so the cost data fields of the
-diagnostic (`billed`, `contextReading`, `omittedTokens`; planned for step 2 of
-the [plan](../plans/2026-12-26-request-diagnostics.md), not yet recorded by
-the code) can be judged against reality instead of assumption. `[M]` marks a
-measured value, `[I]` an inference from event ordering.
+arrive, how the counters behave and when - so the diagnostics fields
+(`billed`, `contextReading`, `omittedTokens`) can be judged against reality
+instead of assumption. `[M]` marks a measured value, `[I]` an inference from
+event ordering.
 
 Date: 2026-12-26. Verified against vibe-acp 3.2.3 (plus 3.1.4 / 3.2.1 / 3.1.5
 for comparison) on the debug logs the bridge writes under Pi's agent dir
@@ -62,9 +61,8 @@ The initial all-zero snapshot precedes the `session/new` response on the wire
 `usage_update` per log file and session id). vibe-acp schedules it before it
 returns the response (`vibe/acp/agent.py`, `_new_session`, 3.2.3). [I] The
 bridge registers a session only once that response arrived, so it drops the
-snapshot and no counter baseline comes from it. The `billed` fallback planned
-for step 2 (ADR-0034) is not to rely on this: it is to treat an all-zero
-baseline like none.
+snapshot and no counter baseline comes from it. The `billed` fallback does not
+rely on this: it treats an all-zero baseline like none (ADR-0034).
 
 ## 3. Ordering: when a changed usage arrives
 
@@ -92,8 +90,8 @@ batch head in 8698/8702 and 4303/4309 cases. [I] After a tool completion, the
 next changed usage belongs to the **next** model call - the first changed
 usage after a completion follows new thought/message output in 5587 / 1936
 cases, against 480 / 255 directly after the completion. This matches ADR-0034,
-which attributes `billed` (planned for step 2) by arrival: counters that arrive
-while a turn is parked on a tool batch are to count for the next message.
+which attributes `billed` by arrival: counters that arrive while a turn is
+parked on a tool batch count for the next message.
 
 At the end of a prompt [M]:
 
@@ -157,7 +155,8 @@ sample - the baseline risk it carries on 3.2.3 is latent in this data, not
 observed.
 
 Owner decision 2026-12-26: the possible inflation of `message.usage` in this
-case (ADR-0026) is accepted and not changed.
+case (ADR-0026) is accepted and not changed; the README (Diagnostics) names it
+as a known limitation.
 
 ## 6. `cachedTokens` across models [M]
 

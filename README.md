@@ -237,6 +237,9 @@ reports. `details`:
 | `rebuildReason` | Only with `rebuild`: why the ACP session was rebuilt (`new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged`, `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable`) |
 | `sentChars` | Characters of text the bridge handed to Vibe for this message; images and the bridge's own "killed at budget" tool result are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
+| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost. `input` excludes the cached tokens; they are in `cacheRead` |
+| `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
+| `omittedTokens` | The estimate a cut rebuild adds to `usage.totalTokens` (ADR-0033) |
 
 `after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
 authentication or protocol error), and `tool-run-ended` the one after Vibe ended
@@ -251,7 +254,25 @@ an abort, a crash or a dead turn) also hides a model, tool-set or thinking
 switch made at the same time.
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
-change that alters the meaning of a field raises `v`.
+change that alters the meaning of a field raises `v`. A `usage` with a
+non-zero `totalTokens` next to an all-zero `billed` is either a repeated step
+(Vibe repeated its counters) or a prompt that streamed no counters and whose
+response added nothing to `billed` (only the response of a session's first
+prompt can). Summing `billed` over the messages of one ACP session never
+double-counts.
+
+`billed` is not complete in every case. Counters that arrive while a turn is
+parked on a tool batch count for the next message of the same ACP session.
+Counters not yet reported in `billed` when that session is closed are lost,
+for example on a rebuild after `tool-run-ended`, on a model switch or on
+steering.
+
+Known limitation: `message.usage` (not `billed`) can be too high after a prompt
+that streamed no counters. vibe-acp 3.2.3 answers a 2nd+ prompt of a session
+with that prompt's delta, the bridge compares it as a cumulative counter, and
+the next message then counts part of the earlier usage again (`input` and
+`cacheRead` stay capped at the context reading, `output` does not). No such
+prompt occurred in the checked sample.
 
 ## Configuration
 

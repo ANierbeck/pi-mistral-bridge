@@ -53,3 +53,29 @@ export function addSentChars(message: AssistantMessage, chars: number): void {
   const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
   if (details) details['sentChars'] = (details['sentChars'] as number) + chars;
 }
+
+/** The cost data sealed into a message's request diagnostic (ADR-0034). */
+export interface RequestCost {
+  billed: { input: number; output: number; cacheRead: number };
+  contextReading: number;
+  omittedTokens: number;
+}
+
+/**
+ * Seals the cost data into the message's request diagnostic (ADR-0034).
+ * Additive in `billed` because the dead-turn retry (ADR-0010) finishes one
+ * message twice; a message without the diagnostic (its prompt never started)
+ * is left alone.
+ */
+export function sealCost(message: AssistantMessage, cost: RequestCost): void {
+  const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+  if (!details) return;
+  const before = details['billed'] as RequestCost['billed'] | undefined;
+  details['billed'] = {
+    input: (before?.input ?? 0) + cost.billed.input,
+    output: (before?.output ?? 0) + cost.billed.output,
+    cacheRead: (before?.cacheRead ?? 0) + cost.billed.cacheRead,
+  };
+  if (cost.contextReading > 0) details['contextReading'] = cost.contextReading;
+  details['omittedTokens'] = cost.omittedTokens;
+}
