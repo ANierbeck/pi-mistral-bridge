@@ -5,10 +5,13 @@
 
 ## Status
 
-In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list
-and writing the diagnostic always (open decisions 1 and 2). Step 2 is built
-locally ahead of the router test, to see what `vibe-acp` reports; its pull
-request still waits for open decision 3.
+In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list,
+writing the diagnostic always (open decision 1) and the implementation.
+Acceptance of ADR-0034 is still open (open decision 2); it stays Proposed.
+Step 1 is implemented, including the review fixes; its pull request is not yet
+merged. Step 2 is built locally on a separate branch ahead of the router test,
+to see what `vibe-acp` reports; its pull request still waits for open
+decision 3.
 
 ## Problem
 
@@ -31,11 +34,11 @@ a non-zero `usage.totalTokens` says the same.
 
 ## Open decisions
 
-| # | Question | Proposal |
+| # | Question | State |
 |---|---|---|
-| 1 | Written always, or only behind a config flag? | Always: numbers and categories only. |
-| 2 | Accept ADR-0034? | After review of the field list. |
-| 3 | Does the diagnostic survive the router's stream proxy? | The router session tests it against step 1 before step 2 starts. |
+| 1 | Written always, or only behind a config flag? | Decided 2026-12-26: always, numbers and categories only. |
+| 2 | Accept ADR-0034? | Open. The field list is approved, the ADR is not yet accepted. |
+| 3 | Does the diagnostic survive the router's stream proxy? | Open. The router session tests it against step 1. |
 
 Out of scope: the router logging why it switched models (router repo), and
 reducing the number of rebuilds (separate plan).
@@ -59,6 +62,13 @@ proxy, and whether Vibe sends a `usage_update` before a tool call parks.
 ---
 
 ## Step 1 — rebuild data (PR 1)
+
+- [x] Task 1: rebuild categories in `decideFlow`
+- [x] Task 2: attach the diagnostic
+- [x] Review fixes: label hint for `history-diverged`, tests for the dirty
+      causes
+- [ ] Pull request, review, merge
+- [ ] Pointer message to the router session
 
 ### Task 1: rebuild categories in `decideFlow`
 
@@ -171,7 +181,7 @@ In `src/provider.ts` replace every `….dirty = true` with `markDirty`:
 
 | Site | Cause |
 |---|---|
-| `runTurn`, signal already aborted | `abort` |
+| `runTurn`, signal already aborted | `abort`, through `endAborted` |
 | consumeLoop catch (`consume-failed`) | `failure` |
 | `attachAbort` | `abort` |
 | `finishTurn`, failure path | `error.kind === 'aborted' \|\| live.aborted ? 'abort' : 'failure'` |
@@ -181,6 +191,26 @@ In `src/provider.ts` replace every `….dirty = true` with `markDirty`:
 | `endWithError` | `failure` |
 
 `runRebuild` sets `state.dirtyCause = null` next to `state.dirty = false`.
+
+Added after the review: two differences that the previous turn explains would
+otherwise read as `history-diverged`. A label hint names them; it is read only
+by the final fall-through of `decideFlow` and never changes the flow.
+
+```ts
+export type DivergenceHint = 'tool-run-ended' | 'after-failure';
+
+// SessionState (createSessionState: null)
+  divergenceHint: DivergenceHint | null;
+
+// decideFlow, final fall-through
+  return rebuild(state.divergenceHint ?? 'history-diverged', ...);
+
+// finishTurn, before state.pendingToolBatch is cleared
+if (turn.ended && state.pendingToolBatch !== null) state.divergenceHint = 'tool-run-ended';
+else state.divergenceHint = failure !== null ? 'after-failure' : null;
+```
+
+`runRebuild` sets `state.divergenceHint = null` too.
 
 Commit: `refactor: name the cause of every rebuild`
 
@@ -254,11 +284,25 @@ Tool-results branch, directly after `newTurnStream`:
 ```ts
 attachRequest(turnStream.message, {
   flow: 'tool-results',
-  sentChars: decision.results
+  // only still-pending calls: deliverResults ignores a result whose call the
+  // pre-emptive timeout already answered
+  sentChars: results
+    .filter((r) => live.scope.isPending(r.callId))
     .flatMap((r) => r.content)
     .reduce((n, c) => n + (c.type === 'text' ? c.text.length : 0), 0),
   omittedChars: 0,
 });
+```
+
+Dead-turn retry (ADR-0010): the corrective prompt belongs to the same message,
+so `consumeLoop` adds its length with `addSentChars` after `prompt()`
+succeeded:
+
+```ts
+export function addSentChars(message: AssistantMessage, chars: number): void {
+  const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+  if (details) details['sentChars'] = (details['sentChars'] as number) + chars;
+}
 ```
 
 `runRebuild`: declare `let sentChars = 0;` before the `try`, set

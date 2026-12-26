@@ -223,10 +223,11 @@ prefix for quota errors. See
 
 ## Diagnostics
 
-Every assistant message the bridge emits carries one content-free diagnostic
-entry `mistral-bridge.request` (ADR-0034) in the message's `diagnostics`
-array — numbers and fixed categories only, never prompt or tool content. Pi
-stores it in the session file next to the message and copies it into bug
+Every assistant message of a started prompt carries one content-free
+diagnostic entry `mistral-bridge.request` (ADR-0034) in the message's
+`diagnostics` array — numbers and fixed categories only, never prompt or tool
+content. A message that fails before its prompt starts carries none. Pi stores
+the entry in the session file next to the message and copies it into bug
 reports. `details`:
 
 | Field | Meaning |
@@ -234,7 +235,7 @@ reports. `details`:
 | `v` | Format version, `1` |
 | `flow` | `delta`, `tool-results` or `rebuild` |
 | `rebuildReason` | Only with `rebuild`: why the ACP session was rebuilt (`new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged`, `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable`) |
-| `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
+| `sentChars` | Characters of text the bridge handed to Vibe for this message; images and the bridge's own "killed at budget" tool result are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
 
 `after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
@@ -242,7 +243,9 @@ authentication or protocol error), and `tool-run-ended` the one after Vibe ended
 its turn while Pi was still running the tools, for example past the pre-emptive
 tool timeout. `history-diverged` covers every other difference: an edit,
 compaction or fork, and turns that another provider served in between (a router
-switching away and back).
+switching away and back). An `after-*` rebuild of a session left unusable (by
+an abort, a crash or a dead turn) also hides a model, tool-set or thinking
+switch made at the same time.
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
 change that alters the meaning of a field raises `v`.

@@ -58,11 +58,15 @@ Every assistant message of a started Vibe prompt carries one diagnostic:
 | `v` | Format version, `1` |
 | `flow` | `delta`, `tool-results` or `rebuild` |
 | `rebuildReason` | Only with `rebuild`: `new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged` (edit, compaction or fork), `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable` |
-| `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
+| `sentChars` | Characters of text the bridge handed to Vibe for this message; images and the bridge's own "killed at budget" tool result are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
 | `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped; `input` excludes the cached tokens, which are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
 | `omittedTokens` | The estimate ADR-0033 adds to `usage.totalTokens` |
+
+`billed`, `contextReading` and `omittedTokens` are added by the second step of
+the implementation plan; a message recorded by the first step alone does not
+carry them.
 
 The diagnostic is written regardless of `debug`. `billed` is the figure to sum
 for cost; `usage` keeps its meaning (ADR-0026, ADR-0033). A `usage` with a
@@ -85,6 +89,12 @@ change that alters the meaning of a field raises `v`.
 ## Consequences
 
 - Rebuild frequency, cause and token cost can be measured from session files.
+- A dirty session is reported as `after-abort`, `after-dead-turn` or
+  `after-failure` even if the model, the tool set, the thinking level or the
+  system prompt changed at the same time, so switches can be undercounted.
+  Where the session is not dirty, `after-failure` and `tool-run-ended` only
+  replace `history-diverged`: a switch is then still named, but an edit or
+  another provider's turns that came after that turn are not told apart.
 - `billed` attributes by arrival: counters that arrive after a turn parked on a
   tool batch count for the next message. The sum per ACP session is right.
   Counters that arrive after a session's last message are not reported.
