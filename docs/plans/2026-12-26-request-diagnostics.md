@@ -422,8 +422,7 @@ get contextReading(): number
 `cumulative` after a reset; `stepUsage` uses it too. Every `usage_update` with
 counters feeds `billed`. A prompt that streamed none feeds its response usage
 only if it is the session's first prompt and nothing has been counted
-(research note section 5). A response without a `usage` object no longer zeroes
-the `message.usage` baseline.
+(research note section 5).
 
 `src/request-diagnostics.ts`, additive because the dead-turn retry (ADR-0010)
 finishes one message twice:

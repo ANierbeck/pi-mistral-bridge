@@ -25,9 +25,6 @@ Semantic Versioning.
 
 ### Fixed
 
-- A prompt whose response carries no usage object no longer zeroes the
-  cumulative counter baseline behind `message.usage`, which would have
-  counted the next snapshot in full again.
 - A rebuild no longer cuts Pi's history to a fixed 200,000 characters, or every
   tool result to 2,000 characters. The cap follows the model's context window,
   limited by the window Pi's builtin registry lists for the same model id and

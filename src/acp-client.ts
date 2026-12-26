@@ -838,16 +838,11 @@ export class AcpSession {
       // 3.2.3 the response of a 2nd+ prompt carries the per-prompt delta
       // instead (1st prompts read the same in both).
       // The last step seen on the stream wins; only a prompt without any
-      // usage_update derives its step from the response, as a delta
-      // A response without a usage object carries no counters: keep the last
-      // step and do NOT move the cumulative baseline to zero — the next real
-      // snapshot would otherwise be counted in full again (ADR-0034 billed).
+      // usage_update derives its step from the response, as a delta.
       const usage =
         this.stepSeenInPrompt && this.lastStepUsage
           ? this.lastStepUsage
-          : isPlainObject(rawUsage)
-            ? this.stepFromResponse(mapWireUsage(rawUsage, null))
-            : this.repeatLastStep();
+          : this.stepFromResponse(mapWireUsage(rawUsage, null));
       prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));

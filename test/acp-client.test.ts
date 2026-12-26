@@ -2454,7 +2454,7 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       await h.pool.dispose();
     }
   });
-  it('a prompt without any usage keeps the cumulative baseline for the next prompt', async () => {
+  it('a prompt without any usage adds nothing to billed and keeps its baseline (ADR-0026, ADR-0034)', async () => {
     const h = makePool({
       promptScript: async (params, agent, fake) => {
         if (fake.promptCount === 2) return { stopReason: 'end_turn' }; // no usage at all
@@ -2470,13 +2470,15 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       const proc = await h.pool.get('devstral-small');
       const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
       await collect(session.prompt('go'));
-      await collect(session.prompt('again')); // no usage: must not zero the baseline
+      expect(session.takeBilled()).toEqual({ input: 75, output: 20, cacheRead: 5 });
+      await collect(session.prompt('again'));
+      expect(session.takeBilled()).toEqual({ input: 0, output: 0, cacheRead: 0 });
       const third = await collect(session.prompt('once more'));
-      // growth since prompt 1 is 80/20/5 — not the full 160/40/10 a zeroed
-      // baseline would count
-      expect(third.result.usage.input).toBe(75);
-      expect(third.result.usage.output).toBe(20);
-      expect(third.result.usage.cacheRead).toBe(5);
+      // billed: the growth since prompt 1, not the full counters again
+      expect(session.takeBilled()).toEqual({ input: 75, output: 20, cacheRead: 5 });
+      // message.usage is ADR-0026 territory: the usage-less response reads as a
+      // counter reset there, so the next snapshot counts in full
+      expect(third.result.usage).toMatchObject({ input: 150, output: 40, cacheRead: 10 });
     } finally {
       await h.pool.dispose();
     }
