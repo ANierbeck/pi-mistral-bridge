@@ -220,6 +220,15 @@ prefix for quota errors. See
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
+- **After a large rebuild the context reading can be off, and the rebuild can be
+  expensive.** A rebuild sends Pi's history again, up to a cap that follows the
+  model's context window (ADR-0033), so it can cost considerably more tokens than
+  up to 0.5.1. When the history does not fit the cap, `usage.totalTokens`
+  includes an estimate for the part that was cut (four characters per token).
+  That estimate covers the bridge's own cut only: when Vibe compacts a prompt
+  that is over its threshold itself, the reading drops below what Pi holds and
+  Pi does not compact. This happened in
+  [one real run on one model](docs/research/2026-12-26-large-rebuild-real-run.md).
 
 ## Diagnostics
 

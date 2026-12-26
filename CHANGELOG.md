@@ -32,7 +32,9 @@ Semantic Versioning.
   history fits it (ADR-0033).
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
-  history and compacts.
+  history and compacts. This does not cover a compaction by Vibe itself: when a
+  prompt is over Vibe's threshold, the reading drops below what Pi holds and Pi
+  does not compact (seen in one real run, see README "Limitations").
 
 ### Changed
 
