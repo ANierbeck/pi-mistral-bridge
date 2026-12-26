@@ -88,7 +88,7 @@ import {
   type McpBridge,
   type ParkedCall,
 } from './mcp-bridge.ts';
-import { attachRequest, type RequestInfo } from './request-diagnostics.ts';
+import { addSentChars, attachRequest, type RequestInfo } from './request-diagnostics.ts';
 import {
   SessionMap,
   decideFlow,
@@ -1183,6 +1183,8 @@ export class MistralProvider {
       // Dead turn (ADR-0010): finishTurn asked for the one corrective prompt
       try {
         live.prompt = live.session.prompt(DEAD_TURN_CORRECTION_PROMPT);
+        // same message, still open (no await since finishTurn asked for this)
+        addSentChars(live.current.message, DEAD_TURN_CORRECTION_PROMPT.length);
       } catch (error) {
         // sending the corrective prompt failed: end the turn like any prompt
         // failure

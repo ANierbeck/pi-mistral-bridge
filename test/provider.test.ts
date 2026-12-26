@@ -3785,6 +3785,26 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
     };
   };
 
+  it('counts the corrective prompt in sentChars of the same message (ADR-0034)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) =>
+        fake.promptCount === 1
+          ? deadTurnScript(params, agent, fake)
+          : healthyTurnScript(params, agent, fake),
+    });
+    try {
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(h.prompts()).toHaveLength(2);
+      expect(details(message)?.sentChars).toBe(
+        h.prompts()[0].params.prompt[0].text.length + CORRECTIVE_PROMPT.length
+      );
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('dead response: one fixed corrective prompt on the same ACP session; a corrective response with a real tool call ends the turn as toolUse', async () => {
     const h = makeProvider({
       promptScript: async (params, agent, fake) => {

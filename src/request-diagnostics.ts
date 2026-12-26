@@ -2,9 +2,7 @@
  * Request diagnostics on the assistant message (ADR-0034): one content-free
  * `mistral-bridge.request` entry per assistant message of a started prompt —
  * numbers and fixed categories only, never prompts, tool arguments, tool
- * results or error texts (AGENTS.md §8, §15). The module grows with the
- * implementation tasks: the rebuild categories first, then the message
- * diagnostic itself, then the cost data.
+ * results or error texts (AGENTS.md §8, §15).
  */
 import type { AssistantMessage, JsonObject } from '@earendil-works/pi-ai';
 
@@ -48,4 +46,10 @@ export function attachRequest(message: AssistantMessage, info: RequestInfo): voi
     timestamp: Date.now(),
     details,
   });
+}
+
+/** Adds text sent later for the same, still open message (dead-turn retry, ADR-0010). */
+export function addSentChars(message: AssistantMessage, chars: number): void {
+  const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+  if (details) details['sentChars'] = (details['sentChars'] as number) + chars;
 }
