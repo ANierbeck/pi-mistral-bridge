@@ -691,6 +691,162 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  it('counts only the text blocks of a delta with an image in sentChars', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const withImage = user([
+        { type: 'text', text: 'look' },
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      ]);
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), first.message, withImage]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(h.prompts()[1].params.prompt).toHaveLength(2);
+      expect(details(second.message)).toMatchObject({ flow: 'delta', sentChars: 'look'.length });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('names after-abort as the reason of the rebuild that follows an abort', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount > 1) return textTurnScript(params, agent, fake);
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'partial' },
+        });
+        // the prompt settles only when session/cancel arrives
+        return new Promise<acp.PromptResponse>((resolve) => {
+          h.fake.behavior.onCancel = () => resolve({ stopReason: 'cancelled' });
+        });
+      },
+    });
+    try {
+      const controller = new AbortController();
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), {
+        sessionId: 'pi-1',
+        signal: controller.signal,
+      });
+      await waitFor(() => h.prompts().length === 1, 'the first prompt');
+      controller.abort();
+      const first = await collectStream(stream);
+      expect(first.message.stopReason).toBe('aborted');
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'after-abort',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('names after-failure as the reason of the rebuild that follows a crash mid-prompt', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount > 1) return textTurnScript(params, agent, fake);
+        h.fake.children[0].crash(1);
+        return new Promise<acp.PromptResponse>(() => {}); // a dead child never answers
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('error');
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'after-failure',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('names session-unusable when the ACP session died between two turns', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      h.fake.children[0].crash(1);
+      await sleep(20);
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'session-unusable',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('names tool-run-ended when the parked prompt settled before its results arrived', async () => {
+    const release = gate();
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount > 1) return textTurnScript(params, agent, fake);
+        const client = await h.mcpClient();
+        void client.callTool({ name: 'pi__echo', arguments: { text: 'a' } }).catch(() => {});
+        await release.opened;
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      // Holds open the window between the prompt settling and finishTurn
+      // clearing the parked batch: finishTurn is replaced through a cast (pin
+      // pattern) and does nothing for the parked prompt
+      const internals = h.provider as unknown as { finishTurn: (...args: unknown[]) => boolean };
+      const original = internals.finishTurn.bind(h.provider);
+      let held = false;
+      internals.finishTurn = (...args: unknown[]) => {
+        if (held) return original(...args);
+        held = true;
+        return false;
+      };
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      release.open();
+      await waitFor(() => held, 'the parked prompt to settle');
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('run'), first.message, toolResult(call.id, 'echo', 'a')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'tool-run-ended',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
   function gate(): { opened: Promise<void>; open: () => void } {
     let open!: () => void;
@@ -3800,6 +3956,31 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       expect(details(message)?.sentChars).toBe(
         h.prompts()[0].params.prompt[0].text.length + CORRECTIVE_PROMPT.length
       );
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('names after-dead-turn as the reason of the rebuild that follows a dead turn (ADR-0034)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) =>
+        fake.promptCount === 1
+          ? deadTurnScript(params, agent, fake)
+          : healthyTurnScript(params, agent, fake),
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'after-dead-turn',
+      });
     } finally {
       await h.provider.dispose();
     }
