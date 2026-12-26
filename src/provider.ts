@@ -177,6 +177,8 @@ interface TurnStream {
   correctiveSent: boolean;
   /** Content length already checked for imitated tool-call text (ADR-0010). */
   checkedContentLength: number;
+  /** The context window of the call's Pi model; 0 when it names none (ADR-0035). */
+  modelWindow: number;
 }
 
 /** Everything a rebuild needs ({@link MistralProvider.startRebuild} / runRebuild). */
@@ -274,6 +276,25 @@ function zeroUsage(): Usage {
 function withOmitted(usage: Usage, omitted: number): Usage {
   if (omitted === 0 || usage.totalTokens === 0) return usage;
   return { ...usage, totalTokens: usage.totalTokens + omitted };
+}
+
+/**
+ * The reading Pi gets once Vibe compacted the ACP session: a full context, so
+ * that Pi compacts too (ADR-0035). An all-zero usage stays so. Idempotent.
+ */
+function withVibeCompaction(usage: Usage, live: LiveTurn): Usage {
+  if (!live.session.compacted || usage.totalTokens === 0) return usage;
+  const totalTokens = Math.max(
+    usage.totalTokens,
+    live.current.modelWindow,
+    live.session.contextSize ?? 0
+  );
+  return { ...usage, totalTokens };
+}
+
+/** The `message.usage` for what the ACP session reported (ADR-0033, ADR-0035). */
+function piUsage(usage: Usage, live: LiveTurn): Usage {
+  return withVibeCompaction(withOmitted(usage, live.state.omittedTokens), live);
 }
 
 function newAssistantMessage(model: Model<Api>): AssistantMessage {
@@ -607,7 +628,7 @@ export class MistralProvider {
     for (const live of this.live.values()) {
       const turn = live.current;
       if (!turn.ended) {
-        this.sealTurnCost(live);
+        this.sealTurn(live);
         this.endAborted(
           turn.stream,
           live.state,
@@ -1122,7 +1143,7 @@ export class MistralProvider {
       // leave the returned stream open (AGENTS.md §15)
       markDirty(live.state, 'failure');
       try {
-        this.sealTurnCost(live);
+        this.sealTurn(live);
       } catch {
         // the seal must not throw out of this last-resort handler
       }
@@ -1154,6 +1175,7 @@ export class MistralProvider {
       ended: false,
       correctiveSent: false,
       checkedContentLength: 0,
+      modelWindow: isPositiveNumber(model.contextWindow) ? model.contextWindow : 0,
     };
   }
 
@@ -1280,7 +1302,7 @@ export class MistralProvider {
       }
       case 'usage': {
         // cost already forced to 0 (ADR-0003)
-        turn.message.usage = withOmitted(event.usage, live.state.omittedTokens);
+        turn.message.usage = piUsage(event.usage, live);
         // `usage_update.size` is the active model's context window as Vibe
         // applies it (ADR-0005 capability source): feed it to the model
         // catalog, cached per API id (T7, src/models.ts noteContextSize)
@@ -1566,7 +1588,7 @@ export class MistralProvider {
       this.emit(live, { type: 'toolcall_start', contentIndex, partial: turn.message });
       this.emit(live, { type: 'toolcall_end', contentIndex, toolCall, partial: turn.message });
     }
-    this.sealTurnCost(live);
+    this.sealTurn(live);
     turn.message.stopReason = 'toolUse';
     this.emit(live, { type: 'done', reason: 'toolUse', message: turn.message });
     turn.ended = true;
@@ -1577,17 +1599,21 @@ export class MistralProvider {
   }
 
   /**
-   * Seals the cost data (ADR-0034) into the current message's request
-   * diagnostic. A delivered (ended) message is never mutated; counters that
-   * arrive afterwards count for the next message of the ACP session.
+   * Completes the current message before its delivery: the cost data (ADR-0034)
+   * goes into its request diagnostic, and a compaction that arrived after the
+   * last usage still raises its reading (ADR-0035). A delivered (ended)
+   * message is never mutated; counters that arrive afterwards count for the
+   * next message of the ACP session.
    */
-  private sealTurnCost(live: LiveTurn): void {
+  private sealTurn(live: LiveTurn): void {
     const turn = live.current;
     if (turn.ended) return;
+    turn.message.usage = withVibeCompaction(turn.message.usage, live);
     sealCost(turn.message, {
       billed: live.session.takeBilled(),
       contextReading: live.session.contextReading,
       omittedTokens: live.state.omittedTokens,
+      vibeCompacted: live.session.compacted,
     });
   }
 
@@ -1606,7 +1632,7 @@ export class MistralProvider {
   ): boolean {
     const turn = live.current;
     const state = live.state;
-    this.sealTurnCost(live);
+    this.sealTurn(live);
     this.closeText(live);
     this.closeThinking(live);
     // Label hint for a later history-diverged rebuild (ADR-0034). A stream
@@ -1657,7 +1683,7 @@ export class MistralProvider {
       // the dead-turn check (ADR-0010) so dead and dead-again endings keep the
       // token accounting of the most recent ACP result: a corrective response
       // overwrites the dead one, a second dead response leaves its own.
-      turn.message.usage = withOmitted(result.usage, state.omittedTokens);
+      turn.message.usage = piUsage(result.usage, live);
       // Dead turn (ADR-0010): the response imitated a tool call as plain text
       // and called nothing — recover once, then fail explicitly. Only blocks
       // added since the last settle are checked: the first dead response's

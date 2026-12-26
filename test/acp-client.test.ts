@@ -2273,6 +2273,55 @@ describe('context size of a session (ADR-0035)', () => {
   });
 });
 
+describe('compaction of a session (ADR-0035)', () => {
+  const compactionScript: PromptScript = async (params, agent) => {
+    await sendUpdate(agent, params.sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'checkpoint-1',
+      title: 'Compacting conversation',
+      status: 'in_progress',
+      _meta: { checkpoint_kind: 'compaction' },
+    });
+    await sendUpdate(agent, params.sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'checkpoint-1',
+      status: 'completed',
+    });
+    return { stopReason: 'end_turn' };
+  };
+
+  it('marks the session compacted and records one warning', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.compacted).toBe(false);
+      const { events } = await collect(session.prompt('go'));
+      expect(session.compacted).toBe(true);
+      expect(events.map((e) => e.type)).not.toContain('tool_call');
+      expect(h.anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
+        ['warning', 'vibe-compaction'],
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('leaves an AskVibe session (mapAllToolCalls) as it was', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mapAllToolCalls: true });
+      const { events } = await collect(session.prompt('go'));
+      expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_call_update']);
+      expect(session.compacted).toBe(false);
+      expect(h.anomalyEvents).toEqual([]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
 describe('usage: totalTokens is the context reading (ADR-0026)', () => {
   /** A usage_update with cumulative counters, the context reading `used` and optional `lastTurnTotalTokens`. */
   const update = (

@@ -31,6 +31,7 @@ import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Usage } from '@earendil-works/pi-ai';
 import {
+  isCompactionToolCall,
   ACP_CLIENT_NAME,
   MODEL_CONFIG_OPTION_ID,
   PERMISSION_OPTION_ALLOW_ONCE,
@@ -666,6 +667,7 @@ export class AcpSession {
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
   private reportedContextSize: number | undefined;
+  private compactedFlag = false;
   /**
    * `usage_update._meta` and the prompt-response `usage` are CUMULATIVE per ACP
    * session (Vibe 3.1.4); the bridge reports the usage of the last model call
@@ -727,6 +729,16 @@ export class AcpSession {
    */
   get contextSize(): number | undefined {
     return this.reportedContextSize;
+  }
+
+  /**
+   * True once Vibe compacted this session (ADR-0035). Set when the
+   * notification arrives, not when its event is consumed, so it also holds for
+   * a compaction between two prompts or while a turn is parked. Never set on
+   * an AskVibe session.
+   */
+  get compacted(): boolean {
+    return this.compactedFlag;
   }
 
   /** True after a crash or a watchdog kill — the next turn must rebuild (ADR-0003). */
@@ -953,6 +965,10 @@ export class AcpSession {
   /** Routes one `session/update` notification (called by the owning process). */
   handleUpdate(update: acp.SessionUpdate): void {
     this.reportedContextSize = reportedSize(update) ?? this.reportedContextSize;
+    if (!this.mapAllToolCalls && isCompactionToolCall(update)) {
+      this.compactedFlag = true;
+      this.process.reportVibeCompaction();
+    }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       const info: ToolCallInfo = {
         title: update.title ?? '',
@@ -1519,12 +1535,6 @@ export class VibeAcpProcess {
     return classifyAcpError(error);
   }
 
-  /**
-   * `session/request_permission` dispatch: a custom {@link permissionHandler}
-   * (AskVibe mode, ADR-0004) wins; otherwise the provider-mode ADR-0006 bridge
-   * below runs. Every request is answered — never left pending (a pending
-   * request makes `session/cancel` hang on Vibe 3.1.4).
-   */
   /** One content-free warning: a model call reported more tokens than the context window (ADR-0013). */
   reportUsageImplausible(): void {
     this.onAnomaly({
@@ -1534,6 +1544,23 @@ export class VibeAcpProcess {
         'a model call reported more tokens than the context window — usage counters may have changed meaning',
     });
   }
+
+  /** One content-free warning per compaction of a provider session (ADR-0013, ADR-0035). */
+  reportVibeCompaction(): void {
+    this.onAnomaly({
+      severity: 'warning',
+      category: 'vibe-compaction',
+      message:
+        'Vibe compacted its history — the context reading is reported as full so that Pi compacts',
+    });
+  }
+
+  /**
+   * `session/request_permission` dispatch: a custom {@link permissionHandler}
+   * (AskVibe mode, ADR-0004) wins; otherwise the provider-mode ADR-0006 bridge
+   * below runs. Every request is answered — never left pending (a pending
+   * request makes `session/cancel` hang on Vibe 3.1.4).
+   */
 
   private handlePermissionRequest(
     params: acp.RequestPermissionRequest
