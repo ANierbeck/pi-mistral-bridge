@@ -5,11 +5,12 @@
 
 ## Status
 
-In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list,
+Done (2026-12-26). The owner approved the plan, the ADR-0034 field list,
 writing the diagnostic always (open decision 1) and the implementation.
 ADR-0034 was accepted on 2026-12-26 (open decision 2).
 Step 1 is implemented, including the review fixes, and merged with PR #117.
-Step 2 is implemented; open decision 3 no longer holds back its pull request.
+Step 2 is implemented and merged with PR #119. The pointer message to the router
+session was sent and answered (open decision 3). Not released yet.
 
 ## Problem
 
@@ -65,8 +66,8 @@ proxy, and whether Vibe sends a `usage_update` before a tool call parks.
 - [x] Task 2: attach the diagnostic
 - [x] Review fixes: label hint for `history-diverged`, tests for the dirty
       causes
-- [ ] Pull request, review, merge
-- [ ] Pointer message to the router session
+- [x] Pull request, review, merge (PR #117)
+- [x] Pointer message to the router session (sent and answered)
 
 ### Task 1: rebuild categories in `decideFlow`
 
@@ -335,7 +336,7 @@ commit, this plan's path and open decision 3.
 - [x] Task 3: billed tokens per message
 - [x] Review fixes: own counter baseline for `billed`, seal on dispose and
       consume failure
-- [ ] Pull request, review, merge
+- [x] Pull request, review, merge (PR #119)
 
 ### Task 3: billed tokens per message
 

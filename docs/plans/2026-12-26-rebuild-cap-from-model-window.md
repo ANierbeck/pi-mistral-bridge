@@ -2,8 +2,8 @@
 
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
-**Status:** in progress (2026-12-26). Tasks 1 and 2 and the real run are done;
-the branch is reviewed, ADR-0033 is accepted and the merge is open.
+**Status:** done (2026-12-26). Tasks 1 to 3 are done, ADR-0033 is accepted and
+the branch is merged with PR #116 (`1c1f2cf`). Not released yet.
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
@@ -139,5 +139,5 @@ the largest `usage_update.size` observed, commit
    `docs/research/2026-12-26-large-rebuild-real-run.md`. Deviation: not the
    cheapest model. The owner chose the medium model, the case with the small
    window, after the approved free id turned out not to be offered.
-2. Independent review (`requesting-code-review`), ADR-0033 set to Accepted on
+2. (done, PR #116) Independent review (`requesting-code-review`), ADR-0033 set to Accepted on
    the owner's word, PR. Release only on explicit approval.
