@@ -691,6 +691,103 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  describe('holds no content (AGENTS.md §15)', () => {
+    const SENTINEL = 'SENTINEL-CONTENT';
+    const COST_KEYS = ['billed', 'contextReading', 'omittedTokens'];
+    /** Every input the bridge handles carries the sentinel: system prompt, tools, history. */
+    const sentinelContext = (messages: Message[]) =>
+      normalizeContext({
+        systemPrompt: `system ${SENTINEL}`,
+        messages,
+        tools: [{ ...TOOLS[0], description: `description ${SENTINEL}` }],
+      });
+    /** One reply and one usage reading, so the cost fields are sealed too. */
+    const replyScript: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `reply ${SENTINEL}` },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 100,
+        size: 200_000,
+        _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 100 },
+      });
+      return { stopReason: 'end_turn' };
+    };
+
+    function expectContentFree(message: AssistantMessage, flow: string, keys: string[]): void {
+      expect(message.diagnostics).toHaveLength(1);
+      expect(Object.keys(message.diagnostics![0]).sort()).toEqual(['details', 'timestamp', 'type']);
+      expect(details(message)?.flow).toBe(flow);
+      expect(Object.keys(details(message)!).sort()).toEqual(
+        ['v', 'flow', 'sentChars', 'omittedChars', ...keys].sort()
+      );
+      expect(JSON.stringify(message.diagnostics)).not.toContain(SENTINEL);
+    }
+
+    it('in a rebuild', async () => {
+      const h = makeProvider({ promptScript: replyScript });
+      onTestFinished(() => h.provider.dispose());
+      const history = [
+        user(`question ${SENTINEL}`),
+        assistant([
+          { type: 'toolCall', id: 'call-1', name: 'echo', arguments: { text: SENTINEL } },
+        ]),
+        toolResult('call-1', 'echo', `result ${SENTINEL}`),
+        user(`follow-up ${SENTINEL}`),
+      ];
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, sentinelContext(history), { sessionId: 'pi-1' })
+      );
+      // the sentinel reached the prompt, so it could have leaked
+      expect(h.prompts()[0].params.prompt[0].text).toContain(`follow-up ${SENTINEL}`);
+      expectContentFree(message, 'rebuild', ['rebuildReason', ...COST_KEYS]);
+    });
+
+    it('in a tool-results continuation', async () => {
+      const toolOutputs: string[] = [];
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          const args = { text: `argument ${SENTINEL}` };
+          await sendToolCallUpdate(agent, params.sessionId, 'effect-1', args);
+          const client = await h.mcpClient();
+          const result = await client.callTool({ name: 'pi__echo', arguments: args });
+          toolOutputs.push(JSON.stringify(result.content));
+          return replyScript(params, agent, fake);
+        },
+      });
+      onTestFinished(() => h.provider.dispose());
+      const question = user(`question ${SENTINEL}`);
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, sentinelContext([question]), { sessionId: 'pi-1' })
+      );
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      const messages = [question, first.message, toolResult(call.id, 'echo', `result ${SENTINEL}`)];
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, sentinelContext(messages), { sessionId: 'pi-1' })
+      );
+      expect(toolOutputs.join()).toContain(`result ${SENTINEL}`);
+      expectContentFree(second.message, 'tool-results', COST_KEYS);
+    });
+
+    it('in a delta', async () => {
+      const h = makeProvider({ promptScript: replyScript });
+      onTestFinished(() => h.provider.dispose());
+      const messages: Message[] = [user('hello')];
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, sentinelContext(messages), { sessionId: 'pi-1' })
+      );
+      messages.push(first.message, user(`follow-up ${SENTINEL}`));
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, sentinelContext(messages), { sessionId: 'pi-1' })
+      );
+      expect(h.prompts()[1].params.prompt[0].text).toBe(`follow-up ${SENTINEL}`);
+      expectContentFree(second.message, 'delta', COST_KEYS);
+    });
+  });
+
   it('counts only the text blocks of a delta with an image in sentChars', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
     try {
