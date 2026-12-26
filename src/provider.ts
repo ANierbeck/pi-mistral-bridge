@@ -107,6 +107,7 @@ import {
   transcriptBudgetChars,
 } from './transcript.ts';
 import {
+  VIBE_LARGEST_REPORTED_CONTEXT_SIZE,
   sessionMcpServerName,
   type BridgeMcpServer,
   type ThinkingOverride,
@@ -940,7 +941,9 @@ export class MistralProvider {
       ? model.contextWindow
       : FALLBACK_CONTEXT_WINDOW;
     const registryWindow = this.options.registryContextWindow?.(this.modelApiIdFor(model));
-    const maxChars = transcriptBudgetChars(Math.min(modelWindow, registryWindow ?? modelWindow));
+    const maxChars = transcriptBudgetChars(
+      Math.min(modelWindow, registryWindow ?? modelWindow, VIBE_LARGEST_REPORTED_CONTEXT_SIZE)
+    );
     const transcript =
       fullTranscript.length <= maxChars
         ? fullTranscript

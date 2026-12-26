@@ -429,6 +429,16 @@ export const USAGE_UPDATE_META = Object.freeze({
 } as const);
 
 /**
+ * The largest `usage_update.size` vibe-acp has been observed to report (3.2.3),
+ * and the upper limit of the window a rebuild budget is sized by (ADR-0033).
+ * Before Vibe's first size report Pi's registry can list about 1,048,576 tokens,
+ * and a prompt over Vibe's compaction threshold is compacted by Vibe without the
+ * omitted-token count covering it
+ * (docs/research/2026-12-26-large-rebuild-real-run.md).
+ */
+export const VIBE_LARGEST_REPORTED_CONTEXT_SIZE = 400_000;
+
+/**
  * Extension notification method `_config/changed` (3.1.1+,
  * `agent.py:409-415`): admin/org config changed. The bridge must ignore
  * extension notifications it does not know.

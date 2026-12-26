@@ -1490,6 +1490,20 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
     expect(sent).toBe(`[user]\n${LONG_TEXT}`);
   });
 
+  it('never sizes the budget above that of a 400,000 token window', async () => {
+    /** transcriptBudgetChars(400_000) */
+    const largestChars = 1_172_500;
+    const { sent, omitted, totalTokens } = await rebuildOnce(
+      { ...MODEL, contextWindow: 1_048_576 },
+      'x'.repeat(1_300_000),
+      () => 1_048_576
+    );
+    expect(sent.length).toBeLessThanOrEqual(largestChars);
+    expect(sent.length).toBeGreaterThan(largestChars - 100);
+    expect(omitted).toBeGreaterThan(30_000);
+    expect(totalTokens).toBe(100 + omitted);
+  });
+
   it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
     'uses the fallback window for a model contextWindow of %s',
     async (contextWindow) => {

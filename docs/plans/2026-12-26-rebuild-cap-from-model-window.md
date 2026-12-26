@@ -2,7 +2,8 @@
 
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
-**Status:** in progress (2026-12-26).
+**Status:** in progress (2026-12-26). Tasks 1 and 2 and the real run are done;
+the review of the whole branch, ADR acceptance and the PR are open.
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
@@ -14,7 +15,10 @@ fit, and count what was cut in `totalTokens`.
 **Open decisions:** none for this problem. Frequent rebuilds (messages arriving
 while tools run) are a separate problem and get a separate plan.
 
-**Verified against:** `0cb1fe7`, pi 1.11.0, vibe-acp 3.2.3.
+**Verified against:** `0cb1fe7`, pi 1.11.0, vibe-acp 3.2.3 (claims about the
+old behaviour). Progress checked against the git log up to `6ba6bbf` and
+`docs/research/2026-12-26-large-rebuild-real-run.md`. A red run is ticked only
+where a commit message records it.
 
 Each task is one commit by one worker, red first (§4), with the gates
 `npx tsc --noEmit && npm run lint && npm run format:check && npx vitest run`.
@@ -25,7 +29,7 @@ Each task is one commit by one worker, red first (§4), with the gates
 
 **Files:** `src/transcript.ts`, `test/transcript.test.ts`
 
-**Step 1: failing tests**
+**Step 1: failing tests** (done, `4518306`)
 
 1. `transcriptBudgetChars`: 400,000 gives 1,172,500; 128,000 gives 315,700;
    15,000 gives 13,125 (the 25% floor).
@@ -40,9 +44,10 @@ Each task is one commit by one worker, red first (§4), with the gates
 The two existing truncation tests are adapted: tool results are now cut only
 with a `maxChars` that requires it.
 
-**Step 2:** `npx vitest run test/transcript.test.ts` — 1 to 4 FAIL.
+**Step 2:** `npx vitest run test/transcript.test.ts` — 1 to 4 FAIL. (Not
+recorded for `4518306`; recorded for the tests added in `02482a2`.)
 
-**Step 3: implementation**
+**Step 3: implementation** (done, `4518306`, `02482a2`, `4981e91`)
 
 ```ts
 const WINDOW_SHARE = 0.9;
@@ -68,15 +73,15 @@ means no limit). Render all parts in full. While the joined length exceeds
 `keepTail(all, maxChars)` when `first + '\n\n'`, the marker and the whole newest
 part do not fit `maxChars` together.
 
-**Step 4:** gates. **Step 5:** commit
-`fix: shorten a rebuild transcript only when it does not fit`.
+**Step 4:** gates (done). **Step 5:** commit
+`fix: shorten a rebuild transcript only when it does not fit` (done, `4518306`).
 
 ### Task 2: the provider uses the model window and counts what was cut
 
 **Files:** `src/session-map.ts` (`SessionState`), `src/provider.ts` (rebuild
 render; `case 'usage'`; the settled-result usage write), `test/provider.test.ts`
 
-**Step 1: failing tests** (`makeProvider`, `textTurnScript`; the fake reports
+**Step 1: failing tests** (done, `40b4909`; `makeProvider`, `textTurnScript`; the fake reports
 `totalTokens` 100):
 
 1. `contextWindow: 400_000` and a 300,000-character user message: the prompt
@@ -88,9 +93,9 @@ render; `case 'usage'`; the settled-result usage write), `test/provider.test.ts`
 4. A later rebuild with a short history reports 100.
 5. A turn with all-zero usage stays all zero.
 
-**Step 2:** 1 to 3 FAIL; 4 and 5 are verification tests.
+**Step 2:** 1 to 3 FAIL; 4 and 5 are verification tests. (Red run not recorded.)
 
-**Step 3: implementation.** `SessionState.omittedTokens: number` (initially 0).
+**Step 3: implementation** (done, `40b4909`). `SessionState.omittedTokens: number` (initially 0).
 At the rebuild render:
 
 ```ts
@@ -110,18 +115,27 @@ function withOmitted(usage: Usage, omitted: number): Usage {
 }
 ```
 
-**Step 4:** gates. **Step 5:** CHANGELOG entry, commit
-`fix: size the rebuild cap by the model window and count what was cut`.
+**Step 4:** gates (done). **Step 5:** CHANGELOG entry, commit
+`fix: size the rebuild cap by the model window and count what was cut` (done,
+`40b4909`).
 
 **Follow-up (owner decision 2026-12-26):** the budget's window is the smaller of
 `model.contextWindow` (128,000 when not a positive number) and Pi's registry
 window for the API id (`ModelCatalog.registryContextWindowFor`), commit
-`fix: limit the rebuild cap by the registry window of the model`.
+`fix: limit the rebuild cap by the registry window of the model` (done,
+`015c422`).
+
+**Follow-up (owner decision 2026-12-26):** that window is also never more than
+400,000 tokens (`VIBE_LARGEST_REPORTED_CONTEXT_SIZE`, `src/vibe-protocol.ts`),
+the largest `usage_update.size` observed, commit
+`fix: never size the rebuild cap above a 400,000 token window` (done).
 
 ### Task 3: real run, review, PR
 
-1. One rebuild of about one million characters against the real `vibe-acp`,
+1. (done, `71d9112`) One rebuild of about one million characters against the real `vibe-acp`,
    cheapest model, one prompt (about 300,000 input tokens). **Needs the owner's
-   approval for this run.** Result goes to `docs/research/`.
+   approval for this run.** Result goes to `docs/research/`. Run on
+   `mistral-vibe-cli-latest`; see
+   `docs/research/2026-12-26-large-rebuild-real-run.md`.
 2. Independent review (`requesting-code-review`), ADR-0033 set to Accepted on
    the owner's word, PR. Release only on explicit approval.
