@@ -46,7 +46,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0030](0030-provider-stream-heartbeat.md) | Provider stream heartbeat during silent Vibe tool phases | Accepted | Partially amended by [0031](0031-synthetic-thinking-block-first-action-wait.md) (a due beat with no open block now opens a synthetic thinking block with one visible indicator line) |
 | [0031](0031-synthetic-thinking-block-first-action-wait.md) | Synthetic thinking block when a silent tool phase precedes all content (extends ADR-0030) | Accepted | — |
 | [0032](0032-persisted-model-catalog-cache.md) | Persisted model catalog through Pi's own model store (fast startup) | Accepted | Revisits [0008](0008-implementation-deviations.md) §5 (in-memory catalog only); completes the cache mechanism of [0005](0005-models-and-auth-come-from-vibe.md) that was never implemented |
-| [0033](0033-context-reading-includes-omitted-history.md) | The context reading includes history omitted by the rebuild cap | Proposed | Amends [0026](0026-usage-total-tokens-is-the-context-reading.md) after a capped rebuild |
+| [0033](0033-rebuild-cap-follows-the-model-window.md) | The rebuild cap follows the model's window | Proposed | Replaces the tool-output truncation of [0003](0003-history-delta-with-rebuild-fallback.md); amends [0026](0026-usage-total-tokens-is-the-context-reading.md) after a shortened rebuild |
 
 ## Template
 

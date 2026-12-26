@@ -63,6 +63,32 @@ B. Truncate in the middle: keep the start (compaction summary) and the end.
 C. Derive the cap from the model's window instead of a constant. Fewer
    truncations, but every rebuild then sends more tokens.
 
+## The caps and the model windows
+
+Vibe 3.2.3 reports its own compaction threshold as `usage_update.size`, not the
+model's window (`vibe/app_server/_runtime.py`, `context_window=compaction_threshold`).
+The bridge's logs show 400,000 for every model used. Vibe's model catalog lists
+windows of 1,048,576 tokens for most models and 262,144 for some.
+
+The second cap, 2,000 characters per tool result, removes as much as the first.
+Text between two compactions on 2026-12-23, before and after that cap alone:
+
+| Compaction at (UTC) | full | after the per-result cap |
+|---|---|---|
+| 10:43 | 921k | 524k |
+| 11:30 | 754k | 366k |
+| 12:09 | 340k | 208k |
+| 12:46 | 609k | 374k |
+| 13:34 | 1,088k | 418k |
+| 15:36 | 885k | 568k |
+| 16:37 | 821k | 497k |
+| 17:19 | 872k | 451k |
+| 19:47 | 842k | 563k |
+| 20:13 | 124k | 117k |
+
+The ACP library Vibe ships reads stdio lines up to 50 MiB by default
+(`acp/core.py`), so the transport should not limit a large prompt. Not tested.
+
 ## Router side
 
 The 10 failed turns stored only "[router] All 5 candidate(s) failed." as
