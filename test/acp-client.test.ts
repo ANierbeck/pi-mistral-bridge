@@ -2505,6 +2505,70 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       await h.pool.dispose();
     }
   });
+
+  it('takeBilled never stores a 2nd+ prompt response delta as its baseline (vibe-acp 3.2.3, ADR-0034)', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) {
+          await sendUpdate(agent, params.sessionId, cumulative(100, 20, 0, 120));
+          return { stopReason: 'end_turn' };
+        }
+        if (fake.promptCount === 2) {
+          // no usage_update; on vibe-acp 3.2.3 the response of a 2nd+ prompt
+          // carries the per-prompt DELTA (research note section 5)
+          return {
+            stopReason: 'end_turn',
+            [PROMPT_RESPONSE_USAGE]: {
+              totalTokens: 60,
+              inputTokens: 50,
+              outputTokens: 10,
+              cachedReadTokens: 0,
+            },
+          };
+        }
+        await sendUpdate(agent, params.sessionId, cumulative(200, 40, 0, 240));
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const first = await collect(session.prompt('go'));
+      const billed1 = session.takeBilled();
+      const second = await collect(session.prompt('again'));
+      const billed2 = session.takeBilled();
+      const third = await collect(session.prompt('once more'));
+      const billed3 = session.takeBilled();
+      // message.usage is ADR-0026 territory: byte-identical before and after
+      expect(first.result.usage).toMatchObject({
+        input: 100,
+        output: 20,
+        cacheRead: 0,
+        totalTokens: 120,
+      });
+      expect(second.result.usage).toMatchObject({
+        input: 50,
+        output: 10,
+        cacheRead: 0,
+        totalTokens: 120,
+      });
+      expect(third.result.usage).toMatchObject({
+        input: 150,
+        output: 30,
+        cacheRead: 0,
+        totalTokens: 240,
+      });
+      // billed sums to the final cumulative counters: the response delta of
+      // prompt 2 adds nothing and must not inflate prompt 3's growth
+      expect(billed1).toEqual({ input: 100, output: 20, cacheRead: 0 });
+      expect(billed2).toEqual({ input: 0, output: 0, cacheRead: 0 });
+      expect(billed3).toEqual({ input: 100, output: 20, cacheRead: 0 });
+      expect(billed1.input + billed2.input + billed3.input).toBe(200);
+      expect(billed1.output + billed2.output + billed3.output).toBe(40);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
 });
 
 describe('VibeProcessPool thinking keys (ADR-0024)', () => {
