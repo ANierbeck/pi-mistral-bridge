@@ -268,6 +268,33 @@ describe('decideFlow', () => {
   });
 });
 
+describe('decideFlow: divergence hint (ADR-0034)', () => {
+  const sent = [user('hi'), assistant()];
+  const scenarios: ReadonlyArray<[string, Message[], string, ParkedCall[] | null]> = [
+    ['delta', [...sent, user('again')], 'alias-a', null],
+    ['continueToolResults', [...sent, toolResult('c1')], 'alias-a', batch('c1')],
+    ['an unanswered tool batch', [...sent, user('steer')], 'alias-a', batch('c1')],
+    ['a model switch', [...sent, user('again')], 'alias-b', null],
+    ['diverged history', [user('other')], 'alias-a', null],
+  ];
+
+  it.each(['tool-run-ended'] as const)(
+    'relabels only the history-diverged rebuild and never changes the flow: %s',
+    (hint) => {
+      for (const [name, messages, modelAlias, pending] of scenarios) {
+        const state = stateAfterTurn(sent);
+        state.pendingToolBatch = pending;
+        const input = { messages, modelAlias, systemPrompt: PROMPT };
+        const plain = decideFlow(state, input);
+        state.divergenceHint = hint;
+        expect(decideFlow(state, input), name).toEqual(
+          name === 'diverged history' ? { ...plain, category: hint } : plain
+        );
+      }
+    }
+  );
+});
+
 describe('recordSentPrefix', () => {
   it('records count + digest of the sent prefix (context messages + emitted assistant message)', () => {
     const state = createSessionState('alias-a');

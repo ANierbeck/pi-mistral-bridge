@@ -55,6 +55,11 @@ export interface SessionState {
   dirty: boolean;
   /** Why the session is dirty; null while it is clean (ADR-0034). */
   dirtyCause: DirtyCause | null;
+  /**
+   * Names a `history-diverged` rebuild that the previous turn explains
+   * (ADR-0034). A label only: it never changes the flow.
+   */
+  divergenceHint: 'tool-run-ended' | null;
   /** True once a turn served a non-empty Pi tool list (provider-no-tools anomaly, ADR-0018). */
   hadTools: boolean;
   /**
@@ -97,6 +102,7 @@ export function createSessionState(modelAlias: string): SessionState {
     pendingToolBatch: null,
     dirty: false,
     dirtyCause: null,
+    divergenceHint: null,
     hadTools: false,
     omittedTokens: 0,
   };
@@ -206,7 +212,7 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
   }
 
   return rebuild(
-    'history-diverged',
+    state.divergenceHint ?? 'history-diverged',
     'history diverged from the sent prefix (edit/compaction/fork) — rebuild (ADR-0003)'
   );
 }

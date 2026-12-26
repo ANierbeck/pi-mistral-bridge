@@ -951,6 +951,7 @@ export class MistralProvider {
     state.pendingToolBatch = null;
     state.dirty = false;
     state.dirtyCause = null;
+    state.divergenceHint = null;
     // Render the transcript before this turn's pool.get and bridge.openScope(),
     // so a rendering failure needs no cleanup for this turn's process or scope.
     // The tool guide and prompt text are built later, inside the prompt try block,
@@ -1571,6 +1572,9 @@ export class MistralProvider {
     const state = live.state;
     this.closeText(live);
     this.closeThinking(live);
+    // a stream already ended with its batch still pending: Vibe's turn ended
+    // while Pi was running the tools (ADR-0034)
+    state.divergenceHint = turn.ended && state.pendingToolBatch !== null ? 'tool-run-ended' : null;
     state.pendingToolBatch = null;
 
     if (failure !== null) {

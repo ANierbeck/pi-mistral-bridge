@@ -847,6 +847,51 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  it('names tool-run-ended after a pre-emptive tool timeout ended the Vibe turn', async () => {
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount > 1) return textTurnScript(params, agent, fake);
+          const client = await h.mcpClient();
+          // Pi never answers in time: the bridge answers 'killed at budget'
+          // and Vibe ends its turn on that result (ADR-0006)
+          await client.callTool({ name: 'pi__echo', arguments: { text: 'a' } });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { toolPreTimeoutMs: 100 }
+    );
+    try {
+      // calls through: only observes when the parked prompt has settled
+      const finishTurn = vi.spyOn(
+        h.provider as unknown as { finishTurn: () => boolean },
+        'finishTurn'
+      );
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      await waitFor(() => finishTurn.mock.calls.length === 1, 'the parked prompt to settle');
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('run'), first.message, toolResult(call.id, 'echo', 'late')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      expect(h.sessionNews()).toBe(2); // the flow is a rebuild, as before
+      expect(details(second.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'tool-run-ended',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
   function gate(): { opened: Promise<void>; open: () => void } {
     let open!: () => void;
