@@ -18,6 +18,7 @@ import {
   createSessionState,
   decideFlow,
   hashText,
+  markDirty,
   recordSentPrefix,
   sessionKey,
   type SessionState,
@@ -88,6 +89,7 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/no acp session/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'new-session' });
   });
 
   it('rebuilds when the session is dirty (abort/crash/steering, ADR-0003)', () => {
@@ -100,6 +102,21 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/dirty/i);
+    // dirty without a recorded cause falls back to 'after-failure' (ADR-0034)
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'after-failure' });
+  });
+
+  it.each([
+    ['abort', 'after-abort'],
+    ['dead-turn', 'after-dead-turn'],
+    ['failure', 'after-failure'],
+  ] as const)('names the cause of a dirty session: %s', (cause, category) => {
+    const state = createSessionState('m');
+    markDirty(state, cause);
+    expect(decideFlow(state, { messages: [], modelAlias: 'm', systemPrompt: '' })).toMatchObject({
+      flow: 'rebuild',
+      category,
+    });
   });
 
   it('rebuilds on a model switch (different pool alias, ADR-0007)', () => {
@@ -111,6 +128,7 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/model/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'model-switch' });
   });
 
   it('rebuilds when the system prompt changed', () => {
@@ -122,6 +140,7 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/system prompt/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'system-prompt-changed' });
   });
 
   it('continueToolResults: trailing toolResults answering exactly the pending batch callIds (any order)', () => {
@@ -158,6 +177,7 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/pending|steer/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'tool-batch-unanswered' });
   });
 
   it('rebuilds when the trailing toolResults do not match the pending batch callIds', () => {
@@ -170,6 +190,7 @@ describe('decideFlow', () => {
       systemPrompt: PROMPT,
     });
     expect(decision.flow).toBe('rebuild');
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'tool-batch-unanswered' });
   });
 
   it('delta: prefix digest matches and only new user message(s) follow', () => {
@@ -210,6 +231,7 @@ describe('decideFlow', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/diverg/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'history-diverged' });
   });
 
   it('rebuilds on compaction (history got shorter than the sent prefix)', () => {
@@ -220,6 +242,7 @@ describe('decideFlow', () => {
       systemPrompt: PROMPT,
     });
     expect(decision.flow).toBe('rebuild');
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'history-diverged' });
   });
 
   it('rebuilds when trailing messages after the sent prefix are not user messages', () => {
@@ -230,6 +253,7 @@ describe('decideFlow', () => {
       systemPrompt: PROMPT,
     });
     expect(decision.flow).toBe('rebuild');
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'history-diverged' });
   });
 
   it('rebuilds when nothing new was appended', () => {
@@ -240,7 +264,35 @@ describe('decideFlow', () => {
       systemPrompt: PROMPT,
     });
     expect(decision.flow).toBe('rebuild');
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'history-diverged' });
   });
+});
+
+describe('decideFlow: divergence hint (ADR-0034)', () => {
+  const sent = [user('hi'), assistant()];
+  const scenarios: ReadonlyArray<[string, Message[], string, ParkedCall[] | null]> = [
+    ['delta', [...sent, user('again')], 'alias-a', null],
+    ['continueToolResults', [...sent, toolResult('c1')], 'alias-a', batch('c1')],
+    ['an unanswered tool batch', [...sent, user('steer')], 'alias-a', batch('c1')],
+    ['a model switch', [...sent, user('again')], 'alias-b', null],
+    ['diverged history', [user('other')], 'alias-a', null],
+  ];
+
+  it.each(['tool-run-ended', 'after-failure'] as const)(
+    'relabels only the history-diverged rebuild and never changes the flow: %s',
+    (hint) => {
+      for (const [name, messages, modelAlias, pending] of scenarios) {
+        const state = stateAfterTurn(sent);
+        state.pendingToolBatch = pending;
+        const input = { messages, modelAlias, systemPrompt: PROMPT };
+        const plain = decideFlow(state, input);
+        state.divergenceHint = hint;
+        expect(decideFlow(state, input), name).toEqual(
+          name === 'diverged history' ? { ...plain, category: hint } : plain
+        );
+      }
+    }
+  );
 });
 
 describe('recordSentPrefix', () => {
@@ -328,6 +380,7 @@ describe('decideFlow tool set (ADR-0023)', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/tool set/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'tools-changed' });
   });
 
   it('keeps the delta flow when the Pi tool set is unchanged', () => {
@@ -355,6 +408,7 @@ describe('decideFlow: thinking level (ADR-0024)', () => {
     });
     expect(decision.flow).toBe('rebuild');
     expect(decision.flow === 'rebuild' && decision.reason).toMatch(/thinking/i);
+    expect(decision).toMatchObject({ flow: 'rebuild', category: 'thinking-switch' });
   });
 
   it('keeps the delta flow when the thinking level is unchanged', () => {

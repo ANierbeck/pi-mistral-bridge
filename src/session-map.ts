@@ -27,7 +27,14 @@
 import { createHash } from 'node:crypto';
 import type { Message, ToolResultMessage } from '@earendil-works/pi-ai';
 import type { ParkedCall } from './mcp-bridge.ts';
+import type { RebuildReason } from './request-diagnostics.ts';
 import { digestMessages } from './transcript.ts';
+
+/** Why a session went dirty — the cause behind an `after-*` rebuild category (ADR-0034). */
+export type DirtyCause = 'abort' | 'dead-turn' | 'failure';
+
+/** What the previous turn says about a later `history-diverged` rebuild (ADR-0034). */
+export type DivergenceHint = 'tool-run-ended' | 'after-failure';
 
 /** Recorded state of one Pi session's ACP counterpart. */
 export interface SessionState {
@@ -49,6 +56,13 @@ export interface SessionState {
   pendingToolBatch: readonly ParkedCall[] | null;
   /** True after an abort/crash/steering — the next turn must rebuild (ADR-0003). */
   dirty: boolean;
+  /** Why the session is dirty; null while it is clean (ADR-0034). */
+  dirtyCause: DirtyCause | null;
+  /**
+   * Names a `history-diverged` rebuild that the previous turn explains
+   * (ADR-0034). A label only: it never changes the flow.
+   */
+  divergenceHint: DivergenceHint | null;
   /** True once a turn served a non-empty Pi tool list (provider-no-tools anomaly, ADR-0018). */
   hadTools: boolean;
   /**
@@ -63,7 +77,7 @@ export interface SessionState {
 export type FlowDecision =
   | { flow: 'continueToolResults'; results: readonly ToolResultMessage[] }
   | { flow: 'delta'; newMessages: readonly Message[] }
-  | { flow: 'rebuild'; reason: string };
+  | { flow: 'rebuild'; reason: string; category: RebuildReason };
 
 export interface DecideFlowInput {
   /** The Pi context messages of this streamSimple call. */
@@ -90,9 +104,20 @@ export function createSessionState(modelAlias: string): SessionState {
     toolsDigest: null,
     pendingToolBatch: null,
     dirty: false,
+    dirtyCause: null,
+    divergenceHint: null,
     hadTools: false,
     omittedTokens: 0,
   };
+}
+
+/**
+ * Marks the session dirty with its cause (ADR-0003, ADR-0034). Every site that
+ * dirties a session goes through here so the rebuild category stays named.
+ */
+export function markDirty(state: SessionState, cause: DirtyCause): void {
+  state.dirty = true;
+  state.dirtyCause = cause;
 }
 
 /** sha256 hex of an arbitrary string (system prompts, fallback session keys). */
@@ -120,15 +145,28 @@ function isToolResult(message: Message): message is ToolResultMessage {
  * test/session-map.test.ts.
  */
 export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDecision {
-  const rebuild = (reason: string): FlowDecision => ({ flow: 'rebuild', reason });
+  const rebuild = (category: RebuildReason, reason: string): FlowDecision => ({
+    flow: 'rebuild',
+    category,
+    reason,
+  });
 
-  if (state.dirty) return rebuild('session is dirty (abort/crash/steering) — rebuild (ADR-0003)');
-  if (state.acpSessionId === null) return rebuild('no ACP session yet');
+  if (state.dirty) {
+    return rebuild(
+      `after-${state.dirtyCause ?? 'failure'}`,
+      'session is dirty (abort/crash/steering) — rebuild (ADR-0003)'
+    );
+  }
+  if (state.acpSessionId === null) return rebuild('new-session', 'no ACP session yet');
   if (input.modelAlias !== state.modelAlias) {
-    return rebuild(`model switch ${state.modelAlias} -> ${input.modelAlias} (ADR-0007)`);
+    return rebuild(
+      'model-switch',
+      `model switch ${state.modelAlias} -> ${input.modelAlias} (ADR-0007)`
+    );
   }
   if (input.toolsDigest !== undefined && state.toolsDigest !== input.toolsDigest) {
     return rebuild(
+      'tools-changed',
       'Pi tool set changed since the ACP session was opened — rebuild so the tool guide is current (ADR-0023)'
     );
   }
@@ -136,11 +174,12 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
   if (thinking !== state.thinking) {
     // the level is fixed per vibe-acp process (ADR-0024), so a new level is a new process
     return rebuild(
+      'thinking-switch',
       `thinking switch ${state.thinking ?? 'default'} -> ${thinking ?? 'default'} (ADR-0024)`
     );
   }
   if (state.systemPromptDigest !== hashText(input.systemPrompt)) {
-    return rebuild('system prompt changed (ADR-0003)');
+    return rebuild('system-prompt-changed', 'system prompt changed (ADR-0003)');
   }
 
   // A parked tool batch must be answered exactly by trailing toolResults;
@@ -161,6 +200,7 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
         state.digestOfSentPrefix;
     if (answered) return { flow: 'continueToolResults', results };
     return rebuild(
+      'tool-batch-unanswered',
       'pending tool batch not answered exactly by trailing toolResults (steering/divergence)'
     );
   }
@@ -175,6 +215,7 @@ export function decideFlow(state: SessionState, input: DecideFlowInput): FlowDec
   }
 
   return rebuild(
+    state.divergenceHint ?? 'history-diverged',
     'history diverged from the sent prefix (edit/compaction/fork) — rebuild (ADR-0003)'
   );
 }

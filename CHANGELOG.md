@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Added
+
+- Every assistant message of a started prompt carries a content-free
+  `mistral-bridge.request` diagnostic (ADR-0034): the turn flow (`delta`,
+  `tool-results`, `rebuild`), the rebuild reason, and how many characters
+  were sent or cut from the transcript.
+
 ### Fixed
 
 - A rebuild no longer cuts Pi's history to a fixed 200,000 characters, or every
