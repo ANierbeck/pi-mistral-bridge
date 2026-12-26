@@ -112,6 +112,8 @@ export interface FakeBehavior {
    * be driven deterministically (rebuild serialization, ADR-0018).
    */
   onSessionNew?: (() => Promise<void>) | undefined;
+  /** Sends a `usage_update` with this `size` before the `session/new` response, as vibe-acp does (ADR-0035). */
+  usageSizeBeforeSessionNew?: number | undefined;
   /** The `sessionId` the fake hands out; default 'sess-1'. */
   sessionId?: string | undefined;
   /** The `model` config-option entries of `session/new` (alias = value, API id = description). */
@@ -169,6 +171,13 @@ export function startFakeAgent(opts: FakeAgentOptions): FakeAgent {
       fake.agentCtx = client; // lets a test send updates before the first prompt
       await behavior.onSessionNew?.();
       const sessionId = nextSessionId();
+      if (behavior.usageSizeBeforeSessionNew !== undefined) {
+        await sendUpdate(client, sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 0,
+          size: behavior.usageSizeBeforeSessionNew,
+        });
+      }
       const response: acp.NewSessionResponse = {
         sessionId,
         configOptions: [

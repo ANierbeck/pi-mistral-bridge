@@ -59,6 +59,11 @@ export interface RequestCost {
   billed: { input: number; output: number; cacheRead: number };
   contextReading: number;
   omittedTokens: number;
+  /**
+   * Vibe compacted the ACP session, so `usage.totalTokens` is raised (ADR-0035)
+   * unless the compaction was braked (ADR-0036).
+   */
+  vibeCompacted: boolean;
 }
 
 /**
@@ -78,4 +83,5 @@ export function sealCost(message: AssistantMessage, cost: RequestCost): void {
   };
   if (cost.contextReading > 0) details['contextReading'] = cost.contextReading;
   details['omittedTokens'] = cost.omittedTokens;
+  if (cost.vibeCompacted) details['vibeCompacted'] = true;
 }

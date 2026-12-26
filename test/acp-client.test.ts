@@ -96,6 +96,8 @@ function makePool(
     onCancel?: () => void;
     failInitialize?: boolean;
     onInitialize?: () => Promise<void>;
+    onSessionNew?: () => Promise<void>;
+    usageSizeBeforeSessionNew?: number | undefined;
     logDir?: string;
     providerReadAllowlist?: ProviderReadAllowlist;
   } = {}
@@ -107,6 +109,8 @@ function makePool(
     onCancel: opts.onCancel,
     failInitialize: opts.failInitialize,
     onInitialize: opts.onInitialize,
+    onSessionNew: opts.onSessionNew,
+    usageSizeBeforeSessionNew: opts.usageSizeBeforeSessionNew,
   });
   const logDir = opts.logDir ?? mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-logs-'));
   const pool = new VibeProcessPool({
@@ -1993,6 +1997,32 @@ describe('debug log (AGENTS.md §15)', () => {
   });
 });
 
+describe('AcpSession compaction brake (ADR-0035, ADR-0036)', () => {
+  it('raises the reading of a session opened without brakeCompaction', async () => {
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'checkpoint-1',
+          title: 'Compacting conversation',
+          status: 'in_progress',
+          _meta: { checkpoint_kind: 'compaction' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('hi'));
+      expect(session.compactionRaisesReading).toBe(true);
+      expect(h.anomalies).toContainEqual(expect.stringContaining('reported as full'));
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
 // ---------------------------------------------------------------- T6 slice 1
 // AskVibe plumbing (ADR-0004): session/set_mode, all-tool-call event mapping,
 // a per-process permission-handler override, and a pool that can run without
@@ -2197,6 +2227,181 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);
+    }
+  });
+});
+
+describe('context size of a session (ADR-0035)', () => {
+  const sized = (size: number): acp.SessionUpdate => ({
+    sessionUpdate: 'usage_update',
+    used: 0,
+    size,
+  });
+
+  async function openSession(behavior: Parameters<typeof makePool>[0]) {
+    const h = makePool(behavior);
+    const proc = await h.pool.get('devstral-small');
+    const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+    return { h, session };
+  }
+
+  it('keeps the usage_update.size that arrives before the session/new response', async () => {
+    const { h, session } = await openSession({ usageSizeBeforeSessionNew: 200_000 });
+    try {
+      expect(session.contextSize).toBe(200_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('keeps the size current from later updates', async () => {
+    const { h, session } = await openSession({
+      usageSizeBeforeSessionNew: 200_000,
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, sized(300_000));
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      await collect(session.prompt('go'));
+      expect(session.contextSize).toBe(300_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it.each([undefined, 0])('has no size when Vibe reported %s', async (size) => {
+    const { h, session } = await openSession({ usageSizeBeforeSessionNew: size });
+    try {
+      expect(session.contextSize).toBeUndefined();
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('keeps an early size when a later early update carries none', async () => {
+    const h: ReturnType<typeof makePool> = makePool({
+      onSessionNew: async () => {
+        const agent = h.agents[0].agentCtx!;
+        await sendUpdate(agent, 'sess-1', sized(200_000));
+        await sendUpdate(agent, 'sess-1', sized(0));
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.contextSize).toBe(200_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it.each([
+    [31, 200_000],
+    [32, undefined],
+  ])(
+    'holds 32 early sizes: after %i later unknown ids the own size is %s',
+    async (strangers, contextSize) => {
+      const h: ReturnType<typeof makePool> = makePool({
+        onSessionNew: async () => {
+          const agent = h.agents[0].agentCtx!;
+          await sendUpdate(agent, 'sess-1', sized(200_000));
+          for (let i = 0; i < strangers; i++) {
+            await sendUpdate(agent, `stranger-${i}`, sized(100_000));
+          }
+        },
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        expect(session.contextSize).toBe(contextSize);
+      } finally {
+        await h.pool.dispose();
+      }
+    }
+  );
+
+  it('keeps the sizes of unregistered session ids bounded, dropping the oldest', async () => {
+    const h: ReturnType<typeof makePool> = makePool({
+      // the own session's size arrives first, then those of many unknown ids
+      onSessionNew: async () => {
+        const agent = h.agents[0].agentCtx!;
+        await sendUpdate(agent, 'sess-1', sized(200_000));
+        for (let i = 0; i < 100; i++) await sendUpdate(agent, `stranger-${i}`, sized(100_000));
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.sessionId).toBe('sess-1');
+      expect(session.contextSize).toBeUndefined();
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+describe('compaction of a session (ADR-0035)', () => {
+  const compactionScript: PromptScript = async (params, agent) => {
+    await sendUpdate(agent, params.sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'checkpoint-1',
+      title: 'Compacting conversation',
+      status: 'in_progress',
+      _meta: { checkpoint_kind: 'compaction' },
+    });
+    await sendUpdate(agent, params.sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'checkpoint-1',
+      status: 'completed',
+    });
+    return { stopReason: 'end_turn' };
+  };
+
+  it('marks the session compacted and records one warning', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.compacted).toBe(false);
+      const { events } = await collect(session.prompt('go'));
+      expect(session.compacted).toBe(true);
+      expect(events.map((e) => e.type)).not.toContain('tool_call');
+      expect(h.anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
+        ['warning', 'vibe-compaction'],
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('records a warning for every compaction of the session', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      await collect(session.prompt('go on'));
+      expect(h.anomalyEvents.map((e) => e.category)).toEqual([
+        'vibe-compaction',
+        'vibe-compaction',
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('leaves an AskVibe session (mapAllToolCalls) as it was', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mapAllToolCalls: true });
+      const { events } = await collect(session.prompt('go'));
+      expect(events.map((e) => e.type)).toEqual(['tool_call', 'tool_call_update']);
+      expect(session.compacted).toBe(false);
+      expect(h.anomalyEvents).toEqual([]);
+    } finally {
+      await h.pool.dispose();
     }
   });
 });

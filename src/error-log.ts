@@ -71,6 +71,7 @@ export type ErrorCategory =
   | 'config-unknown-key'
   | 'config-project-key-ignored'
   | 'usage-implausible'
+  | 'vibe-compaction'
   | 'vibe-child-error';
 
 export interface ErrorEvent {

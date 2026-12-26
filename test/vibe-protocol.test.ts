@@ -11,6 +11,7 @@ import {
   buildBridgeToolMetaPrefix,
   buildMcpDisplayNamePrefix,
   buildProviderProcessEnv,
+  isCompactionToolCall,
   DISABLE_AUTO_APPROVE,
   EXT_NOTIFICATION_CONFIG_CHANGED,
   NEVER_SET_ENV_KEYS,
@@ -236,6 +237,33 @@ describe('Vibe-specific ACP _meta / extension surfaces (pinned literals)', () =>
 
   it('pins the session/prompt response usage field (unstable ACP v1 field Vibe populates)', () => {
     expect(PROMPT_RESPONSE_USAGE).toBe('usage');
+  });
+});
+
+describe('compaction tool_call (ADR-0035; vibe-acp 3.2.3)', () => {
+  const toolCall = (meta?: Record<string, unknown>): acp.SessionUpdate => ({
+    sessionUpdate: 'tool_call',
+    toolCallId: 'checkpoint-1',
+    title: 'Compacting conversation',
+    status: 'in_progress',
+    ...(meta ? { _meta: meta } : {}),
+  });
+
+  it('recognises a tool_call with _meta.checkpoint_kind "compaction"', () => {
+    expect(isCompactionToolCall(toolCall({ checkpoint_kind: 'compaction' }))).toBe(true);
+  });
+
+  it('rejects other tool calls, other checkpoint kinds and the follow-up update', () => {
+    expect(isCompactionToolCall(toolCall())).toBe(false);
+    expect(isCompactionToolCall(toolCall({ checkpoint_kind: 'other' }))).toBe(false);
+    expect(
+      isCompactionToolCall({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'checkpoint-1',
+        status: 'completed',
+        _meta: { checkpoint_kind: 'compaction' },
+      })
+    ).toBe(false);
   });
 });
 

@@ -19,6 +19,7 @@ import type {
   McpServer,
   SessionConfigOption,
   SessionModeState,
+  SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import type { AskVibeMode } from './config.ts';
 
@@ -390,6 +391,22 @@ export const TOOL_CALL_META_TOOL_NAME = 'tool_name';
 export const TOOL_CALL_META_EFFECT_KIND = 'effect_kind';
 
 /**
+ * `tool_call._meta.checkpoint_kind` = `"compaction"`: Vibe replaced its own
+ * history with a summary (vibe-acp 3.2.3, `acp/session_updates.py`
+ * `_checkpoint_start`; docs/research/2026-12-26-vibe-compaction.md, ADR-0035).
+ */
+export const TOOL_CALL_META_CHECKPOINT_KIND = 'checkpoint_kind';
+export const CHECKPOINT_KIND_COMPACTION = 'compaction';
+
+/** Whether `update` announces that Vibe compacted the session (ADR-0035). */
+export function isCompactionToolCall(update: SessionUpdate): boolean {
+  return (
+    update.sessionUpdate === 'tool_call' &&
+    update._meta?.[TOOL_CALL_META_CHECKPOINT_KIND] === CHECKPOINT_KIND_COMPACTION
+  );
+}
+
+/**
  * `tool_call_update` (kind `"execute"`) `rawOutput._meta.approval` =
  * `{approvalSource, approvalType, decision}`. Observed `approvalSource` values:
  * `"never"` (policy-denied builtin), `"user"` (client answered
@@ -416,8 +433,9 @@ export const USAGE_UPDATE_COST = 'cost';
  * `session_total_llm_tokens`, a session counter that climbs past the window on
  * its own: the context reading is `usage_update.used` (ACP: "tokens currently
  * in context") or, repeated in `_meta`, `lastTurnTotalTokens` (ADR-0026).
- * `usage_update.size` (same notification, no `_meta`) is the active model's
- * context window (ADR-0005 capability source).
+ * `usage_update.size` (same notification, no `_meta`) is Vibe's compaction
+ * threshold for the active model; the bridge takes it as that model's context
+ * window (ADR-0005 capability source) and sizes rebuilds by it (ADR-0035).
  */
 export const USAGE_UPDATE_META = Object.freeze({
   promptTokens: 'promptTokens',

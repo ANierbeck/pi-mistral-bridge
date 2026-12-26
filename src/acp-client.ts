@@ -31,6 +31,7 @@ import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import type { Usage } from '@earendil-works/pi-ai';
 import {
+  isCompactionToolCall,
   ACP_CLIENT_NAME,
   MODEL_CONFIG_OPTION_ID,
   PERMISSION_OPTION_ALLOW_ONCE,
@@ -322,6 +323,12 @@ function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
   );
 }
 
+/** The session's context size of a `usage_update`, when it carries a positive one. */
+function reportedSize(update: acp.SessionUpdate): number | undefined {
+  if (update.sessionUpdate !== 'usage_update') return undefined;
+  return num(update.size) > 0 ? update.size : undefined;
+}
+
 function mapUsageUpdate(update: acp.UsageUpdate): {
   usage: Usage;
   /** False when the update carries no token counters (`_meta.promptTokens`): it must not move the baseline. */
@@ -523,6 +530,11 @@ export interface NewSessionParams {
    * only map the bridge's own MCP tools (ADR-0006). Default false.
    */
   mapAllToolCalls?: boolean | undefined;
+  /**
+   * A compaction does not raise the context reading until
+   * {@link AcpSession.releaseCompactionBrake} (ADR-0036). Default false.
+   */
+  brakeCompaction?: boolean | undefined;
 }
 
 export interface ToolCallInfo {
@@ -659,6 +671,11 @@ export class AcpSession {
   private readonly activeToolCalls = new Set<string>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
+  private reportedContextSize: number | undefined;
+  private compactedFlag = false;
+  private compactionRaisesFlag = false;
+  /** While true a compaction leaves the reading as measured (ADR-0036). */
+  private compactionBraked: boolean;
   /**
    * `usage_update._meta` and the prompt-response `usage` are CUMULATIVE per ACP
    * session (Vibe 3.1.4); the bridge reports the usage of the last model call
@@ -698,14 +715,52 @@ export class AcpSession {
   private usageWarned = false;
   private closed = false;
 
-  constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
+  constructor(
+    process: VibeAcpProcess,
+    response: acp.NewSessionResponse,
+    params: NewSessionParams,
+    earlyContextSize?: number
+  ) {
     this.process = process;
+    this.reportedContextSize = earlyContextSize;
     this.sessionId = response.sessionId;
     this.modes = response.modes;
     this.configOptions = response.configOptions;
     this.mcpServerName = params.mcpServer?.name;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
+    this.compactionBraked = params.brakeCompaction ?? false;
+  }
+
+  /**
+   * The latest positive `usage_update.size` of this session: Vibe's compaction
+   * threshold (ADR-0035); undefined while none was reported.
+   */
+  get contextSize(): number | undefined {
+    return this.reportedContextSize;
+  }
+
+  /**
+   * True once Vibe compacted this session (ADR-0035). Set when the
+   * notification arrives, not when its event is consumed, so it also holds for
+   * a compaction between two prompts or while a turn is parked. Never set on
+   * an AskVibe session.
+   */
+  get compacted(): boolean {
+    return this.compactedFlag;
+  }
+
+  /**
+   * True once a compaction of this session must raise the context reading
+   * (ADR-0035): any compaction but a braked one (ADR-0036).
+   */
+  get compactionRaisesReading(): boolean {
+    return this.compactionRaisesFlag;
+  }
+
+  /** Ends the brake of {@link NewSessionParams.brakeCompaction}: the first prompt is over. */
+  releaseCompactionBrake(): void {
+    this.compactionBraked = false;
   }
 
   /** True after a crash or a watchdog kill — the next turn must rebuild (ADR-0003). */
@@ -931,6 +986,12 @@ export class AcpSession {
 
   /** Routes one `session/update` notification (called by the owning process). */
   handleUpdate(update: acp.SessionUpdate): void {
+    this.reportedContextSize = reportedSize(update) ?? this.reportedContextSize;
+    if (!this.mapAllToolCalls && isCompactionToolCall(update)) {
+      this.compactedFlag = true;
+      this.compactionRaisesFlag ||= !this.compactionBraked;
+      this.process.reportVibeCompaction(this.compactionBraked);
+    }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       const info: ToolCallInfo = {
         title: update.title ?? '',
@@ -1118,6 +1179,9 @@ function definedOnly(info: ToolCallInfo): Partial<ToolCallInfo> {
 
 // ----------------------------------------------------------- VibeAcpProcess
 
+/** How many sizes of not yet registered sessions one process keeps (concurrent `session/new`). */
+const MAX_EARLY_CONTEXT_SIZES = 32;
+
 export interface VibeAcpProcessOptions {
   /**
    * Model alias for `VIBE_ACTIVE_MODEL`. Omit for a discovery-only process
@@ -1224,6 +1288,8 @@ export class VibeAcpProcess {
   private readonly conn: acp.ClientConnection;
   private readonly ctx: acp.ClientContext;
   private readonly sessions = new Map<string, AcpSession>();
+  /** `usage_update.size` of session ids that are not registered yet (ADR-0035). */
+  private readonly earlyContextSizes = new Map<string, number>();
   private readonly debugLog: AcpDebugLog | null;
   private readonly onAnomaly: ErrorSink;
   private readonly permissionHandler: VibeAcpProcessOptions['permissionHandler'];
@@ -1343,7 +1409,7 @@ export class VibeAcpProcess {
           throw acp.RequestError.methodNotFound(method);
         })
         .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
-          procRef.current?.sessions.get(params.sessionId)?.handleUpdate(params.update);
+          procRef.current?.routeSessionUpdate(params.sessionId, params.update);
         })
         .onNotification('*', () => {
           // Unknown extension notifications (e.g. _config/changed) are ignored (AGENTS.md §16).
@@ -1422,9 +1488,36 @@ export class VibeAcpProcess {
       cwd: params.cwd,
       mcpServers: params.mcpServer ? [buildAcpMcpServerEntry(params.mcpServer)] : [],
     });
-    const session = new AcpSession(this, response, params);
+    const session = new AcpSession(
+      this,
+      response,
+      params,
+      this.earlyContextSizes.get(response.sessionId)
+    );
+    this.earlyContextSizes.delete(response.sessionId);
     this.sessions.set(response.sessionId, session);
     return session;
+  }
+
+  /**
+   * Hands a `session/update` to its session. vibe-acp sends the first
+   * `usage_update` before the `session/new` response, so the size of a session
+   * that is not registered yet is kept for {@link newSession} (ADR-0035).
+   */
+  private routeSessionUpdate(sessionId: string, update: acp.SessionUpdate): void {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.handleUpdate(update);
+      return;
+    }
+    const size = reportedSize(update);
+    if (size === undefined) return;
+    this.earlyContextSizes.set(sessionId, size);
+    // ids that never get registered (closed or unknown sessions) must not pile up
+    if (this.earlyContextSizes.size > MAX_EARLY_CONTEXT_SIZES) {
+      const oldest = this.earlyContextSizes.keys().next().value;
+      if (oldest !== undefined) this.earlyContextSizes.delete(oldest);
+    }
   }
 
   forgetSession(sessionId: string): void {
@@ -1465,12 +1558,6 @@ export class VibeAcpProcess {
     return classifyAcpError(error);
   }
 
-  /**
-   * `session/request_permission` dispatch: a custom {@link permissionHandler}
-   * (AskVibe mode, ADR-0004) wins; otherwise the provider-mode ADR-0006 bridge
-   * below runs. Every request is answered — never left pending (a pending
-   * request makes `session/cancel` hang on Vibe 3.1.4).
-   */
   /** One content-free warning: a model call reported more tokens than the context window (ADR-0013). */
   reportUsageImplausible(): void {
     this.onAnomaly({
@@ -1481,6 +1568,26 @@ export class VibeAcpProcess {
     });
   }
 
+  /**
+   * One content-free warning per compaction of a provider session (ADR-0013,
+   * ADR-0035); `braked`: the reading stays as measured (ADR-0036).
+   */
+  reportVibeCompaction(braked: boolean): void {
+    this.onAnomaly({
+      severity: 'warning',
+      category: 'vibe-compaction',
+      message: braked
+        ? 'Vibe compacted the replaced session and, in its first prompt, the new one — Pi is not asked to compact; histories can differ until a later raised compaction or the next rebuild'
+        : 'Vibe compacted its history — the context reading is reported as full so that Pi compacts',
+    });
+  }
+
+  /**
+   * `session/request_permission` dispatch: a custom {@link permissionHandler}
+   * (AskVibe mode, ADR-0004) wins; otherwise the provider-mode ADR-0006 bridge
+   * below runs. Every request is answered — never left pending (a pending
+   * request makes `session/cancel` hang on Vibe 3.1.4).
+   */
   private handlePermissionRequest(
     params: acp.RequestPermissionRequest
   ): acp.RequestPermissionResponse | Promise<acp.RequestPermissionResponse> {
