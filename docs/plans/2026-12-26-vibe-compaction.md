@@ -4,7 +4,7 @@
 
 In progress (2026-12-26): the owner accepted ADR-0035. Tasks 1-5 are done on
 `feat/vibe-compaction`; its first review and mutation spot-check are done and
-their test gaps closed. Task 7 waits for the owner to accept ADR-0036.
+their test gaps closed. The owner accepted ADR-0036; task 7 is open.
 
 Deviation from task 4: there is no `compaction` event and no
 `SessionState.vibeCompacted`. The flag is `AcpSession.compacted`, set when the
@@ -26,7 +26,6 @@ raise the context reading so that Pi compacts. Facts:
 
 ## Open decisions
 
-- ADR-0036 (proposed): acceptance.
 - Whether a real `vibe-acp` run provokes a compaction (needs an approved
   budget; about 291,000 tokens in the one observed case). The early size is
   measured without a prompt (research note).
