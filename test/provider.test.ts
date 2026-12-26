@@ -1241,6 +1241,37 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  it.each([
+    ['fails', 'error'],
+    ['is cancelled', 'aborted'],
+  ] as const)('seals the cost data when the prompt %s', async (outcome, stopReason) => {
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 100,
+          size: 200_000,
+          _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 105 },
+        });
+        if (outcome === 'fails') throw new Error('synthetic prompt failure');
+        return { stopReason: 'cancelled' };
+      },
+    });
+    try {
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(message.stopReason).toBe(stopReason);
+      expect(details(message)).toMatchObject({
+        billed: { input: 75, output: 20, cacheRead: 5 },
+        contextReading: 100,
+        omittedTokens: 0,
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('seals the cost data when the consume loop ends the turn in its last-resort catch', async () => {
     const h = makeProvider({ promptScript: twoStepScript });
     try {
