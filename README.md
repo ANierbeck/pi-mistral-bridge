@@ -243,7 +243,10 @@ authentication or protocol error), and `tool-run-ended` the one after Vibe ended
 its turn while Pi was still running the tools, for example past the pre-emptive
 tool timeout. `history-diverged` covers every other difference: an edit,
 compaction or fork, and turns that another provider served in between (a router
-switching away and back). An `after-*` rebuild of a session left unusable (by
+switching away and back). The `after-failure` and `tool-run-ended` labels last
+until the next bridge turn ends or the session is rebuilt, so an edit or another
+provider's turns right after such a turn are reported under that label. An
+`after-*` rebuild of a session left unusable (by
 an abort, a crash or a dead turn) also hides a model, tool-set or thinking
 switch made at the same time.
 
