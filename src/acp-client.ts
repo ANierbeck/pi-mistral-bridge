@@ -276,6 +276,25 @@ function toUsage(input: number, output: number, cacheRead: number, totalTokens: 
   return { input, output, cacheRead, cacheWrite: 0, totalTokens, cost: zeroCost() };
 }
 
+/**
+ * Growth of the cumulative counters from `base` to `cumulative`; if any counter
+ * decreased, they were reset and `cumulative` counts from zero.
+ */
+function counterGrowth(base: Usage, cumulative: Usage): Usage {
+  const reset =
+    cumulative.input < base.input ||
+    cumulative.output < base.output ||
+    cumulative.cacheRead < base.cacheRead ||
+    cumulative.totalTokens < base.totalTokens;
+  if (reset) return cumulative;
+  return toUsage(
+    cumulative.input - base.input,
+    cumulative.output - base.output,
+    cumulative.cacheRead - base.cacheRead,
+    cumulative.totalTokens - base.totalTokens
+  );
+}
+
 /** Wire shape of the unstable `session/prompt` response `usage` field. */
 interface WirePromptUsage {
   totalTokens?: unknown;
@@ -728,20 +747,13 @@ export class AcpSession {
 
   /**
    * Feeds one cumulative counter snapshot into the billed accumulators
-   * (ADR-0034): the uncapped growth against the billed baseline, a decreasing
-   * counter taken as a reset from zero.
+   * (ADR-0034): the uncapped growth against the billed baseline.
    */
   private feedBilled(cumulative: Usage): void {
-    const base = this.billedBaseline ?? toUsage(0, 0, 0, 0);
-    const reset =
-      cumulative.input < base.input ||
-      cumulative.output < base.output ||
-      cumulative.cacheRead < base.cacheRead ||
-      cumulative.totalTokens < base.totalTokens;
-    const from = reset ? toUsage(0, 0, 0, 0) : base;
-    this.billedPrompt += cumulative.input - from.input;
-    this.billedCompletion += cumulative.output - from.output;
-    this.billedCached += cumulative.cacheRead - from.cacheRead;
+    const growth = counterGrowth(this.billedBaseline ?? toUsage(0, 0, 0, 0), cumulative);
+    this.billedPrompt += growth.input;
+    this.billedCompletion += growth.output;
+    this.billedCached += growth.cacheRead;
     this.billedBaseline = cumulative;
   }
 
@@ -978,17 +990,8 @@ export class AcpSession {
    * context window the same update reports (counter semantics changed).
    */
   private stepUsage(cumulative: Usage, contextSize: number | undefined, reading: number): Usage {
-    const base = this.usageBaseline;
-    const reset =
-      cumulative.input < base.input ||
-      cumulative.output < base.output ||
-      cumulative.cacheRead < base.cacheRead ||
-      cumulative.totalTokens < base.totalTokens;
-    const from = reset ? toUsage(0, 0, 0, 0) : base;
-    const prompt = cumulative.input - from.input;
-    const completion = cumulative.output - from.output;
-    const cached = cumulative.cacheRead - from.cacheRead;
-    const total = cumulative.totalTokens - from.totalTokens;
+    const growth = counterGrowth(this.usageBaseline, cumulative);
+    const { input: prompt, output: completion, cacheRead: cached, totalTokens: total } = growth;
     this.usageBaseline = cumulative;
     if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
       return this.repeatLastStep();
