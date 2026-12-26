@@ -221,11 +221,13 @@ prefix for quota errors. See
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
 - **A large rebuild can be expensive.** A rebuild sends Pi's history again, up
-  to a cap that follows the context size Vibe reports for the new session (its
-  compaction threshold), or the model's context window when it reports none
-  (ADR-0033, ADR-0035), so it can cost considerably more tokens than up to
-  0.5.1. When the history does not fit the cap, `usage.totalTokens` includes an
-  estimate for the part that was cut (four characters per token).
+  to a cap computed from a window: the context size Vibe reported for the new
+  session (its compaction threshold), or the model's context window when it
+  reported none. That window is limited by the one Pi's builtin registry lists
+  for the same model id and by 400,000 tokens (ADR-0033, ADR-0035). So a
+  rebuild can cost considerably more tokens than up to 0.5.1. When the history
+  does not fit the cap, `usage.totalTokens` includes an estimate for the part
+  that was cut (four characters per token).
 - **When Vibe compacts on its own, the context reading is not a measurement.**
   Vibe replaces its history with a summary once a prompt is over its threshold.
   From then until the ACP session is rebuilt, `usage.totalTokens` reports a full
@@ -292,9 +294,11 @@ authentication or protocol error), and `tool-run-ended` the one after Vibe ended
 its turn while Pi was still running the tools, for example past the pre-emptive
 tool timeout. `history-diverged` covers every other difference: an edit,
 compaction or fork, and turns that another provider served in between (a router
-switching away and back). The `after-failure` and `tool-run-ended` labels last
-until the next bridge turn ends or the session is rebuilt, so an edit or another
-provider's turns right after such a turn are reported under that label. An
+switching away and back). While a tool batch is waiting for its results, such a
+difference is reported as `tool-batch-unanswered` instead, for example when Pi
+compacts between two tool steps. The `after-failure` and `tool-run-ended`
+labels last until the next bridge turn ends or the session is rebuilt, so an
+edit or another provider's turns right after such a turn are reported under that label. An
 `after-*` rebuild of a session left unusable (by
 an abort, a crash or a dead turn) also hides a model, tool-set or thinking
 switch made at the same time.
@@ -453,16 +457,32 @@ to anything under Vibe's own directory.
 - Pi **1.11.0** (2026-12-23): typecheck (source and test configs), unit suite,
   coverage run and build. At that date the bundle had not been loaded in the Pi
   1.11.0 CLI and no live turn had been run inside it; see the next entry.
-- `vibe-acp` **3.2.3** with Pi **1.11.0** (2026-12-26): a paid run of 2 prompts
-  on one model through the real Pi in RPC mode
-  ([release 0.6.0 run](docs/research/2026-12-26-release-0-6-0-integration-run.md))
-  passed on the 0.6.0 candidate `4187629`: a rebuild of a synthetic history of
-  about 300,000 characters (above the old cap) that arrived uncut, a delta turn,
-  and the `mistral-bridge.request` diagnostic with `billed` equal to the growth
-  of Vibe's counters. Not covered: a rebuild that has to cut, Pi tools and the
-  `tool-results` flow, AskVibe, thinking levels other than `off`, abort, model
-  switch, compaction, dead turns and Pi's TUI. The error record for an
-  unexpected `vibe-acp` exit was added after the run and is unit-tested only.
+- `vibe-acp` **3.2.3** with Pi **1.11.0** (2026-12-26): two paid runs on one
+  model through the real Pi in RPC mode, on two 0.6.0 candidates.
+  - The first
+    ([first run](docs/research/2026-12-26-release-0-6-0-integration-run.md),
+    2 prompts) passed on `4187629`: a rebuild of a synthetic history of about
+    300,000 characters (above the old cap) that arrived uncut, a delta turn, and
+    the `mistral-bridge.request` diagnostic with `billed` equal to the growth of
+    Vibe's counters. That candidate did not yet contain the error record for an
+    unexpected `vibe-acp` exit, the handling of a Vibe compaction (ADR-0035,
+    ADR-0036) or the sizing of a rebuild by the context size Vibe reports.
+  - The second
+    ([second run](docs/research/2026-12-26-release-0-6-0-integration-run-2.md),
+    3 prompts) passed on `b961a8c`: Vibe reported a size of 200,000 for the
+    session before the `session/new` response, and a rebuild of a synthetic
+    history of about 450,000 characters arrived uncut (the 128,000 window
+    published until then would have cut it, computed from the code, not run);
+    two delta turns, the second of them ended by a planned `SIGKILL` of
+    `vibe-acp`, which left exactly one `vibe-child-error` record and one
+    notification; no process was left after shutting Pi down. The killed
+    message's `usage` repeated the previous one, so Pi's session totals counted
+    that call twice (`billed` was 0).
+  - Not exercised by either run: a real Vibe compaction (so ADR-0035's raised
+    reading and ADR-0036 are tested against the fake agent only) and a rebuild
+    that has to cut the history. Also not covered: Pi tools and the
+    `tool-results` flow, AskVibe, thinking levels other than `off`, a user
+    abort, model switch, dead turns, a signal shutdown of Pi and Pi's TUI.
 - Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
   of 2026-12-12 used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
