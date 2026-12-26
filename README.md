@@ -414,10 +414,20 @@ to anything under Vibe's own directory.
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
   models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
 - Pi **1.11.0** (2026-12-23): typecheck (source and test configs), unit suite,
-  coverage run and build. The bundle was not loaded in the Pi 1.11.0 CLI and no
-  live turn was run inside Pi 1.11.0.
+  coverage run and build. At that date the bundle had not been loaded in the Pi
+  1.11.0 CLI and no live turn had been run inside it; see the next entry.
+- `vibe-acp` **3.2.3** with Pi **1.11.0** (2026-12-26): a paid run of 2 prompts
+  on one model through the real Pi in RPC mode
+  ([release 0.6.0 run](docs/research/2026-12-26-release-0-6-0-integration-run.md))
+  passed on the 0.6.0 candidate `4187629`: a rebuild of a synthetic history of
+  about 300,000 characters (above the old cap) that arrived uncut, a delta turn,
+  and the `mistral-bridge.request` diagnostic with `billed` equal to the growth
+  of Vibe's counters. Not covered: a rebuild that has to cut, Pi tools and the
+  `tool-results` flow, AskVibe, thinking levels other than `off`, abort, model
+  switch, compaction, dead turns and Pi's TUI. The error record for an
+  unexpected `vibe-acp` exit was added after the run and is unit-tested only.
 - Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
-  used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+  of 2026-12-12 used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 
