@@ -49,6 +49,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0033](0033-rebuild-cap-follows-the-model-window.md) | The rebuild cap follows the model's window | Accepted | Replaces the tool-output truncation of [0003](0003-history-delta-with-rebuild-fallback.md); amends [0026](0026-usage-total-tokens-is-the-context-reading.md) after a shortened rebuild |
 | [0034](0034-request-diagnostics-on-the-assistant-message.md) | Request diagnostics travel on the assistant message | Accepted | — |
 | [0035](0035-vibe-compaction.md) | Vibe's compaction: size rebuilds by its threshold and make Pi compact | Accepted | Amends [0026](0026-usage-total-tokens-is-the-context-reading.md) after a Vibe compaction, and [0033](0033-rebuild-cap-follows-the-model-window.md) (the cap follows the session's context size) |
+| [0036](0036-no-second-forced-compaction.md) | No second forced compaction right after a rebuild | Proposed | Amends [0035](0035-vibe-compaction.md) (when the reading is raised) |
 
 ## Template
 

@@ -133,6 +133,16 @@ The free id `zai-glm-5-3-flash-vibe-free` was not offered.
   `mistral-medium-3.5` when the prompt was sent.
 - Whether the outcome is stable, or how long compaction usually takes.
 
+## Correction (2026-12-26): two sessions, not one
+
+The statements above that the session first reported 400,000 and then 200,000
+are most likely wrong. The script's stdout tap watched both `vibe-acp`
+processes and stored no session id: the 400,000 fits the model discovery
+session, the 200,000 the pinned one. A later measurement saw a pinned session
+report 200,000 once and a discovery session 400,000
+(`2026-12-26-vibe-compaction.md`). The attribution for this run is an
+inference.
+
 ## Sizes reported in normal use
 
 Added by counting `usage_update.size` per session model in the bridge's debug

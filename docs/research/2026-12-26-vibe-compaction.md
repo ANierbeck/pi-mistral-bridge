@@ -26,6 +26,25 @@ prompt was sent for this note.
   window minus `reserveTokens` (16,384 by default); the overflow path looks at
   `input + cacheRead`, not at `totalTokens`.
 
+## Which size a fresh session reports
+
+Measured on 2026-12-26 against the real vibe-acp 3.2.3, owner-approved, no
+prompt sent: three processes, each `initialize` and `session/new` only, 30 s of
+listening. Script: `spikes/probe-usage-size.ts`.
+
+| Environment | `usage_update` sizes | Arrival |
+|---|---|---|
+| `VIBE_ACTIVE_MODEL=mistral-medium-3.5` | 200,000, once | before the `session/new` response |
+| the same, thinking `off` through `VIBE_MODELS` | 200,000, once | before the response |
+| no `VIBE_ACTIVE_MODEL` (model discovery; default `mistral-5-0-flash`) | 400,000, once | before the response |
+
+So a pinned session reports one size, early enough for the rebuild budget. The
+two sizes in `2026-12-26-large-rebuild-real-run.md` most likely came from two
+processes (discovery, then the pinned session). The reviewer of ADR-0035 had
+read them as one session changing its size; that was not reproduced. A later
+change of the size within one session is allowed by Vibe's code
+(`app_server/session.py`, `StatsUpdated`) and was not observed.
+
 ## Pi between two tool steps
 
 Read in the installed Pi 1.11.0 while implementing ADR-0035 (not run against a
