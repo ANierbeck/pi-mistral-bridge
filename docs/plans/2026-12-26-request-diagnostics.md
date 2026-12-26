@@ -330,12 +330,12 @@ commit, this plan's path and open decision 3.
 
 ---
 
-## Step 2 — cost data (PR 2, after open decision 3)
+## Step 2 — cost data (PR 2)
 
 - [x] Task 3: billed tokens per message
 - [x] Review fixes: own counter baseline for `billed`, seal on dispose and
       consume failure
-- [ ] Pull request (waits for open decision 3), review, merge
+- [ ] Pull request, review, merge
 
 ### Task 3: billed tokens per message
 
