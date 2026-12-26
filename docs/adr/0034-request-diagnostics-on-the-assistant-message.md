@@ -60,13 +60,15 @@ Every assistant message of a started Vibe prompt carries one diagnostic:
 | `rebuildReason` | Only with `rebuild`: `new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged` (edit, compaction or fork), `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable` |
 | `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
-| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped |
+| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped; `input` excludes the cached tokens, which are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
 | `omittedTokens` | The estimate ADR-0033 adds to `usage.totalTokens` |
 
 The diagnostic is written regardless of `debug`. `billed` is the figure to sum
 for cost; `usage` keeps its meaning (ADR-0026, ADR-0033). A `usage` with a
-non-zero `totalTokens` next to an all-zero `billed` is a repeated step.
+non-zero `totalTokens` next to an all-zero `billed` is a repeated step, or a
+prompt that streamed no `usage_update` whose response added nothing to
+`billed` (see Consequences).
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values. A
 change that alters the meaning of a field raises `v`.
@@ -77,6 +79,17 @@ change that alters the meaning of a field raises `v`.
 - `billed` attributes by arrival: counters that arrive after a turn parked on a
   tool batch count for the next message. The sum per ACP session is right.
   Counters that arrive after a session's last message are not reported.
+- `billed` keeps its own cumulative counter baseline, separate from the one
+  behind `usage`. A prompt that streamed no counters feeds its response usage
+  into `billed` only if it is the session's first prompt and nothing has been
+  counted yet (no snapshot, or an all-zero one): a first prompt's response is
+  cumulative from zero in every measured version. Any later response adds
+  nothing, even after a first response without a `usage` object: on vibe-acp
+  3.2.3 a 2nd+ prompt's response is the per-prompt delta (research note
+  section 5), and storing it as a baseline would inflate the next snapshot's
+  growth. The next `usage_update`'s cumulative counters cover that growth; if
+  none ever arrives, it is not reported, like counters after a session's last
+  message.
 - A message that fails before its prompt starts carries no diagnostic.
 - Every bridge message now appears in Pi's bug-report bundle. The fields are
   numbers and fixed categories only.
