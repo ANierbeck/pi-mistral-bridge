@@ -36,7 +36,23 @@ rebuild it does not.
   head-truncated, so those summaries never saw the start of their input.
 - `router/dynamic` advertises a 250k window.
 
-Not checked: why nearly every turn on that day was a rebuild.
+## Why there were so many rebuilds
+
+- Main flash process from 17:00 UTC: 39 prompts, 35 ended `cancelled`.
+- In 33 of 38 new sessions the last context entry before it was a custom message
+  that arrived while tools ran (subagent notification, supervisor request,
+  intercom message, wait subscription).
+- Inferred from `decideFlow` (the reason is not logged): a user-role message
+  after the tool results is treated as steering, so the prompt is cancelled and
+  the history rebuilt (ADR-0003).
+
+## How good an estimate can be
+
+First reading of each session against prompt length, linear fit per log with a
+fixed overhead: 3.5 to 4.8 characters per token, overhead 15k to 25k tokens,
+median error 3 to 6%, 90th percentile up to 20%. Text that was never sent
+cannot be measured by Vibe; only a complete history makes the reading a
+measurement.
 
 ## Fix candidates
 
@@ -47,7 +63,22 @@ B. Truncate in the middle: keep the start (compaction summary) and the end.
 C. Derive the cap from the model's window instead of a constant. Fewer
    truncations, but every rebuild then sends more tokens.
 
-Outside this repo: the router's final error carries no overflow pattern. Pi
-also ignores overflow patterns in a message that matches `rate limit`
-(`pi-ai` `utils/overflow.js`), so an added pattern is not enough while the
-same message lists rate-limit failures.
+## Router side
+
+The 10 failed turns stored only "[router] All 5 candidate(s) failed." as
+`errorMessage`, so Pi did not compact. The rate-limit fallback itself worked.
+
+Router 2.1.0, released the same evening and loaded on 2026-12-26, fixes this: a
+dead end that compaction would help now starts with `prompt is too long`, and
+rate-limit wording is no longer quoted into that message (its CHANGELOG; not
+exercised here).
+
+Still relevant for the router:
+
+1. The bridge's reading can be far below the real context until this is fixed.
+   Pi's threshold then stays silent and only the router's dead end acts.
+2. `mistral-bridge` cuts every request at 200,000 characters, including
+   compaction summaries.
+3. A model switch makes the bridge rebuild, which costs allowance and history.
+4. Not tested: whether the compaction after a dead end finds a summarizer when
+   quotas are exhausted.
