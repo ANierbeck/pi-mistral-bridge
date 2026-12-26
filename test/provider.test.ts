@@ -986,6 +986,78 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  it('names after-failure after a turn that failed before its prompt, which carries no diagnostic', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    onTestFinished(() => h.provider.dispose());
+    onTestFinished(() => {
+      vi.mocked(renderToolGuide).mockReset();
+    });
+    vi.mocked(renderToolGuide).mockImplementationOnce(() => {
+      throw new Error('synthetic tool guide failure');
+    });
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(first.message.stopReason).toBe('error');
+    expect(details(first.message)).toBeUndefined();
+    const second = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(details(second.message)).toMatchObject({
+      flow: 'rebuild',
+      rebuildReason: 'after-failure',
+    });
+  });
+
+  it('names after-abort after a turn aborted before it started, which carries no diagnostic', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    onTestFinished(() => h.provider.dispose());
+    const messages: Message[] = [user('hi')];
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+    );
+    messages.push(first.message, user('again'));
+    const controller = new AbortController();
+    controller.abort();
+    const aborted = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf(messages), {
+        sessionId: 'pi-1',
+        signal: controller.signal,
+      })
+    );
+    expect(aborted.message.stopReason).toBe('aborted');
+    expect(details(aborted.message)).toBeUndefined();
+    const next = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+    );
+    expect(details(next.message)).toMatchObject({
+      flow: 'rebuild',
+      rebuildReason: 'after-abort',
+    });
+  });
+
+  it('names after-failure as the reason of the rebuild that follows a consume loop failure', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    onTestFinished(() => h.provider.dispose());
+    vi.spyOn(
+      h.provider as unknown as { finishTurn: () => boolean },
+      'finishTurn'
+    ).mockImplementationOnce(() => {
+      throw new TypeError('synthetic finishTurn failure');
+    });
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(first.message.stopReason).toBe('error');
+    const second = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(details(second.message)).toMatchObject({
+      flow: 'rebuild',
+      rebuildReason: 'after-failure',
+    });
+  });
+
   /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
   function gate(): { opened: Promise<void>; open: () => void } {
     let open!: () => void;
@@ -5633,6 +5705,8 @@ describe('MistralProvider.streamSimple: the awaitLiveModels gate (ADR-0032)', ()
       );
       expect(collected.message.errorMessage).toContain('vibe-acp discovery exploded');
       expect(fake.spawns).toHaveLength(0); // no session state was ever created
+      // no prompt was started, so no request diagnostic (ADR-0034)
+      expect(collected.message.diagnostics).toBeUndefined();
     } finally {
       await provider.dispose();
     }
@@ -5660,6 +5734,8 @@ describe('MistralProvider.streamSimple: the awaitLiveModels gate (ADR-0032)', ()
       const collected = await collectedP;
       expect(collected.message.stopReason).toBe('aborted');
       expect(collected.message.errorMessage).toContain('aborted before the turn started');
+      // no prompt was started, so no request diagnostic (ADR-0034)
+      expect(collected.message.diagnostics).toBeUndefined();
     } finally {
       await provider.dispose();
     }
