@@ -12,6 +12,12 @@ Semantic Versioning.
   `mistral-bridge.request` diagnostic (ADR-0034): the turn flow (`delta`,
   `tool-results`, `rebuild`), the rebuild reason, and how many characters
   were sent or cut from the transcript.
+- The same diagnostic records the cost data (ADR-0034): `billed` (the
+  uncapped growth of Vibe's token counters since the previous message of
+  the ACP session — the figure to sum for cost), `contextReading` and the
+  `omittedTokens` estimate a cut rebuild adds to the reading. A prompt
+  whose response carries no usage object no longer zeroes the cumulative
+  counter baseline, which would have double-counted the next snapshot.
 
 ### Fixed
 

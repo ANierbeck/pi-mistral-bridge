@@ -1058,6 +1058,137 @@ describe('request diagnostics (ADR-0034)', () => {
     });
   });
 
+  /** Two model calls in one prompt: the cumulative counters grow twice. */
+  const twoStepScript: PromptScript = async (params, agent) => {
+    for (const [promptTokens, completionTokens, cachedTokens, used] of [
+      [80, 20, 5, 100],
+      [200, 50, 15, 130],
+    ]) {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'usage_update',
+        used,
+        size: 200_000,
+        _meta: {
+          promptTokens,
+          completionTokens,
+          cachedTokens,
+          totalTokens: promptTokens + completionTokens,
+          steps: 1,
+        },
+      });
+    }
+    return { stopReason: 'end_turn' };
+  };
+
+  it('reports every model call of a message in billed', async () => {
+    const h = makeProvider({ promptScript: twoStepScript });
+    try {
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(details(message)).toMatchObject({
+        billed: { input: 185, output: 50, cacheRead: 15 },
+        contextReading: 130,
+        omittedTokens: 0,
+      });
+      expect(message.usage.output).toBe(30); // the last call only
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('reports an all-zero billed next to a non-zero usage when the counters repeat (ADR-0034)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [user('hi')];
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([...messages, first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(details(second.message)).toMatchObject({
+        billed: { input: 0, output: 0, cacheRead: 0 },
+      });
+      expect(second.message.usage.totalTokens).toBeGreaterThan(0);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('attributes usage that arrives while a turn is parked to the next message (ADR-0034)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        const sessionId = params.sessionId;
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 100,
+          size: 200_000,
+          _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 105 },
+        });
+        await sendToolCallUpdate(agent, sessionId, 'effect-1', { text: 'hi' });
+        // Vibe's role: the HTTP call parks until the next streamSimple delivers the result
+        const client = await h.mcpClient();
+        await client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } });
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'done after tool' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+
+      // the next model call's counters arrive while the turn is parked on the
+      // tool batch: they must count for the NEXT message, not the parked one
+      const agent = h.fake.agents[0]?.agentCtx;
+      const sessionId = h.prompts()[0].params.sessionId as string;
+      if (!agent) throw new Error('no fake agent context');
+      await sendUpdate(agent, sessionId, {
+        sessionUpdate: 'usage_update',
+        used: 130,
+        size: 200_000,
+        _meta: { promptTokens: 180, completionTokens: 50, cachedTokens: 15, totalTokens: 230 },
+      });
+
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('run'), first.message, toolResult(call.id, 'echo', 'tool output')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+
+      expect(details(first.message)?.billed).toEqual({ input: 75, output: 20, cacheRead: 5 });
+      expect(details(second.message)?.billed).toEqual({ input: 90, output: 30, cacheRead: 10 });
+      // the sum over both messages equals the final counters (input without cached)
+      const parked = details(first.message)?.billed as {
+        input: number;
+        output: number;
+        cacheRead: number;
+      };
+      const next = details(second.message)?.billed as {
+        input: number;
+        output: number;
+        cacheRead: number;
+      };
+      expect(parked.input + next.input).toBe(180 - 15);
+      expect(parked.output + next.output).toBe(50);
+      expect(parked.cacheRead + next.cacheRead).toBe(15);
+      expect(details(second.message)).toMatchObject({ contextReading: 130 });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
   function gate(): { opened: Promise<void>; open: () => void } {
     let open!: () => void;
@@ -1947,6 +2078,22 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
         omittedChars: renderTranscript(messages).length - sentTranscript(h).length,
       });
       expect(details(message)?.omittedChars as number).toBeGreaterThan(70_000);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('reports the context reading and the omitted token estimate on a cut rebuild (ADR-0034)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [user(LONG_TEXT)];
+      const { message } = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(details(message)).toMatchObject({
+        contextReading: 100,
+        omittedTokens: omittedTokens(h, messages),
+      });
     } finally {
       await h.provider.dispose();
     }

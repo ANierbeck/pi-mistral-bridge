@@ -650,6 +650,16 @@ export class AcpSession {
   private lastStepUsage: Usage | null = null;
   /** The last context reading Vibe sent, kept across prompts (ADR-0026); 0 = none seen yet. */
   private lastReading = 0;
+  /**
+   * Uncapped counter growth per usage step, summed since the last
+   * {@link takeBilled} (ADR-0034 `billed`). Accumulated per step — not
+   * differenced against a second baseline at take time — so a counter reset
+   * between two takes can neither lose nor double-count growth.
+   * `billedPrompt` includes the cached tokens Vibe's `promptTokens` includes.
+   */
+  private billedPrompt = 0;
+  private billedCompletion = 0;
+  private billedCached = 0;
   /** True once a usage_update of the ACTIVE prompt was mapped (the response usage is then ignored). */
   private stepSeenInPrompt = false;
   private usageWarned = false;
@@ -676,6 +686,30 @@ export class AcpSession {
 
   markDirty(): void {
     this.dirtyFlag = true;
+  }
+
+  /**
+   * Counter growth since the previous call, uncapped (ADR-0034 `billed`): the
+   * summed per-step deltas, cleared by the call. `input` excludes the cached
+   * tokens that Vibe's `promptTokens` counter includes.
+   */
+  takeBilled(): { input: number; output: number; cacheRead: number } {
+    const prompt = this.billedPrompt;
+    const completion = this.billedCompletion;
+    const cached = this.billedCached;
+    this.billedPrompt = 0;
+    this.billedCompletion = 0;
+    this.billedCached = 0;
+    return {
+      input: Math.max(0, prompt - cached),
+      output: completion,
+      cacheRead: cached,
+    };
+  }
+
+  /** Vibe's last context reading (ADR-0026); 0 while unknown. */
+  get contextReading(): number {
+    return this.lastReading;
   }
 
   /** All toolCallIds seen on this session (permission mapping, ADR-0006). */
@@ -755,10 +789,15 @@ export class AcpSession {
       // across the prompts of one ACP session, checked in the debug logs): the
       // last step seen on the stream wins; only a prompt without any
       // usage_update derives its step from the response, as a delta
+      // A response without a usage object carries no counters: keep the last
+      // step and do NOT move the cumulative baseline to zero — the next real
+      // snapshot would otherwise be counted in full again (ADR-0034 billed).
       const usage =
         this.stepSeenInPrompt && this.lastStepUsage
           ? this.lastStepUsage
-          : this.stepUsage(mapWireUsage(rawUsage, null), undefined, this.lastReading);
+          : isPlainObject(rawUsage)
+            ? this.stepUsage(mapWireUsage(rawUsage, null), undefined, this.lastReading)
+            : this.repeatLastStep();
       prompt.finish({ stopReason: response.stopReason, usage });
     } catch (error) {
       prompt.fail(this.process.classifyError(error));
@@ -901,6 +940,11 @@ export class AcpSession {
     const completion = cumulative.output - from.output;
     const cached = cumulative.cacheRead - from.cacheRead;
     const total = cumulative.totalTokens - from.totalTokens;
+    // ADR-0034: the uncapped growth of this step feeds `billed`; a reset step
+    // (from = 0) contributes its full snapshot, exactly as the step usage does
+    this.billedPrompt += prompt;
+    this.billedCompletion += completion;
+    this.billedCached += cached;
     this.usageBaseline = cumulative;
     if (prompt === 0 && completion === 0 && cached === 0 && total === 0) {
       return this.repeatLastStep();

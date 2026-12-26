@@ -88,7 +88,7 @@ import {
   type McpBridge,
   type ParkedCall,
 } from './mcp-bridge.ts';
-import { addSentChars, attachRequest, type RequestInfo } from './request-diagnostics.ts';
+import { addSentChars, attachRequest, sealCost, type RequestInfo } from './request-diagnostics.ts';
 import {
   SessionMap,
   decideFlow,
@@ -1545,6 +1545,7 @@ export class MistralProvider {
       this.emit(live, { type: 'toolcall_start', contentIndex, partial: turn.message });
       this.emit(live, { type: 'toolcall_end', contentIndex, toolCall, partial: turn.message });
     }
+    this.sealTurnCost(live);
     turn.message.stopReason = 'toolUse';
     this.emit(live, { type: 'done', reason: 'toolUse', message: turn.message });
     turn.ended = true;
@@ -1552,6 +1553,21 @@ export class MistralProvider {
     // Pi appends this assistant message and answers with toolResults, so the
     // sent prefix now includes it (decideFlow's continueToolResults check)
     recordSentPrefix(live.state, [...live.contextMessages, turn.message]);
+  }
+
+  /**
+   * Seals the cost data (ADR-0034) into the current message's request
+   * diagnostic. A delivered (ended) message is never mutated; counters that
+   * arrive afterwards count for the next message of the ACP session.
+   */
+  private sealTurnCost(live: LiveTurn): void {
+    const turn = live.current;
+    if (turn.ended) return;
+    sealCost(turn.message, {
+      billed: live.session.takeBilled(),
+      contextReading: live.session.contextReading,
+      omittedTokens: live.state.omittedTokens,
+    });
   }
 
   // ------------------------------------------------------------ turn end
@@ -1569,6 +1585,7 @@ export class MistralProvider {
   ): boolean {
     const turn = live.current;
     const state = live.state;
+    this.sealTurnCost(live);
     this.closeText(live);
     this.closeThinking(live);
     // Label hint for a later history-diverged rebuild (ADR-0034). A stream

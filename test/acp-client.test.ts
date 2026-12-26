@@ -2453,6 +2453,58 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       await h.pool.dispose();
     }
   });
+  it('a prompt without any usage keeps the cumulative baseline for the next prompt', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 2) return { stopReason: 'end_turn' }; // no usage at all
+        await sendUpdate(
+          agent,
+          params.sessionId,
+          fake.promptCount === 1 ? cumulative(80, 20, 5, 100) : cumulative(160, 40, 10, 200)
+        );
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      await collect(session.prompt('again')); // no usage: must not zero the baseline
+      const third = await collect(session.prompt('once more'));
+      // growth since prompt 1 is 80/20/5 — not the full 160/40/10 a zeroed
+      // baseline would count
+      expect(third.result.usage.input).toBe(75);
+      expect(third.result.usage.output).toBe(20);
+      expect(third.result.usage.cacheRead).toBe(5);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('takeBilled sums the uncapped counter growth per step and survives a reset between takes (ADR-0034)', async () => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) {
+          await sendUpdate(agent, params.sessionId, cumulative(80, 20, 5, 100));
+          return { stopReason: 'end_turn' };
+        }
+        await sendUpdate(agent, params.sessionId, cumulative(200, 50, 15, 250));
+        await sendUpdate(agent, params.sessionId, cumulative(30, 5, 0, 35)); // counter reset
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(session.takeBilled()).toEqual({ input: 75, output: 20, cacheRead: 5 });
+      await collect(session.prompt('again'));
+      // growth 80->200 (120/30/10) plus the post-reset snapshot taken as-is (30/5/0)
+      expect(session.takeBilled()).toEqual({ input: 140, output: 35, cacheRead: 10 });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
 });
 
 describe('VibeProcessPool thinking keys (ADR-0024)', () => {
