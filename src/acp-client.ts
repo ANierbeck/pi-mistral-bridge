@@ -322,6 +322,12 @@ function mapWireUsage(raw: unknown, fallback: Usage | null): Usage {
   );
 }
 
+/** The session's context size of a `usage_update`, when it carries a positive one. */
+function reportedSize(update: acp.SessionUpdate): number | undefined {
+  if (update.sessionUpdate !== 'usage_update') return undefined;
+  return num(update.size) > 0 ? update.size : undefined;
+}
+
 function mapUsageUpdate(update: acp.UsageUpdate): {
   usage: Usage;
   /** False when the update carries no token counters (`_meta.promptTokens`): it must not move the baseline. */
@@ -659,6 +665,7 @@ export class AcpSession {
   private readonly activeToolCalls = new Set<string>();
   private activePrompt: AcpPrompt | null = null;
   private dirtyFlag = false;
+  private reportedContextSize: number | undefined;
   /**
    * `usage_update._meta` and the prompt-response `usage` are CUMULATIVE per ACP
    * session (Vibe 3.1.4); the bridge reports the usage of the last model call
@@ -698,14 +705,28 @@ export class AcpSession {
   private usageWarned = false;
   private closed = false;
 
-  constructor(process: VibeAcpProcess, response: acp.NewSessionResponse, params: NewSessionParams) {
+  constructor(
+    process: VibeAcpProcess,
+    response: acp.NewSessionResponse,
+    params: NewSessionParams,
+    earlyContextSize?: number
+  ) {
     this.process = process;
+    this.reportedContextSize = earlyContextSize;
     this.sessionId = response.sessionId;
     this.modes = response.modes;
     this.configOptions = response.configOptions;
     this.mcpServerName = params.mcpServer?.name;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
+  }
+
+  /**
+   * The latest positive `usage_update.size` of this session: Vibe's compaction
+   * threshold (ADR-0035); undefined while none was reported.
+   */
+  get contextSize(): number | undefined {
+    return this.reportedContextSize;
   }
 
   /** True after a crash or a watchdog kill — the next turn must rebuild (ADR-0003). */
@@ -931,6 +952,7 @@ export class AcpSession {
 
   /** Routes one `session/update` notification (called by the owning process). */
   handleUpdate(update: acp.SessionUpdate): void {
+    this.reportedContextSize = reportedSize(update) ?? this.reportedContextSize;
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       const info: ToolCallInfo = {
         title: update.title ?? '',
@@ -1118,6 +1140,9 @@ function definedOnly(info: ToolCallInfo): Partial<ToolCallInfo> {
 
 // ----------------------------------------------------------- VibeAcpProcess
 
+/** How many sizes of not yet registered sessions one process keeps (concurrent `session/new`). */
+const MAX_EARLY_CONTEXT_SIZES = 32;
+
 export interface VibeAcpProcessOptions {
   /**
    * Model alias for `VIBE_ACTIVE_MODEL`. Omit for a discovery-only process
@@ -1224,6 +1249,8 @@ export class VibeAcpProcess {
   private readonly conn: acp.ClientConnection;
   private readonly ctx: acp.ClientContext;
   private readonly sessions = new Map<string, AcpSession>();
+  /** `usage_update.size` of session ids that are not registered yet (ADR-0035). */
+  private readonly earlyContextSizes = new Map<string, number>();
   private readonly debugLog: AcpDebugLog | null;
   private readonly onAnomaly: ErrorSink;
   private readonly permissionHandler: VibeAcpProcessOptions['permissionHandler'];
@@ -1343,7 +1370,7 @@ export class VibeAcpProcess {
           throw acp.RequestError.methodNotFound(method);
         })
         .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
-          procRef.current?.sessions.get(params.sessionId)?.handleUpdate(params.update);
+          procRef.current?.routeSessionUpdate(params.sessionId, params.update);
         })
         .onNotification('*', () => {
           // Unknown extension notifications (e.g. _config/changed) are ignored (AGENTS.md §16).
@@ -1422,9 +1449,36 @@ export class VibeAcpProcess {
       cwd: params.cwd,
       mcpServers: params.mcpServer ? [buildAcpMcpServerEntry(params.mcpServer)] : [],
     });
-    const session = new AcpSession(this, response, params);
+    const session = new AcpSession(
+      this,
+      response,
+      params,
+      this.earlyContextSizes.get(response.sessionId)
+    );
+    this.earlyContextSizes.delete(response.sessionId);
     this.sessions.set(response.sessionId, session);
     return session;
+  }
+
+  /**
+   * Hands a `session/update` to its session. vibe-acp sends the first
+   * `usage_update` before the `session/new` response, so the size of a session
+   * that is not registered yet is kept for {@link newSession} (ADR-0035).
+   */
+  private routeSessionUpdate(sessionId: string, update: acp.SessionUpdate): void {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.handleUpdate(update);
+      return;
+    }
+    const size = reportedSize(update);
+    if (size === undefined) return;
+    this.earlyContextSizes.set(sessionId, size);
+    // ids that never get registered (closed or unknown sessions) must not pile up
+    if (this.earlyContextSizes.size > MAX_EARLY_CONTEXT_SIZES) {
+      const oldest = this.earlyContextSizes.keys().next().value;
+      if (oldest !== undefined) this.earlyContextSizes.delete(oldest);
+    }
   }
 
   forgetSession(sessionId: string): void {

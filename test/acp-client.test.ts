@@ -96,6 +96,8 @@ function makePool(
     onCancel?: () => void;
     failInitialize?: boolean;
     onInitialize?: () => Promise<void>;
+    onSessionNew?: () => Promise<void>;
+    usageSizeBeforeSessionNew?: number | undefined;
     logDir?: string;
     providerReadAllowlist?: ProviderReadAllowlist;
   } = {}
@@ -107,6 +109,8 @@ function makePool(
     onCancel: opts.onCancel,
     failInitialize: opts.failInitialize,
     onInitialize: opts.onInitialize,
+    onSessionNew: opts.onSessionNew,
+    usageSizeBeforeSessionNew: opts.usageSizeBeforeSessionNew,
   });
   const logDir = opts.logDir ?? mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-logs-'));
   const pool = new VibeProcessPool({
@@ -2197,6 +2201,74 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);
+    }
+  });
+});
+
+describe('context size of a session (ADR-0035)', () => {
+  const sized = (size: number): acp.SessionUpdate => ({
+    sessionUpdate: 'usage_update',
+    used: 0,
+    size,
+  });
+
+  async function openSession(behavior: Parameters<typeof makePool>[0]) {
+    const h = makePool(behavior);
+    const proc = await h.pool.get('devstral-small');
+    const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+    return { h, session };
+  }
+
+  it('keeps the usage_update.size that arrives before the session/new response', async () => {
+    const { h, session } = await openSession({ usageSizeBeforeSessionNew: 200_000 });
+    try {
+      expect(session.contextSize).toBe(200_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('keeps the size current from later updates', async () => {
+    const { h, session } = await openSession({
+      usageSizeBeforeSessionNew: 200_000,
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, sized(300_000));
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      await collect(session.prompt('go'));
+      expect(session.contextSize).toBe(300_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it.each([undefined, 0])('has no size when Vibe reported %s', async (size) => {
+    const { h, session } = await openSession({ usageSizeBeforeSessionNew: size });
+    try {
+      expect(session.contextSize).toBeUndefined();
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('keeps the sizes of unregistered session ids bounded, dropping the oldest', async () => {
+    const h: ReturnType<typeof makePool> = makePool({
+      // the own session's size arrives first, then those of many unknown ids
+      onSessionNew: async () => {
+        const agent = h.agents[0].agentCtx!;
+        await sendUpdate(agent, 'sess-1', sized(200_000));
+        for (let i = 0; i < 100; i++) await sendUpdate(agent, `stranger-${i}`, sized(100_000));
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.sessionId).toBe('sess-1');
+      expect(session.contextSize).toBeUndefined();
+    } finally {
+      await h.pool.dispose();
     }
   });
 });
