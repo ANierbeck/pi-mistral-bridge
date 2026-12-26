@@ -267,6 +267,13 @@ Counters not yet reported in `billed` when that session is closed are lost,
 for example on a rebuild after `tool-run-ended`, on a model switch or on
 steering.
 
+Known limitation: `message.usage` (not `billed`) can be too high after a prompt
+that streamed no counters. vibe-acp 3.2.3 answers a 2nd+ prompt of a session
+with that prompt's delta, the bridge compares it as a cumulative counter, and
+the next message then counts part of the earlier usage again (`input` and
+`cacheRead` stay capped at the context reading, `output` does not). No such
+prompt occurred in the measured logs.
+
 ## Configuration
 
 The bridge reads two JSON files; the project file overrides the global one

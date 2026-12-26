@@ -8,8 +8,9 @@
 In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list,
 writing the diagnostic always (open decision 1) and the implementation.
 ADR-0034 was accepted on 2026-12-26 (open decision 2).
-Step 1 is implemented, including the review fixes, and lands with PR #117. Step 2 is built locally on a separate branch ahead of the router test,
-to see what `vibe-acp` reports; its pull request still waits for open
+Step 1 is implemented, including the review fixes, and merged with PR #117.
+Step 2 is implemented locally and ahead of the router test, to see what
+`vibe-acp` reports; its pull request still waits for open
 decision 3.
 
 ## Problem
@@ -333,6 +334,11 @@ commit, this plan's path and open decision 3.
 
 ## Step 2 — cost data (PR 2, after open decision 3)
 
+- [x] Task 3: billed tokens per message
+- [x] Review fixes: own counter baseline for `billed`, seal on dispose and
+      consume failure
+- [ ] Pull request (waits for open decision 3), review, merge
+
 ### Task 3: billed tokens per message
 
 **Files:** `src/acp-client.ts`, `src/request-diagnostics.ts`,
@@ -393,43 +399,38 @@ Add:
 
 Prediction: red, `billed` missing.
 
-**Green.** `AcpSession` in `src/acp-client.ts`:
+**Green.** `AcpSession` in `src/acp-client.ts` accumulates the uncapped growth
+per counter snapshot, so a counter reset between two takes loses nothing.
+`billed` keeps its own cumulative baseline, apart from the one behind
+`message.usage`:
 
 ```ts
-private takenBaseline: Usage = toUsage(0, 0, 0, 0);
-
-/** Counter growth since the previous call, uncapped (ADR-0034). */
-takeBilled(): { input: number; output: number; cacheRead: number } {
-  const now = this.usageBaseline;
-  const last = this.takenBaseline;
-  this.takenBaseline = now;
-  const reset =
-    now.input < last.input || now.output < last.output || now.cacheRead < last.cacheRead;
-  const from = reset ? toUsage(0, 0, 0, 0) : last;
-  const cacheRead = now.cacheRead - from.cacheRead;
-  return {
-    input: Math.max(0, now.input - from.input - cacheRead),
-    output: now.output - from.output,
-    cacheRead,
-  };
+private feedBilled(cumulative: Usage): void {
+  const growth = counterGrowth(this.billedBaseline ?? toUsage(0, 0, 0, 0), cumulative);
+  this.billedPrompt += growth.input;
+  this.billedCompletion += growth.output;
+  this.billedCached += growth.cacheRead;
+  this.billedBaseline = cumulative;
 }
+
+/** Counter growth since the previous call; clears the accumulators. */
+takeBilled(): { input: number; output: number; cacheRead: number }
 
 /** Vibe's last context reading; 0 while unknown. */
-get contextReading(): number {
-  return this.lastReading;
-}
+get contextReading(): number
 ```
+
+`counterGrowth(base, cumulative)` returns the per-counter difference, or
+`cumulative` after a reset; `stepUsage` uses it too. Every `usage_update` with
+counters feeds `billed`. A prompt that streamed none feeds its response usage
+only if it is the session's first prompt and nothing has been counted
+(research note section 5). A response without a `usage` object no longer zeroes
+the `message.usage` baseline.
 
 `src/request-diagnostics.ts`, additive because the dead-turn retry (ADR-0010)
 finishes one message twice:
 
 ```ts
-export interface RequestCost {
-  billed: { input: number; output: number; cacheRead: number };
-  contextReading: number;
-  omittedTokens: number;
-}
-
 export function sealCost(message: AssistantMessage, cost: RequestCost): void {
   const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
   if (!details) return;
@@ -447,7 +448,7 @@ export function sealCost(message: AssistantMessage, cost: RequestCost): void {
 `src/provider.ts`:
 
 ```ts
-private sealCost(live: LiveTurn): void {
+private sealTurnCost(live: LiveTurn): void {
   if (live.current.ended) return; // a delivered message stays as it is
   sealCost(live.current.message, {
     billed: live.session.takeBilled(),
@@ -457,8 +458,8 @@ private sealCost(live: LiveTurn): void {
 }
 ```
 
-Call it at the top of `finishTurn` and in `emitBatch` before the `done` event
-(after its ended-stream guard).
+Called at the top of `finishTurn`, in `emitBatch` before the `done` event, in
+`dispose` before `endAborted` and in the last-resort catch of the consume loop.
 
 CHANGELOG and README: add the three fields.
 

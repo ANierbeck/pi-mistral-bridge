@@ -155,7 +155,8 @@ sample - the baseline risk it carries on 3.2.3 is latent in this data, not
 observed.
 
 Owner decision 2026-12-26: the possible inflation of `message.usage` in this
-case (ADR-0026) is accepted and not changed.
+case (ADR-0026) is accepted and not changed; the README (Diagnostics) names it
+as a known limitation.
 
 ## 6. `cachedTokens` across models [M]
 
