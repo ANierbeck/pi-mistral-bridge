@@ -395,8 +395,11 @@ does not. Loading is therefore not left to judgement here:
   peer as a pointer message: repo, commit SHA, path, three-line summary,
   open question.
 - `intercom send` is the default; `ask` only when blocked on a decision.
-  Incoming messages must not auto-trigger a turn (`inboundTrigger` manual
-  in the pi-intercom config) — no agent ping-pong, no token burn.
+- **Every ping to the router wakes it** (owner rule 2026-12-26): never send it
+  with `noWake: true`, or the message sits unread until the owner nudges the
+  router session. The pi-intercom default (`inboundTrigger: "always"`) stays.
+- No agent ping-pong, no token burn: ping only with a finding to hand over or
+  a question to answer, and never reply just to acknowledge.
 - Never put session content, prompts, owner-machine paths or credentials
   into intercom messages (§8). Counts and synthetic fixtures only.
 - Peers verify claims against their own code and data; they do not trust
