@@ -132,3 +132,21 @@ The free id `zai-glm-5-3-flash-vibe-free` was not offered.
 - Which model served the compaction call. The session reported
   `mistral-medium-3.5` when the prompt was sent.
 - Whether the outcome is stable, or how long compaction usually takes.
+
+## Sizes reported in normal use
+
+Added by counting `usage_update.size` per session model in the bridge's debug
+logs from 2026-11-27 on (346 files, this run not separated out):
+
+| Model | size |
+|---|---|
+| `mistral-large-4-0`, `mistral-5-0-flash`, `mistral-5-0-nano` | 400,000 |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `deepseek-v4-1-flash-1017` | 400,000 |
+| `mistral-medium-latest`, `devstral-small`, `local` | 200,000 |
+
+So in normal use the budget for the medium model is 128,000-based (315,700
+chars) before the first reading and 200,000-based (542,500 chars) after it.
+What the table does not cover: before the first reading, the models Pi's
+registry lists with 1,048,576 tokens get a budget of about 3.2 million chars,
+although Vibe reports 400,000 for them once a turn runs. That case was
+calculated, not exercised.

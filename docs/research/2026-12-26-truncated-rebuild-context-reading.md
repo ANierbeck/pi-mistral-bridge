@@ -67,7 +67,9 @@ C. Derive the cap from the model's window instead of a constant. Fewer
 
 Vibe 3.2.3 reports its own compaction threshold as `usage_update.size`, not the
 model's window (`vibe/app_server/_runtime.py`, `context_window=compaction_threshold`).
-The bridge's logs show 400,000 for every model used. Vibe's model catalog lists
+The bridge's logs show a size per
+model (corrected 2026-12-26): 400,000 for most, 200,000 for
+`mistral-medium-latest` and `devstral*`. Vibe's model catalog lists
 windows of 1,048,576 tokens for most models and 262,144 for some.
 
 The second cap, 2,000 characters per tool result, removes as much as the first.
