@@ -5,8 +5,10 @@
 
 ## Status
 
-Proposed (2026-12-26). The owner chose the scope ("everything, in two steps");
-design and ADR-0034 are not yet approved.
+In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list
+and writing the diagnostic always (open decisions 1 and 2). Step 2 is built
+locally ahead of the router test, to see what `vibe-acp` reports; its pull
+request still waits for open decision 3.
 
 ## Problem
 
