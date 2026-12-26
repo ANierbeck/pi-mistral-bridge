@@ -112,8 +112,8 @@ one category are rate-limited to one notification per minute per category, and
 the notified message carries the running total (`(N occurrences)`); the error
 log records every event unsuffixed. Warning categories include
 `provider-tool-set-changed`, `provider-no-tools`, `permission-anomaly` and
-`usage-implausible`. In print/RPC mode (`hasUI: false`) command output goes to
-stdout.
+`usage-implausible`. In print/json mode (`hasUI: false`) command output goes to
+stdout; TUI and RPC modes show it through `ui.notify`.
 
 ## The two modes
 
