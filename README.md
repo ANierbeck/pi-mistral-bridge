@@ -248,7 +248,7 @@ reports. `details`:
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
 | `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost. `input` excludes the cached tokens; they are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
-| `omittedTokens` | The estimate a cut rebuild adds to `usage.totalTokens` (ADR-0033) |
+| `omittedTokens` | The estimate for what a rebuild cut, else `0` (ADR-0033). Added to `usage.totalTokens` only when that is non-zero; recorded here also when `totalTokens` is `0` (unknown) and nothing was added |
 
 `after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
 authentication or protocol error), and `tool-run-ended` the one after Vibe ended
