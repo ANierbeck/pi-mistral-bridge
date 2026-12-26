@@ -1730,20 +1730,40 @@ describe('child crash mid-prompt', () => {
 
 describe('unexpected child exit leaves an error record (ADR-0013, AGENTS.md §15)', () => {
   const neverAnswers: PromptScript = () => new Promise(() => {});
-  /** The child is killed from outside: pipes and `exit` in the given order. */
-  const killedFromOutside = async (child: FakeVibeChild, eofFirst: boolean): Promise<void> => {
-    if (eofFirst) {
+  /** The child ends without the bridge stopping it: pipes and `exit` in the given order. */
+  const diesOnItsOwn = async (
+    child: FakeVibeChild,
+    exit: { code: number | null; signal: string | null; eofFirst: boolean }
+  ): Promise<void> => {
+    if (exit.eofFirst) {
       child.stdout.end();
       await tick();
     }
-    child.signalCode = 'SIGKILL';
-    child.emit('exit', null, 'SIGKILL');
+    child.exitCode = exit.code;
+    child.signalCode = exit.signal;
+    child.emit('exit', exit.code, exit.signal);
     child.stdout.end();
   };
 
   it.each([
-    { order: 'exit before the connection closes', eofFirst: false, kind: 'crashed' },
-    { order: 'connection closes before exit', eofFirst: true, kind: 'protocol' },
+    {
+      order: 'exit before the connection closes',
+      exit: { code: null, signal: 'SIGKILL', eofFirst: false },
+      kind: 'crashed',
+      reported: 'code null, signal SIGKILL',
+    },
+    {
+      order: 'connection closes before exit',
+      exit: { code: null, signal: 'SIGKILL', eofFirst: true },
+      kind: 'protocol',
+      reported: 'code null, signal SIGKILL',
+    },
+    {
+      order: 'exit code instead of a signal',
+      exit: { code: 1, signal: null, eofFirst: false },
+      kind: 'crashed',
+      reported: 'code 1, signal none',
+    },
   ])('writes one record when the child dies during a prompt: $order', async (testCase) => {
     const fake = makeFakeSpawn({ promptScript: neverAnswers });
     const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-unexpected-exit-'));
@@ -1760,7 +1780,7 @@ describe('unexpected child exit leaves an error record (ADR-0013, AGENTS.md §15
     const failure = expect(session.prompt('go').result()).rejects.toMatchObject({
       kind: testCase.kind,
     });
-    await killedFromOutside(fake.children[0], testCase.eofFirst);
+    await diesOnItsOwn(fake.children[0], testCase.exit);
     await failure;
     await proc.terminate('test done');
     const records = existsSync(join(logDir, errorLogFileName()))
@@ -1770,7 +1790,7 @@ describe('unexpected child exit leaves an error record (ADR-0013, AGENTS.md §15
       expect.objectContaining({
         severity: 'error',
         category: 'vibe-child-error',
-        message: 'vibe-acp exited unexpectedly (code null, signal SIGKILL)',
+        message: `vibe-acp exited unexpectedly (${testCase.reported})`,
       }),
     ]);
   });
