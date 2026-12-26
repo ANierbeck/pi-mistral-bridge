@@ -1561,7 +1561,6 @@ export class VibeAcpProcess {
    * below runs. Every request is answered — never left pending (a pending
    * request makes `session/cancel` hang on Vibe 3.1.4).
    */
-
   private handlePermissionRequest(
     params: acp.RequestPermissionRequest
   ): acp.RequestPermissionResponse | Promise<acp.RequestPermissionResponse> {

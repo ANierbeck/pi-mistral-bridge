@@ -233,8 +233,17 @@ prefix for quota errors. See
   rebuild brings both back to one history; Pi's footer shows a full context for
   that stretch. The turn that ran on Vibe's summary is not repeated. With Pi's
   auto-compaction disabled nothing compacts; a `vibe-compaction` warning in the
-  error log remains (ADR-0035). Tested against the in-process fake agent only,
-  not with a real `vibe-acp` compaction.
+  error log remains (ADR-0035). If Pi finds nothing to compact (the history is
+  within its `keepRecentTokens`), the full reading stays until the history has
+  grown enough for Pi to compact or the ACP session is rebuilt for another
+  reason. Tested against the in-process fake agent only, not with a real
+  `vibe-acp` compaction.
+- **Repeated compaction costs quota on every cycle.** If a history is still
+  over Vibe's threshold after Pi compacted, Vibe compacts again and Pi compacts
+  again, and the bridge does not limit this. Each cycle pays for Vibe's
+  compaction, Pi's summary and another rebuild. Pi checks before every response,
+  so it can also happen between the tool steps of one run, without any new input
+  from you (ADR-0035).
 
 ## Diagnostics
 
