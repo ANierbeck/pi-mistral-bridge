@@ -26,9 +26,30 @@ prompt was sent for this note.
   window minus `reserveTokens` (16,384 by default); the overflow path looks at
   `input + cacheRead`, not at `totalTokens`.
 
+## Pi between two tool steps
+
+Read in the installed Pi 1.11.0 while implementing ADR-0035 (not run against a
+real Pi session):
+
+- Pi does check between two tool steps, not only after the run:
+  `core/agent-session.js` `_installAgentNextTurnRefresh` calls
+  `_compactBeforeNextAssistantResponse` before every further assistant response
+  of a run (`pi-agent-core` `agent-loop.js`, `prepareNextTurn`), with the same
+  threshold on `usage.totalTokens` plus an estimate for the tool results. A
+  routed (virtual) model is checked in `prepareRequest`.
+- The summariser call does not use the Pi session id (`_runDefaultCompaction`
+  passes none, `compaction.js` substitutes a fresh one), so it gets its own
+  bridge session and leaves the parked turn alone.
+- The bridge's next call then carries the compacted history while a tool batch
+  is pending. It rebuilds (`tool-batch-unanswered`): the parked call is released,
+  the parked prompt cancelled, and the new ACP session gets the compacted history
+  including the tool result, so the tool is not run again. Pinned by a test
+  against the fake agent ("rebuilds with a measured reading when Pi compacts
+  between the two tool steps").
+- When Pi finds nothing to compact (`prepareCompaction` returns nothing), the
+  turn continues unchanged with the raised reading.
+
 ## Not verified
 
 - Whether Vibe also compacts for reasons other than the threshold.
-- Whether Pi compacts between two tool steps of one run on a raised reading, or
-  only after the run.
 - The shape of a failed compaction on the wire.

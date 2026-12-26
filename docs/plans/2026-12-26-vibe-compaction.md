@@ -2,7 +2,14 @@
 
 ## Status
 
-Approved (2026-12-26): the owner accepted ADR-0035.
+In progress (2026-12-26): the owner accepted ADR-0035. Tasks 1-5 are done on
+`feat/vibe-compaction`; task 6 is open.
+
+Deviation from task 4: there is no `compaction` event and no
+`SessionState.vibeCompacted`. The flag is `AcpSession.compacted`, set when the
+notification arrives: an event between two prompts is dropped and one behind a
+parked tool batch is consumed after that message was delivered. An `AcpSession`
+lives exactly until the rebuild.
 
 ## Problem
 
@@ -31,22 +38,22 @@ Bridge `4187629`, vibe-acp 3.2.3, Pi 1.11.0.
 Each task: failing test first, then the smallest change, gates, one commit.
 Branch from `main` after `release/0.6.0` is merged.
 
-1. **Protocol.** `src/vibe-protocol.ts`: one predicate for a compaction
+1. (done) **Protocol.** `src/vibe-protocol.ts`: one predicate for a compaction
    `tool_call`. Test: `test/vibe-protocol.test.ts`.
-2. **Early size.** `src/acp-client.ts`: keep the latest `usage_update.size` of a
+2. (done) **Early size.** `src/acp-client.ts`: keep the latest `usage_update.size` of a
    session id that is not registered yet and hand it to the `AcpSession`; keep
    it current from later updates. `test/helpers/fake-acp-agent.ts`: option to
    send `usage_update` before the `session/new` response.
-3. **Budget.** `src/provider.ts` `runRebuild`: render the full transcript
+3. (done) **Budget.** `src/provider.ts` `runRebuild`: render the full transcript
    before `pool.get` as now, cut it after `newSession` inside the guarded block;
    report the early size through `onUsageContextSize`. Tests: size 200,000 with
    model window 400,000 cuts to the 200,000 budget; size 400,000 with model
    window 128,000 cuts nothing; no size behaves as today.
-4. **Catching.** `AcpSession` emits a `compaction` event; `SessionState` keeps
+4. (done) **Catching.** `AcpSession` emits a `compaction` event; `SessionState` keeps
    `vibeCompacted` until a rebuild; all places that set `message.usage` raise
    `totalTokens`; warning and diagnostic field. Tests: final answer, tool
    steps, a zero usage stays zero, a rebuild clears it, a second Pi session is
    unaffected, a summariser call with the same Pi session id behaves like any
    rebuild.
-5. **Docs.** README "Limitations", CHANGELOG, release plan 0.6.0.
+5. (done) **Docs.** README "Limitations", CHANGELOG, release plan 0.6.0.
 6. **Review** of the whole branch, then the mutation spot-check by a non-author.

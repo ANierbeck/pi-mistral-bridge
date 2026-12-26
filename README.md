@@ -220,15 +220,21 @@ prefix for quota errors. See
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
-- **After a large rebuild the context reading can be off, and the rebuild can be
-  expensive.** A rebuild sends Pi's history again, up to a cap that follows the
-  model's context window (ADR-0033), so it can cost considerably more tokens than
-  up to 0.5.1. When the history does not fit the cap, `usage.totalTokens`
-  includes an estimate for the part that was cut (four characters per token).
-  That estimate covers the bridge's own cut only: when Vibe compacts a prompt
-  that is over its threshold itself, the reading drops below what Pi holds and
-  Pi does not compact. This happened in
-  [one real run on one model](docs/research/2026-12-26-large-rebuild-real-run.md).
+- **A large rebuild can be expensive.** A rebuild sends Pi's history again, up
+  to a cap that follows the context size Vibe reports for the new session (its
+  compaction threshold), or the model's context window when it reports none
+  (ADR-0033, ADR-0035), so it can cost considerably more tokens than up to
+  0.5.1. When the history does not fit the cap, `usage.totalTokens` includes an
+  estimate for the part that was cut (four characters per token).
+- **When Vibe compacts on its own, the context reading is not a measurement.**
+  Vibe replaces its history with a summary once a prompt is over its threshold.
+  From then until the ACP session is rebuilt, `usage.totalTokens` reports a full
+  context (at least the model's window), so that Pi compacts and the next
+  rebuild brings both back to one history; Pi's footer shows a full context for
+  that stretch. The turn that ran on Vibe's summary is not repeated. With Pi's
+  auto-compaction disabled nothing compacts; a `vibe-compaction` warning in the
+  error log remains (ADR-0035). Tested against the in-process fake agent only,
+  not with a real `vibe-acp` compaction.
 
 ## Diagnostics
 
@@ -249,6 +255,7 @@ reports. `details`:
 | `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost. `input` excludes the cached tokens; they are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
 | `omittedTokens` | The estimate for what a rebuild cut, else `0` (ADR-0033). Added to `usage.totalTokens` only when that is non-zero; recorded here also when `totalTokens` is `0` (unknown) and nothing was added |
+| `vibeCompacted` | `true` when Vibe compacted the ACP session: a non-zero `usage.totalTokens` is then raised to a full context (ADR-0035) while `contextReading` stays Vibe's value. Absent otherwise |
 
 `after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
 authentication or protocol error), and `tool-run-ended` the one after Vibe ended

@@ -32,9 +32,16 @@ Semantic Versioning.
   history fits it (ADR-0033).
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
-  history and compacts. This does not cover a compaction by Vibe itself: when a
-  prompt is over Vibe's threshold, the reading drops below what Pi holds and Pi
-  does not compact (seen in one real run, see README "Limitations").
+  history and compacts.
+- When Vibe compacts its history on its own, Pi now compacts too: from then
+  until the ACP session is rebuilt, `usage.totalTokens` reports a full context,
+  a `vibe-compaction` warning goes to the error log and the request diagnostic
+  carries `vibeCompacted`. Before, the reading dropped below what Pi held, Pi
+  did not compact and the histories drifted apart (ADR-0035, see README
+  "Limitations"). Covered by tests against the fake agent only.
+- A rebuild is sized by the context size Vibe reports for the new session (its
+  compaction threshold), which arrives before the `session/new` response and
+  was dropped before. Without it the model's context window is used (ADR-0035).
 - A `vibe-acp` process that dies on its own after startup (crash, external kill)
   now leaves a `vibe-child-error` record with its exit code or signal in
   `errors-<pid>.jsonl` and an error notification in Pi's UI. Before, it was
