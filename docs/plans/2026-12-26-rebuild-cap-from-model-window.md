@@ -3,7 +3,7 @@
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
 **Status:** in progress (2026-12-26). Tasks 1 and 2 and the real run are done;
-the branch is reviewed, ADR acceptance and the PR are open.
+the branch is reviewed, ADR-0033 is accepted and the merge is open.
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
