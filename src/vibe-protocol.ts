@@ -11,8 +11,8 @@
  * The base surface was verified against `vibe-acp` 3.1.4; evidence:
  * docs/research/2026-11-24-vibe-acp-surface.md, sections "Vibe 3.1.4 re-check"
  * and "Vibe 3.1.4 paid run" (source line refs below are that file's 3.1.4
- * site-packages citations). Entries added later name the newer version they
- * were verified against in place (e.g. vibe-acp 3.2.0).
+ * site-packages citations). Entries added later name a newer version where
+ * one applies (e.g. vibe-acp 3.2.0).
  */
 import { createRequire } from 'node:module';
 import type {
@@ -25,7 +25,7 @@ import type {
 import type { AskVibeMode } from './config.ts';
 
 /** The `vibe-acp` version the base surface of this module was verified against;
- * entries added later name their own version in place. */
+ * entries added later name a newer version where one applies. */
 export const VIBE_VERSION_VERIFIED = '3.1.4';
 /** Where the observations behind this module live. */
 export const VIBE_EVIDENCE_FILE = 'docs/research/2026-11-24-vibe-acp-surface.md';

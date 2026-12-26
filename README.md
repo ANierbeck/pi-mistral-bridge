@@ -111,8 +111,8 @@ only. Nothing is written to stderr on the runtime path. Repeated errors of
 one category are rate-limited to one notification per minute per category, and
 the notified message carries the running total (`(N occurrences)`); the error
 log records every event unsuffixed. Warning categories include
-`provider-tool-set-changed`, `provider-no-tools`, `permission-anomaly` and
-`usage-implausible`. In print/json mode (`hasUI: false`) command output goes to
+`provider-tool-set-changed`, `provider-no-tools`, `usage-implausible` and
+`vibe-compaction`. In print/json mode (`hasUI: false`) command output goes to
 stdout; TUI and RPC modes show it through `ui.notify`.
 
 ## The two modes
@@ -344,7 +344,7 @@ The bridge reads two JSON files; the project file overrides the global one
 key by key, except for security-sensitive keys (see Trust model below):
 
 - `~/.pi/agent/mistral-bridge.json` — global (user-level)
-- `.pi/mistral-bridge.json` — project-level, read from Pi's session cwd (no upward search)
+- `.pi/mistral-bridge.json` — project-level, read from Pi's working directory when the extension loads (no upward search)
 
 If you move Pi's agent directory (`PI_CODING_AGENT_DIR` or `--agent-dir`), the
 bridge follows: the global config, the logs and the provider read allow- and
@@ -375,7 +375,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | Key                     | Default       | What it does                                                                                                                                                              |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `vibeAcpPath`           | `"vibe-acp"`  | Command or path used to spawn the `vibe-acp` process. **Global file only** (ADR-0020); a project file setting it is ignored with a warning.                                |
-| `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with Pi's builtin providers or `mistral` (checked at runtime against pi-ai's builtin catalog); in that case the bridge registers nothing and warns. A name already used by `models.json` or another extension is **not** detected — the bridge would replace that provider's model list. |
+| `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with Pi's builtin providers or `mistral` (checked at runtime against pi-ai's builtin catalog); in that case the bridge registers nothing and reports an error (`provider-name-collision`). A name already used by `models.json` or another extension is **not** detected — the bridge would replace that provider's model list. |
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
 | `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |

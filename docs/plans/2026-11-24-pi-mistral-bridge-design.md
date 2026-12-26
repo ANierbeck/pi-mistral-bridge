@@ -96,7 +96,7 @@ prompt, mark dirty.
 
 `~/.pi/agent/mistral-bridge.json` (or wherever `PI_CODING_AGENT_DIR` moves
 Pi's agent dir, ADR-0029), optional project override `.pi/mistral-bridge.json`
-read from Pi's session cwd (no upward search). The full key set is the
+read from Pi's working directory when the extension loads (no upward search). The full key set is the
 `BridgeConfig` of `src/config.ts`; the original keys:
 
 | Key | Default | Meaning |
@@ -106,7 +106,7 @@ read from Pi's session cwd (no upward search). The full key set is the
 | `askVibe.enabled` | `true` | register the `ask_vibe` tool |
 | `askVibe.defaultMode` | `ask` | `ask` / `plan` / `edit`; project file may only tighten (ADR-0022) |
 | `askVibe.autoApprove` | `false` | headless-only: answer permissions `allow_once` |
-| `debug` | `false` | JSON-RPC log under the agent dir's `logs/mistral-bridge/` |
+| `debug` | `false` | JSON-RPC log under the agent dir's `logs/mistral-bridge/` (files `0600`, new directories `0700`) |
 
 Update (2026-12-06, extended 2026-12-07): the project file cannot set
 security-sensitive keys (`vibeAcpPath`, `providerAllowedReadPaths`,
