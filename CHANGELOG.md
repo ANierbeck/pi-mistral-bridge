@@ -15,9 +15,7 @@ Semantic Versioning.
 - The same diagnostic records the cost data (ADR-0034): `billed` (the
   uncapped growth of Vibe's token counters since the previous message of
   the ACP session — the figure to sum for cost), `contextReading` and the
-  `omittedTokens` estimate a cut rebuild adds to the reading. A prompt
-  whose response carries no usage object no longer zeroes the cumulative
-  counter baseline, which would have double-counted the next snapshot.
+  `omittedTokens` estimate a cut rebuild adds to the reading.
 - `billed` keeps its own cumulative counter baseline: a prompt that streamed
   no `usage_update` feeds its response usage only if it is the session's first
   prompt and nothing has been counted yet, because on vibe-acp 3.2.3 a 2nd+
@@ -27,6 +25,9 @@ Semantic Versioning.
 
 ### Fixed
 
+- A prompt whose response carries no usage object no longer zeroes the
+  cumulative counter baseline behind `message.usage`, which would have
+  counted the next snapshot in full again.
 - A rebuild no longer cuts Pi's history to a fixed 200,000 characters, or every
   tool result to 2,000 characters. The cap follows the model's context window,
   limited by the window Pi's builtin registry lists for the same model id and

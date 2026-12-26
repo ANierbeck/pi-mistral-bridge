@@ -2553,6 +2553,9 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
         cacheRead: 0,
         totalTokens: 120,
       });
+      // known limitation of the ADR-0026 computation: the response delta of
+      // prompt 2 was stored in usageBaseline, so input reads 150 (output 30)
+      // although the counters grew by only 100 (20) since prompt 2
       expect(third.result.usage).toMatchObject({
         input: 150,
         output: 30,

@@ -255,10 +255,17 @@ switch made at the same time.
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
 change that alters the meaning of a field raises `v`. A `usage` with a
-non-zero `totalTokens` next to an all-zero `billed` is a repeated step
-(Vibe repeated its counters); summing `billed` over the messages of one ACP
-session never double-counts. Counters that arrive while a turn is parked on
-a tool batch count for the next message.
+non-zero `totalTokens` next to an all-zero `billed` is either a repeated step
+(Vibe repeated its counters) or a prompt that streamed no counters and whose
+response added nothing to `billed` (only the response of a session's first
+prompt can). Summing `billed` over the messages of one ACP session never
+double-counts.
+
+`billed` is not complete in every case. Counters that arrive while a turn is
+parked on a tool batch count for the next message of the same ACP session.
+Counters not yet reported in `billed` when that session is closed are lost,
+for example on a rebuild after `tool-run-ended`, on a model switch or on
+steering.
 
 ## Configuration
 
