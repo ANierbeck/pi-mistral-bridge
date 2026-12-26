@@ -17,7 +17,7 @@ threshold. Measured in
 
 ## Decision Drivers
 
-- Nothing is cut while the history fits the model.
+- Nothing is cut while the history fits the model, up to a 400,000-token window.
 - Pi's compaction must trigger on the size of Pi's own context.
 - No model named in the source (AGENTS.md §9).
 
