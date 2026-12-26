@@ -2,10 +2,10 @@
 
 ## Status
 
-In progress (2026-12-26): the owner accepted ADR-0035. Tasks 1-5 are done on
-`feat/vibe-compaction`; its first review and mutation spot-check are done and
-their test gaps closed. The owner accepted ADR-0036; task 7 is done and
-reviewed, its mutation spot-check is done and the findings of both are closed.
+Done (2026-12-26): merged into `main` with PR #121 (`b961a8c`). The owner
+accepted ADR-0035 and ADR-0036; all tasks are done, their reviews and mutation
+spot-checks too, and the findings closed. Tested against the in-process fake agent
+only: no real `vibe-acp` compaction has been exercised (see "Open decisions").
 
 Deviation from task 4: there is no `compaction` event and no
 `SessionState.vibeCompacted`. The flag is `AcpSession.compacted`, set when the

@@ -26,10 +26,11 @@ Semantic Versioning.
 ### Fixed
 
 - A rebuild no longer cuts Pi's history to a fixed 200,000 characters, or every
-  tool result to 2,000 characters. The cap follows the model's context window,
-  limited by the window Pi's builtin registry lists for the same model id and
-  at most that of a 400,000-token window, and nothing is shortened while the
-  history fits it (ADR-0033).
+  tool result to 2,000 characters. The cap is computed from a window: the
+  context size Vibe reports for the new session, else the model's context
+  window, limited by the window Pi's builtin registry lists for the same model
+  id and by 400,000 tokens. Nothing is shortened while the history fits the cap
+  (ADR-0033, ADR-0035).
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
   history and compacts.
@@ -45,9 +46,9 @@ Semantic Versioning.
   compacted in between, and a `vibe-compaction` warning says so. The histories of
   Pi and Vibe then differ until a later compaction is raised or the next rebuild
   (ADR-0036).
-- A rebuild is sized by the context size Vibe reports for the new session (its
-  compaction threshold), which arrives before the `session/new` response and
-  was dropped before. Without it the model's context window is used (ADR-0035).
+- The context size Vibe reports for a new session (its compaction threshold)
+  arrives before the `session/new` response and was dropped before. It is now
+  kept and is the window of the rebuild cap above (ADR-0035).
 - A `vibe-acp` process that dies on its own after startup (crash, external kill)
   now leaves a `vibe-child-error` record with its exit code or signal in
   `errors-<pid>.jsonl` and an error notification in Pi's UI. Before, it was

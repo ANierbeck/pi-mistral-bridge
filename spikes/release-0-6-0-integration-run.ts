@@ -1,22 +1,25 @@
 /**
- * Spike (throwaway, not shipped, AGENTS.md §4): release 0.6.0 black-box run
- * through a real Pi (RPC mode) and the real vibe-acp, with only the built
+ * Spike (throwaway, not shipped, AGENTS.md §4): second release 0.6.0 black-box
+ * run through a real Pi (RPC mode) and the real vibe-acp, with only the built
  * bridge extension loaded, in a temporary agent dir and working dir.
- * Prompt 1 resumes a synthetic ~300,000-character session (rebuild), prompt 2
- * follows up in the same session (delta). The budget is enforced by
+ * Prompt 1 resumes a synthetic ~450,000-character session (rebuild), prompt 2
+ * follows up in the same session (delta), and the vibe-acp session process is
+ * SIGKILLed while prompt 3 runs. The budget is enforced by
  * vibe-acp-prompt-guard.mjs (at most 3 prompts in total, kept in
  * spikes/out/); Pi auto-compaction, auto-retry and cache warming are off.
+ * A real run is refused once its ledger counts a prompt.
  * Owner-approved 2026-12-26. All history and markers are synthetic.
  *
  *   MB_EXTENSION=<bridge>/dist/index.js npx tsx spikes/release-0-6-0-integration-run.ts dry
  *   MB_EXTENSION=... MISTRAL_BRIDGE_IT=1 npx tsx spikes/release-0-6-0-integration-run.ts real
  *
- * `dry` sends nothing to the model: the guard drops the first prompt, which
- * still shows what the bridge would have sent. The temporary directory is
- * printed and left for inspection; delete it afterwards (the debug logs hold
- * the full synthetic prompts).
+ * `dry` sends nothing to the model: the guard holds the first prompt back, which
+ * still shows what the bridge would have sent, and the session process is killed
+ * under it as in prompt 3. The temporary directory is printed and left for
+ * inspection; delete it afterwards (the debug logs hold the full synthetic
+ * prompts).
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -35,17 +38,20 @@ import { fileURLToPath } from 'node:url';
 const MODEL = 'mistral-vibe-cli-latest';
 const PROVIDER = 'mistral-bridge';
 const MARKER = 'QUILLONADE-4827';
-const HISTORY_CHARS = 300_000;
+const HISTORY_CHARS = 450_000;
 const HISTORY_MESSAGES = 12;
 const TIMEOUT_MS = 10 * 60_000;
 const PROMPTS = [
   'What is the archive keyword stated in the very first message of this conversation? Do not use any tool. Reply with the keyword only.',
   'Do not use any tool. Reply with the same keyword again, in lower case, and nothing else.',
+  'Do not use any tool. Write the numbers from 1 to 400 as English words, one per line.',
 ];
+/** The prompt under which the vibe-acp session process is killed. */
+const KILL_TURN = 3;
 
 const mode = process.argv[2];
 const here = dirname(fileURLToPath(import.meta.url));
-const ledger = join(here, 'out', 'prompt-count-release-0-6-0.json');
+const ledger = join(here, 'out', 'prompt-count-release-0-6-0-run-2.json');
 
 type Json = Record<string, any>;
 
@@ -130,18 +136,59 @@ function isAlive(pid: number): boolean {
   }
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+const processTable = (): Array<{ pid: number; ppid: number; command: string }> =>
+  execFileSync('ps', ['-A', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' })
+    .split('\n')
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+    .filter((m) => m !== null)
+    .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] as string }));
+
+/** All processes below the given ones, which may outlive a killed parent. */
+function descendants(roots: number[]): number[] {
+  const table = processTable();
+  const found = new Set(roots);
+  for (let before = 0; before !== found.size; ) {
+    before = found.size;
+    for (const row of table) if (found.has(row.ppid)) found.add(row.pid);
+  }
+  return [...found].filter((pid) => !roots.includes(pid));
+}
+
+const recordedPids = (guardLog: Json[]): number[] =>
+  guardLog
+    .filter((e) => e.event === 'start')
+    .flatMap((e) => [e.pid as number, e.childPid as number]);
+
+const errorRecords = (logDir: string): Json[] =>
+  (existsSync(logDir) ? readdirSync(logDir) : [])
+    .filter((n) => n.startsWith('errors'))
+    .flatMap((n) => readJsonl(join(logDir, n)))
+    .map((e) => ({ severity: e.severity, category: e.category, message: e.message }));
+
 /** Counts, Vibe's counters and response usage from the bridge's ACP debug logs. */
 function debugLogFacts(logDir: string): Json {
   const prompts: Json[] = [];
   let promptLines = 0;
+  let compactionToolCalls = 0;
+  const earlySizes: number[] = [];
   for (const name of existsSync(logDir) ? readdirSync(logDir).sort() : []) {
     if (!name.endsWith('.jsonl') || name.startsWith('errors') || name.startsWith('mcp')) continue;
     const open = new Map<unknown, Json>();
+    const registered = new Set<string>();
     let current: Json | undefined;
     let size: number | undefined;
     for (const line of readJsonl(join(logDir, name))) {
       const message = line.message as Json;
       const update = message?.params?.update as Json | undefined;
+      if (line.direction === 'agent->client' && message.result?.sessionId) {
+        registered.add(message.result.sessionId as string);
+      }
+      if (update?.sessionUpdate === 'usage_update' && !registered.has(message.params.sessionId)) {
+        earlySizes.push(update.size as number);
+      }
+      if (update?._meta?.checkpoint_kind === 'compaction') compactionToolCalls += 1;
       if (line.direction === 'client->agent' && message.method === 'session/prompt') {
         promptLines += 1;
         current = {
@@ -151,7 +198,6 @@ function debugLogFacts(logDir: string): Json {
             .map((p) => p.text ?? '')
             .join('').length,
           usageUpdates: 0,
-          compaction: false,
         };
         prompts.push(current);
         open.set(message.id, current);
@@ -164,7 +210,6 @@ function debugLogFacts(logDir: string): Json {
           current.size = size;
         }
       } else if (current && update?.sessionUpdate === 'tool_call') {
-        if (/compact/i.test(String(update.title))) current.compaction = true;
         (current.toolCalls ??= []).push(String(update.title).slice(0, 60));
       } else if (line.direction === 'agent->client' && open.has(message.id) && !message.method) {
         const prompt = open.get(message.id)!;
@@ -175,7 +220,7 @@ function debugLogFacts(logDir: string): Json {
       }
     }
   }
-  return { sessionPromptLines: promptLines, prompts };
+  return { sessionPromptLines: promptLines, compactionToolCalls, earlySizes, prompts };
 }
 
 async function main(): Promise<void> {
@@ -187,6 +232,9 @@ async function main(): Promise<void> {
   if (!extension || !existsSync(extension)) throw new Error('MB_EXTENSION must name dist/index.js');
   mkdirSync(join(here, 'out'), { recursive: true });
   const usedBefore = existsSync(ledger) ? (JSON.parse(readFileSync(ledger, 'utf8')).used as number) : 0;
+  if (mode === 'real' && usedBefore > 0) {
+    throw new Error('refusing to run: the ledger already counts a prompt (no second run)');
+  }
 
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'mb-release-run-')));
   const [agentDir, cwd, guardDir, sessionDir] = ['agent', 'work', 'guard', 'sessions'].map((n) => {
@@ -213,8 +261,12 @@ async function main(): Promise<void> {
   );
   const sessionFile = join(sessionDir, 'synthetic.jsonl');
   const historyChars = writeSession(sessionFile, cwd);
-  const allow = (allowed: number): void =>
-    writeFileSync(join(guardDir, 'control.json'), JSON.stringify({ allowed }));
+  const allow = (allowed: number, hold = false): void =>
+    writeFileSync(join(guardDir, 'control.json'), JSON.stringify({ allowed, hold }));
+  const logDir = join(agentDir, 'logs', 'mistral-bridge');
+  const readGuard = (): Json[] => readJsonl(join(guardDir, 'guard.jsonl'));
+  const leftovers = new Set<number>();
+  let recordsAfterKill: Json[] | undefined;
   allow(0);
 
   const env = Object.fromEntries(
@@ -259,7 +311,12 @@ async function main(): Promise<void> {
       events[record.type] = (events[record.type] ?? 0) + 1;
       if (record.type === 'response') waiting.get(record.id)?.(record);
       else if (record.type === 'agent_settled') waiting.get('settled')?.(record);
-      else if (record.type === 'extension_ui_request') {
+      else if (
+        record.type === 'message_update' &&
+        record.assistantMessageEvent?.type === 'text_delta'
+      ) {
+        waiting.get('text')?.(record);
+      } else if (record.type === 'extension_ui_request') {
         if (record.method === 'notify') notices.push(String(record.message).slice(0, 300));
         else write({ type: 'extension_ui_response', id: record.id, cancelled: true });
       }
@@ -337,28 +394,89 @@ async function main(): Promise<void> {
       throw new Error('STOP: preflight failed; nothing was sent');
     }
 
+    const window = async (): Promise<unknown> =>
+      ((await command({ type: 'get_available_models' })).models as Json[]).find(
+        (m) => m.provider === PROVIDER && m.id === MODEL
+      )?.contextWindow;
+
+    /** SIGKILLs the vibe-acp process of the running prompt, a child the guard recorded. */
+    const killSessionProcess = async (dry: boolean): Promise<Json> => {
+      const sent = (e: Json): boolean =>
+        dry ? e.event === 'blocked' && e.held === true : e.event === 'forwarded';
+      const count = dry ? 1 : KILL_TURN;
+      for (let i = 0; readGuard().filter(sent).length < count; i++) {
+        if (i > 600) throw new Error('STOP: the prompt never reached the guard');
+        await sleep(100);
+      }
+      let trigger = 'held prompt';
+      if (!dry) {
+        trigger = await firstText.then(
+          () => 'first reply text',
+          () => 'no reply text in time'
+        );
+      } else {
+        await sleep(2_000);
+      }
+      const guardLog = readGuard();
+      const guardPid = guardLog.filter(sent).at(-1)?.pid;
+      const pid = guardLog.find((e) => e.event === 'start' && e.pid === guardPid)
+        ?.childPid as number;
+      const commandLine = processTable().find((p) => p.pid === pid)?.command ?? '';
+      if (!/vibe-acp/.test(commandLine) || commandLine.includes('prompt-guard')) {
+        throw new Error('STOP: the recorded session process is not a running vibe-acp');
+      }
+      for (const child of descendants(recordedPids(guardLog))) leftovers.add(child);
+      const recordsBefore = errorRecords(logDir);
+      process.kill(pid, 'SIGKILL');
+      return { trigger, recordsBeforeKill: recordsBefore, descendants: leftovers.size };
+    };
+
+    let firstText: Promise<Json> = Promise.resolve({});
     const turns = mode === 'dry' ? 1 : PROMPTS.length;
-    for (let turn = 0; turn < turns; turn++) {
-      allow(mode === 'dry' ? 0 : turn + 1);
+    for (let turn = 1; turn <= turns; turn++) {
+      const kill = mode === 'dry' || turn === KILL_TURN;
+      allow(mode === 'dry' ? 0 : turn, mode === 'dry');
       const settled = await_('settled', TIMEOUT_MS);
-      await command({ type: 'prompt', message: PROMPTS[turn] });
+      if (kill && mode === 'real') {
+        firstText = await_('text', 90_000);
+        firstText.catch(() => {});
+      }
+      await command({ type: 'prompt', message: PROMPTS[turn - 1] });
+      if (kill) console.log('KILL ' + JSON.stringify(await killSessionProcess(mode === 'dry')));
       await settled;
       const messages = bridgeMessages();
       const message = messages.at(-1) as Json;
       const result = report(message);
-      console.log(`TURN ${turn + 1} ` + JSON.stringify(result));
-      if (mode === 'dry') break;
+      console.log(`TURN ${turn} ` + JSON.stringify(result));
+      console.log(`WINDOW after turn ${turn}: ${String(await window())}`);
       const details = (message.diagnostics as Json[] | undefined)?.find(
         (d) => d.type === 'mistral-bridge.request'
       )?.details as Json | undefined;
+      if (kill) {
+        await sleep(5_000);
+        recordsAfterKill = errorRecords(logDir);
+        console.log(
+          'AFTERKILL ' + JSON.stringify({ errorRecords: recordsAfterKill, notices })
+        );
+        if (
+          message.stopReason !== 'error' ||
+          recordsAfterKill.length !== 1 ||
+          recordsAfterKill[0]?.category !== 'vibe-child-error'
+        ) {
+          throw new Error(`STOP: turn ${turn} is not as expected after the kill`);
+        }
+        continue;
+      }
       if (
-        messages.length !== turn + 1 ||
-        forwarded() !== turn + 1 ||
+        messages.length !== turn ||
+        forwarded() !== turn ||
         message.stopReason !== 'stop' ||
-        details?.flow !== (turn === 0 ? 'rebuild' : 'delta') ||
+        details?.flow !== (turn === 1 ? 'rebuild' : 'delta') ||
+        details?.omittedChars !== 0 ||
+        errorRecords(logDir).length !== 0 ||
         !result.replyHasMarker
       ) {
-        throw new Error(`STOP: turn ${turn + 1} is not as expected; no further prompt`);
+        throw new Error(`STOP: turn ${turn} is not as expected; no further prompt`);
       }
     }
     console.log('STATS ' + JSON.stringify((await command({ type: 'get_session_stats' })).tokens));
@@ -368,12 +486,10 @@ async function main(): Promise<void> {
     const killer = setTimeout(() => pi.kill('SIGKILL'), 30_000);
     const code = await exited;
     clearTimeout(killer);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    const guardLog = readJsonl(join(guardDir, 'guard.jsonl'));
-    const pids = guardLog
-      .filter((e) => e.event === 'start')
-      .flatMap((e) => [e.pid as number, e.childPid as number]);
-    const logDir = join(agentDir, 'logs', 'mistral-bridge');
+    await sleep(3_000);
+    const guardLog = readGuard();
+    const pids = recordedPids(guardLog);
+    const records = errorRecords(logDir);
     console.log('DEBUGLOG ' + JSON.stringify(debugLogFacts(logDir)));
     console.log(
       'END ' +
@@ -382,14 +498,17 @@ async function main(): Promise<void> {
           events,
           notices,
           stderr: stderr.join('').slice(0, 600),
-          errorRecords: (existsSync(logDir) ? readdirSync(logDir) : [])
-            .filter((n) => n.startsWith('errors'))
-            .flatMap((n) => readJsonl(join(logDir, n)))
-            .map((e) => ({ severity: e.severity, category: e.category, message: e.message })),
+          errorRecords: records,
+          recordsAddedByShutdown:
+            recordsAfterKill === undefined ? null : records.length - recordsAfterKill.length,
           guardForwarded: guardLog.filter((e) => e.event === 'forwarded'),
           guardBlocked: guardLog.filter((e) => e.event === 'blocked'),
           vibeProcessesStarted: pids.length / 2,
           processesStillAlive: pids.filter(isAlive).length,
+          descendantsStillAlive: [...leftovers].filter(isAlive).length,
+          childExits: guardLog
+            .filter((e) => e.event === 'exit')
+            .map((e) => ({ code: e.code, signal: e.signal })),
           ledgerAfter: existsSync(ledger) ? JSON.parse(readFileSync(ledger, 'utf8')).used : 0,
         })
     );

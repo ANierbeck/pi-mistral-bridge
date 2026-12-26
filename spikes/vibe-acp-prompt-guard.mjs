@@ -8,6 +8,10 @@
  *   - the persistent ledger (MB_GUARD_LEDGER) is below the hard maximum,
  *   - the process and its ACP session run the expected model,
  *   - it is not the bridge's dead-turn corrective prompt (ADR-0010).
+ * With `hold` set in control.json a prompt that is only not allowed yet is
+ * dropped without killing the child, so that the driver can rehearse killing it
+ * under a running prompt. A child ended by a signal ends the guard with the same
+ * signal, so the bridge sees the real exit.
  * It records counts and process ids only, never message content.
  */
 import { spawn } from 'node:child_process';
@@ -30,8 +34,13 @@ const child = spawn('vibe-acp', process.argv.slice(2), { stdio: ['pipe', 'pipe',
 record({ event: 'start', childPid: child.pid });
 child.stdin.on('error', () => {});
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => child.kill(signal));
-child.on('exit', (code) => {
-  record({ event: 'exit', childPid: child.pid });
+child.on('exit', (code, signal) => {
+  record({ event: 'exit', childPid: child.pid, code, signal });
+  if (signal) {
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+    return;
+  }
   process.exitCode = code ?? 1;
   process.stdin.destroy();
 });
@@ -75,11 +84,13 @@ onLines(child.stdout, (line) => {
   }
 });
 
-function refusal(message) {
+function readControl() {
   const controlFile = join(dir, 'control.json');
-  const allowed = existsSync(controlFile)
-    ? JSON.parse(readFileSync(controlFile, 'utf8')).allowed
-    : 0;
+  return existsSync(controlFile) ? JSON.parse(readFileSync(controlFile, 'utf8')) : { allowed: 0 };
+}
+
+function refusal(message) {
+  const { allowed } = readControl();
   const used = existsSync(ledger) ? JSON.parse(readFileSync(ledger, 'utf8')).used : 0;
   const forwardedThisRun = existsSync(join(dir, 'forwarded'))
     ? readFileSync(join(dir, 'forwarded'), 'utf8').length
@@ -111,8 +122,9 @@ onLines(process.stdin, (line) => {
   if (message?.method === 'session/prompt') {
     const refused = refusal(message);
     if (refused) {
-      record({ event: 'blocked', ...refused });
-      child.kill('SIGKILL');
+      const held = refused.reason === 'not-allowed' && readControl().hold === true;
+      record({ event: 'blocked', ...refused, held });
+      if (!held) child.kill('SIGKILL');
       return;
     }
   }

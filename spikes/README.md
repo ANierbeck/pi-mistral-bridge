@@ -163,3 +163,5 @@ the prompts that were sent: never commit them.
 - `session-reattach.ts` — per-model resume, step 1 (load / resume checks, 0 prompts).
 - `catch-up-paid.ts` — per-model resume, step 2 (**paid**, prepared).
 - `read-file-builtin.ts` — provider-mode `read_file` builtin check (**paid**, prepared).
+- `release-0-6-0-integration-run.ts`, `vibe-acp-prompt-guard.mjs` — second 0.6.0
+  release run through a real Pi (**paid**, run once).
