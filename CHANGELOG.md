@@ -38,7 +38,11 @@ Semantic Versioning.
 - A `vibe-acp` process that dies on its own after startup (crash, external kill)
   now leaves a `vibe-child-error` record with its exit code or signal in
   `errors-<pid>.jsonl` and an error notification in Pi's UI. Before, it was
-  noted in the opt-in debug log only (ADR-0013).
+  noted in the opt-in debug log only (ADR-0013). Two limits: if Pi shuts the
+  bridge down before the exit is reported, no record is written; and when a
+  signal (`SIGTERM`, `SIGHUP`) shuts Pi down and reaches `vibe-acp` too, the
+  record can be written although nothing failed (from reading code and a test
+  against the fake agent, not observed with the real process).
 
 ### Changed
 
