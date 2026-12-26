@@ -4394,6 +4394,30 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
     }
   });
 
+  it('adds the billed counters of the corrective response to those of the dead one (ADR-0034)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 130,
+          size: 200_000,
+          _meta: { promptTokens: 200, completionTokens: 50, cachedTokens: 15, totalTokens: 250 },
+        });
+        return healthyTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(h.prompts()).toHaveLength(2);
+      expect(details(message)?.billed).toEqual({ input: 185, output: 50, cacheRead: 15 });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('names after-dead-turn as the reason of the rebuild that follows a dead turn (ADR-0034)', async () => {
     const h = makeProvider({
       promptScript: async (params, agent, fake) =>
