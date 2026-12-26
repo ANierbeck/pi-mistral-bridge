@@ -150,3 +150,9 @@ What the table does not cover: before the first reading, the models Pi's
 registry lists with 1,048,576 tokens get a budget of about 3.2 million chars,
 although Vibe reports 400,000 for them once a turn runs. That case was
 calculated, not exercised.
+
+Note (2026-12-26, after the run): ADR-0033 now limits the budget to that of a
+400,000-token window, so the 1,048,576 case gives 1,172,500 chars, not about
+3.2 million. The 128,000-based figure above holds for `mistral-vibe-cli-latest`;
+for `mistral-medium-latest` Pi's registry lists 262,144, which gives about
+738,000 chars before the first reading.

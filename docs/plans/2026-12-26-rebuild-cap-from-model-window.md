@@ -3,7 +3,7 @@
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
 **Status:** in progress (2026-12-26). Tasks 1 and 2 and the real run are done;
-the review of the whole branch, ADR acceptance and the PR are open.
+the branch is reviewed, ADR acceptance and the PR are open.
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
@@ -136,6 +136,8 @@ the largest `usage_update.size` observed, commit
    cheapest model, one prompt (about 300,000 input tokens). **Needs the owner's
    approval for this run.** Result goes to `docs/research/`. Run on
    `mistral-vibe-cli-latest`; see
-   `docs/research/2026-12-26-large-rebuild-real-run.md`.
+   `docs/research/2026-12-26-large-rebuild-real-run.md`. Deviation: not the
+   cheapest model. The owner chose the medium model, the case with the small
+   window, after the approved free id turned out not to be offered.
 2. Independent review (`requesting-code-review`), ADR-0033 set to Accepted on
    the owner's word, PR. Release only on explicit approval.

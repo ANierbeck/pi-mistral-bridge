@@ -68,13 +68,17 @@ amends ADR-0026 after a shortened rebuild. Everything else in both stands.
 - The added tokens are an estimate (measured ratios 3.5 to 4.8), used only when
   something had to be cut.
 - A model with an unknown window uses the fallback of 128,000 tokens.
-- An id Pi's registry does not know keeps the reported value, which can exceed
-  the real window.
+- An id Pi's registry does not know keeps the reported value, up to 400,000,
+  which can exceed the real window.
+- Before Vibe's first size report the budget can exceed the threshold of a model
+  whose threshold is 200,000 (calculated, not exercised: a registry window of
+  262,144 gives about 738,000 characters).
 - A registry window that is outdated and too small cuts history that would fit.
 - Run against the real `vibe-acp`
-  (`docs/research/2026-12-26-large-rebuild-real-run.md`): a prompt over Vibe's
-  threshold is accepted but compacted by Vibe. The reading is then far below
-  what Pi holds, and the correction above does not cover it.
+  (`docs/research/2026-12-26-large-rebuild-real-run.md`): in one run on one
+  model, a prompt over Vibe's threshold was accepted but compacted by Vibe. The
+  reading was then far below what Pi holds, and the correction above does not
+  cover it.
 - Reported sizes differ per model (400,000 or 200,000).
 - The latency of a large rebuild within budget is still unmeasured; the one run
   took about 5 minutes including compaction.
