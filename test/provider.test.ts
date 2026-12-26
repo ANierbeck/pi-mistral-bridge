@@ -1198,6 +1198,81 @@ describe('request diagnostics (ADR-0034)', () => {
     return { opened, open };
   }
 
+  it('seals the cost data when dispose() ends a turn still in flight', async () => {
+    const never = gate();
+    const usageSent = gate();
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 100,
+          size: 200_000,
+          _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 100 },
+        });
+        usageSent.open();
+        await never.opened; // the turn stays in flight until dispose()
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      let partial: AssistantMessage | null = null;
+      const done = (async () => {
+        for await (const event of stream) {
+          if (event.type === 'start') partial = event.partial;
+        }
+      })();
+      await usageSent.opened;
+      await waitFor(
+        () => partial !== null && partial.usage.totalTokens > 0,
+        'the usage update to be processed'
+      );
+      await h.provider.dispose();
+      await done;
+      const message = await stream.result();
+      expect(message.stopReason).toBe('aborted');
+      expect(details(message)).toMatchObject({
+        billed: { input: 75, output: 20, cacheRead: 5 },
+        contextReading: 100,
+        omittedTokens: 0,
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('seals the cost data when the consume loop ends the turn in its last-resort catch', async () => {
+    const h = makeProvider({ promptScript: twoStepScript });
+    try {
+      // the catch exists for a throw out of finishTurn; no public path produces
+      // one, so the private method is replaced through a cast (pin pattern)
+      const internals = h.provider as unknown as {
+        finishTurn: (...args: unknown[]) => boolean;
+      };
+      const original = internals.finishTurn.bind(h.provider);
+      let thrown = false;
+      internals.finishTurn = (...args: unknown[]) => {
+        if (!thrown) {
+          thrown = true;
+          throw new Error('boom');
+        }
+        return original(...args);
+      };
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(message.stopReason).toBe('error');
+      expect(h.anomalies.some((a) => a.startsWith('consumeLoop failed'))).toBe(true);
+      expect(details(message)).toMatchObject({
+        billed: { input: 185, output: 50, cacheRead: 15 },
+        contextReading: 130,
+        omittedTokens: 0,
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('counts only delivered results in sentChars when a parked call already timed out', async () => {
     const finish = gate();
     let timedOut = false;

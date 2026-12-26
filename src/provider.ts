@@ -607,6 +607,7 @@ export class MistralProvider {
     for (const live of this.live.values()) {
       const turn = live.current;
       if (!turn.ended) {
+        this.sealTurnCost(live);
         this.endAborted(
           turn.stream,
           live.state,
@@ -1105,6 +1106,11 @@ export class MistralProvider {
       // from emit/finishTurn must never become an unhandled rejection nor
       // leave the returned stream open (AGENTS.md §15)
       markDirty(live.state, 'failure');
+      try {
+        this.sealTurnCost(live);
+      } catch {
+        // the seal must not throw out of this last-resort handler
+      }
       const turn = live.current;
       if (!turn.ended) {
         turn.message.stopReason = 'error';
