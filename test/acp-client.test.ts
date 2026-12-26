@@ -5,6 +5,7 @@
 // stdio through ndJsonStream — the same wire shape the real vibe-acp speaks.
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -51,7 +52,7 @@ import {
   VIBE_RATE_LIMIT_ERROR_CODE,
   buildAcpMcpServerEntry,
 } from '../src/vibe-protocol.ts';
-import type { ErrorEvent } from '../src/error-log.ts';
+import { errorLogFileName, type ErrorEvent } from '../src/error-log.ts';
 import {
   FakeVibeChild,
   makeFakeSpawn,
@@ -1724,6 +1725,100 @@ describe('child crash mid-prompt', () => {
     } finally {
       await h.pool.dispose();
     }
+  });
+});
+
+describe('unexpected child exit leaves an error record (ADR-0013, AGENTS.md §15)', () => {
+  const neverAnswers: PromptScript = () => new Promise(() => {});
+  /** The child is killed from outside: pipes and `exit` in the given order. */
+  const killedFromOutside = async (child: FakeVibeChild, eofFirst: boolean): Promise<void> => {
+    if (eofFirst) {
+      child.stdout.end();
+      await tick();
+    }
+    child.signalCode = 'SIGKILL';
+    child.emit('exit', null, 'SIGKILL');
+    child.stdout.end();
+  };
+
+  it.each([
+    { order: 'exit before the connection closes', eofFirst: false, kind: 'crashed' },
+    { order: 'connection closes before exit', eofFirst: true, kind: 'protocol' },
+  ])('writes one record when the child dies during a prompt: $order', async (testCase) => {
+    const fake = makeFakeSpawn({ promptScript: neverAnswers });
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-unexpected-exit-'));
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'unexpected-exit',
+    }); // no onAnomaly: the default sink writes errors-<pid>.jsonl into logDir
+    const session = await proc.newSession({ cwd: CWD });
+    const failure = expect(session.prompt('go').result()).rejects.toMatchObject({
+      kind: testCase.kind,
+    });
+    await killedFromOutside(fake.children[0], testCase.eofFirst);
+    await failure;
+    await proc.terminate('test done');
+    const records = existsSync(join(logDir, errorLogFileName()))
+      ? readFileSync(join(logDir, errorLogFileName()), 'utf8').trim().split('\n')
+      : [];
+    expect(records.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        category: 'vibe-child-error',
+        message: 'vibe-acp exited unexpectedly (code null, signal SIGKILL)',
+      }),
+    ]);
+  });
+
+  it('writes none when the child dies during startup: the rejected start reports it', async () => {
+    const h = makePool({
+      onInitialize: () => {
+        h.children[0].crash(1);
+        return new Promise(() => {});
+      },
+    });
+    await expect(h.pool.get('devstral-small')).rejects.toMatchObject({ name: 'AcpClientError' });
+    expect(h.anomalyEvents).toEqual([]);
+    await h.pool.dispose();
+  });
+
+  it('writes none when the bridge itself stops the child', async () => {
+    const h = makePool({ abortWatchdogMs: 20, promptScript: neverAnswers });
+    // abort watchdog
+    const hung = await h.pool.get('devstral-small');
+    const session = await hung.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+    const failure = expect(session.prompt('go').result()).rejects.toMatchObject({
+      kind: 'aborted',
+    });
+    await session.cancel();
+    await failure;
+    // pool dispose
+    await h.pool.get('mistral-medium');
+    await h.pool.dispose();
+    // abort hook of a started process (model discovery timeout or dispose)
+    const abort = new AbortController();
+    const fake = makeFakeSpawn();
+    const anomalies: ErrorEvent[] = [];
+    await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir: h.logDir,
+      spawnChild: fake.spawnChild,
+      onAnomaly: (event) => anomalies.push(event),
+      logFileBase: 'abort-hook',
+      signal: abort.signal,
+    });
+    abort.abort();
+    await vi.waitFor(() => expect(fake.children[0].signalCode).toBe('SIGKILL'));
+    expect([...h.children, ...fake.children]).toHaveLength(3);
+    expect([...h.anomalyEvents, ...anomalies]).toEqual([]);
   });
 });
 

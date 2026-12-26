@@ -35,6 +35,10 @@ Semantic Versioning.
   history and compacts. This does not cover a compaction by Vibe itself: when a
   prompt is over Vibe's threshold, the reading drops below what Pi holds and Pi
   does not compact (seen in one real run, see README "Limitations").
+- A `vibe-acp` process that dies on its own after startup (crash, external kill)
+  now leaves a `vibe-child-error` record with its exit code or signal in
+  `errors-<pid>.jsonl` and an error notification in Pi's UI. Before, it was
+  noted in the opt-in debug log only (ADR-0013).
 
 ### Changed
 
