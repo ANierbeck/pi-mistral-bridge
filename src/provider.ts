@@ -92,6 +92,7 @@ import {
   SessionMap,
   decideFlow,
   hashText,
+  markDirty,
   recordSentPrefix,
   sessionKey,
   type FlowDecision,
@@ -748,7 +749,7 @@ export class MistralProvider {
 
     const signal = options?.signal;
     if (signal?.aborted) {
-      state.dirty = true;
+      markDirty(state, 'abort');
       this.endAborted(stream, state, newAssistantMessage(model), 'aborted before the turn started');
       return;
     }
@@ -932,6 +933,7 @@ export class MistralProvider {
     state.acpSessionId = null;
     state.pendingToolBatch = null;
     state.dirty = false;
+    state.dirtyCause = null;
     // Render the transcript before this turn's pool.get and bridge.openScope(),
     // so a rendering failure needs no cleanup for this turn's process or scope.
     // The tool guide and prompt text are built later, inside the prompt try block,
@@ -1060,7 +1062,7 @@ export class MistralProvider {
       // last resort: consumeLoop already handles per-prompt errors; a throw
       // from emit/finishTurn must never become an unhandled rejection nor
       // leave the returned stream open (AGENTS.md §15)
-      live.state.dirty = true;
+      markDirty(live.state, 'failure');
       const turn = live.current;
       if (!turn.ended) {
         turn.message.stopReason = 'error';
@@ -1097,7 +1099,7 @@ export class MistralProvider {
     if (!signal) return;
     const onAbort = (): void => {
       live.aborted = true;
-      state.dirty = true;
+      markDirty(state, 'abort');
       live.session.markDirty();
       void live.session.cancel().catch(() => {
         // the prompt reports the outcome (aborted/cancelled/crashed) itself
@@ -1529,7 +1531,9 @@ export class MistralProvider {
 
     if (failure !== null) {
       const error = failure instanceof AcpClientError ? failure : classifyAcpError(failure);
-      if (error.kind === 'aborted' || error.kind === 'crashed' || live.aborted) state.dirty = true;
+      if (error.kind === 'aborted' || error.kind === 'crashed' || live.aborted) {
+        markDirty(state, error.kind === 'aborted' || live.aborted ? 'abort' : 'failure');
+      }
       if (!turn.ended) {
         // Pi's abort contract wins over a failure that settled after the abort
         // (e.g. a quota error while the onResponse report was awaited)
@@ -1553,7 +1557,7 @@ export class MistralProvider {
 
     const result = outcome as PromptResult;
     if (result.stopReason === 'cancelled') {
-      state.dirty = true;
+      markDirty(state, 'abort');
       if (!turn.ended) {
         this.endAborted(turn.stream, state, turn.message, 'prompt was cancelled');
         turn.ended = true; // a later dispose() must not end (and rewrite) it again
@@ -1615,7 +1619,7 @@ export class MistralProvider {
   private handleDeadTurn(live: LiveTurn): boolean {
     const turn = live.current;
     const state = live.state;
-    state.dirty = true;
+    markDirty(state, 'dead-turn');
     live.session.markDirty();
     if (turn.correctiveSent) {
       // explicit failure feedback (ADR-0010): visible text block + error event
@@ -1659,7 +1663,7 @@ export class MistralProvider {
     message: AssistantMessage,
     errorMessage: string
   ): void {
-    state.dirty = true;
+    markDirty(state, 'abort');
     message.stopReason = 'aborted';
     message.errorMessage = errorMessage;
     stream.push({ type: 'error', reason: 'aborted', error: message });
@@ -1674,7 +1678,7 @@ export class MistralProvider {
     options: SimpleStreamOptions | undefined,
     error: unknown
   ): Promise<void> {
-    state.dirty = true;
+    markDirty(state, 'failure');
     const classified = error instanceof AcpClientError ? error : classifyAcpError(error);
     await this.reportRateLimit(options, model, classified);
     const message = newAssistantMessage(model);
