@@ -7,9 +7,8 @@
 
 In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list,
 writing the diagnostic always (open decision 1) and the implementation.
-Acceptance of ADR-0034 is still open (open decision 2); it stays Proposed.
-Step 1 is implemented, including the review fixes; its pull request is not yet
-merged. Step 2 is built locally on a separate branch ahead of the router test,
+ADR-0034 was accepted on 2026-12-26 (open decision 2).
+Step 1 is implemented, including the review fixes, and lands with PR #117. Step 2 is built locally on a separate branch ahead of the router test,
 to see what `vibe-acp` reports; its pull request still waits for open
 decision 3.
 
@@ -37,7 +36,7 @@ a non-zero `usage.totalTokens` says the same.
 | # | Question | State |
 |---|---|---|
 | 1 | Written always, or only behind a config flag? | Decided 2026-12-26: always, numbers and categories only. |
-| 2 | Accept ADR-0034? | Open. The field list is approved, the ADR is not yet accepted. |
+| 2 | Accept ADR-0034? | Yes, accepted on 2026-12-26. |
 | 3 | Does the diagnostic survive the router's stream proxy? | Open. The router session tests it against step 1. |
 
 Out of scope: the router logging why it switched models (router repo), and
