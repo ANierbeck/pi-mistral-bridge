@@ -1997,6 +1997,32 @@ describe('debug log (AGENTS.md §15)', () => {
   });
 });
 
+describe('AcpSession compaction brake (ADR-0035, ADR-0036)', () => {
+  it('raises the reading of a session opened without brakeCompaction', async () => {
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'checkpoint-1',
+          title: 'Compacting conversation',
+          status: 'in_progress',
+          _meta: { checkpoint_kind: 'compaction' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('hi'));
+      expect(session.compactionRaisesReading).toBe(true);
+      expect(h.anomalies).toContainEqual(expect.stringContaining('reported as full'));
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
 // ---------------------------------------------------------------- T6 slice 1
 // AskVibe plumbing (ADR-0004): session/set_mode, all-tool-call event mapping,
 // a per-process permission-handler override, and a pool that can run without

@@ -3238,6 +3238,55 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
       }
     });
 
+    it.each([
+      ['steering', MODEL, 'tool-batch-unanswered'],
+      ['a model switch', MODEL2, 'model-switch'],
+    ])(
+      'brakes after a session that was compacted while %s cancelled it',
+      async (_rebuild, model, rebuildReason) => {
+        const compactedOnCancel = Promise.withResolvers<void>();
+        const h: ProviderHarness = makeProvider({
+          onCancel: () => {
+            void sendCompaction(h.fake.agents[0].agentCtx!, 'sess-1').then(() =>
+              compactedOnCancel.resolve()
+            );
+          },
+          promptScript: async (params, agent, fake) => {
+            if (fake.promptCount > 1) {
+              await sendCompaction(agent, params.sessionId);
+              return textTurnScript(params, agent, fake);
+            }
+            await sendToolCallUpdate(agent, params.sessionId, 'effect-1', { text: 'hi' });
+            const client = await h.mcpClient();
+            await client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } }).catch(() => {});
+            await compactedOnCancel.promise;
+            return { stopReason: 'cancelled' };
+          },
+        });
+        try {
+          const first = (await turn(h, 'hi')).message;
+          expect(first.stopReason).toBe('toolUse');
+          expect(details(first)).not.toHaveProperty('vibeCompacted');
+          const call = first.content.find((c) => c.type === 'toolCall')!;
+          const next =
+            rebuildReason === 'model-switch'
+              ? toolResult(call.id, 'echo', 'hi')
+              : user('do something else');
+          const { message } = await collectStream(
+            h.provider.streamSimple(model, contextOf([user('hi'), first, next]), {
+              sessionId: 'pi-1',
+            })
+          );
+          expect(h.sessionNews()).toBe(2);
+          expect(details(message)).toMatchObject({ rebuildReason, vibeCompacted: true });
+          expect(message.usage).toEqual(MEASURED);
+          expect(h.anomalies).toEqual([WARNING, BRAKED]);
+        } finally {
+          await h.provider.dispose();
+        }
+      }
+    );
+
     it('leaves another Pi session unaffected', async () => {
       const h = makeProvider({ promptScript: compactsInPrompts(1, 3) });
       try {
