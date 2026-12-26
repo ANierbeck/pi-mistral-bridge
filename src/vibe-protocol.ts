@@ -19,6 +19,7 @@ import type {
   McpServer,
   SessionConfigOption,
   SessionModeState,
+  SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import type { AskVibeMode } from './config.ts';
 
@@ -388,6 +389,22 @@ export const TOOL_CALL_META_TOOL_NAME = 'tool_name';
 
 /** `tool_call._meta.effect_kind`, ∈ `"tool" | "shell"`. */
 export const TOOL_CALL_META_EFFECT_KIND = 'effect_kind';
+
+/**
+ * `tool_call._meta.checkpoint_kind` = `"compaction"`: Vibe replaced its own
+ * history with a summary (vibe-acp 3.2.3, `acp/session_updates.py`
+ * `_checkpoint_start`; docs/research/2026-12-26-vibe-compaction.md, ADR-0035).
+ */
+export const TOOL_CALL_META_CHECKPOINT_KIND = 'checkpoint_kind';
+export const CHECKPOINT_KIND_COMPACTION = 'compaction';
+
+/** Whether `update` announces that Vibe compacted the session (ADR-0035). */
+export function isCompactionToolCall(update: SessionUpdate): boolean {
+  return (
+    update.sessionUpdate === 'tool_call' &&
+    update._meta?.[TOOL_CALL_META_CHECKPOINT_KIND] === CHECKPOINT_KIND_COMPACTION
+  );
+}
 
 /**
  * `tool_call_update` (kind `"execute"`) `rawOutput._meta.approval` =
