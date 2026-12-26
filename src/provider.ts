@@ -112,6 +112,7 @@ import {
   type ThinkingOverride,
 } from './vibe-protocol.ts';
 import { renderToolGuide, toolSetDigest } from './tool-guide.ts';
+import { FALLBACK_CONTEXT_WINDOW, isPositiveNumber } from './models.ts';
 
 /** Options of {@link MistralProvider}. */
 export interface MistralProviderOptions {
@@ -142,6 +143,11 @@ export interface MistralProviderOptions {
    * (src/models.ts `noteContextSize`).
    */
   onUsageContextSize?: ((apiId: string, contextSize: number) => void) | undefined;
+  /**
+   * The context window Pi's builtin registry lists for an API id (ADR-0033):
+   * it limits the rebuild budget when it is smaller than the model's window.
+   */
+  registryContextWindow?: ((apiId: string) => number | undefined) | undefined;
   /**
    * ADR-0032: set when the model list may come from Pi's persisted snapshot,
    * which carries no Vibe alias. Called at the start of every turn; returns
@@ -930,7 +936,11 @@ export class MistralProvider {
     // The tool guide and prompt text are built later, inside the prompt try block,
     // once the session's MCP server name is known (ADR-0019/0023, refs #102).
     const fullTranscript = renderTranscript(context.messages);
-    const maxChars = transcriptBudgetChars(model.contextWindow);
+    const modelWindow = isPositiveNumber(model.contextWindow)
+      ? model.contextWindow
+      : FALLBACK_CONTEXT_WINDOW;
+    const registryWindow = this.options.registryContextWindow?.(this.modelApiIdFor(model));
+    const maxChars = transcriptBudgetChars(Math.min(modelWindow, registryWindow ?? modelWindow));
     const transcript =
       fullTranscript.length <= maxChars
         ? fullTranscript

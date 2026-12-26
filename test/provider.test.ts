@@ -40,7 +40,7 @@ import {
   type CreateMcpBridgeOptions,
   type McpBridge,
 } from '../src/mcp-bridge.ts';
-import { MistralProvider } from '../src/provider.ts';
+import { MistralProvider, type MistralProviderOptions } from '../src/provider.ts';
 import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
 import { renderToolGuide, toolPath } from '../src/tool-guide.ts';
 import {
@@ -201,7 +201,8 @@ afterEach(async () => {
 
 function makeProvider(
   behavior: FakeBehavior = {},
-  configOverrides: Partial<BridgeConfig> = {}
+  configOverrides: Partial<BridgeConfig> = {},
+  providerOverrides: Partial<MistralProviderOptions> = {}
 ): ProviderHarness {
   const fake = makeFakeSpawn(behavior);
   const anomalies: string[] = [];
@@ -244,6 +245,7 @@ function makeProvider(
       bridges.push(created);
       return created;
     },
+    ...providerOverrides,
   });
   return {
     provider,
@@ -1445,6 +1447,63 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
       await h.provider.dispose();
     }
   });
+
+  /** One rebuild turn over `text`; returns the sent transcript and the reading. */
+  async function rebuildOnce(
+    model: Model<Api>,
+    text: string,
+    registryContextWindow: (apiId: string) => number | undefined
+  ): Promise<{ sent: string; omitted: number; totalTokens: number }> {
+    const h = makeProvider({ promptScript: textTurnScript }, {}, { registryContextWindow });
+    try {
+      const messages = [user(text)];
+      const { message } = await collectStream(
+        h.provider.streamSimple(model, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      return {
+        sent: sentTranscript(h),
+        omitted: omittedTokens(h, messages),
+        totalTokens: message.usage.totalTokens,
+      };
+    } finally {
+      await h.provider.dispose();
+    }
+  }
+
+  it('limits the budget by a smaller registry window of the same API id and counts the cut', async () => {
+    const prefixed = { ...LARGE_WINDOW, id: `${LARGE_WINDOW.provider}/${LARGE_WINDOW.id}` };
+    const { sent, omitted, totalTokens } = await rebuildOnce(prefixed, LONG_TEXT, (apiId) =>
+      apiId === MODEL.id ? 15_000 : undefined
+    );
+    expect(sent.length).toBeLessThanOrEqual(SMALL_WINDOW_CHARS);
+    expect(omitted).toBeGreaterThan(70_000);
+    expect(totalTokens).toBe(100 + omitted);
+  });
+
+  it('keeps the model window when the registry window is larger', async () => {
+    const { sent } = await rebuildOnce(SMALL_WINDOW, LONG_TEXT, () => 400_000);
+    expect(sent.length).toBeLessThanOrEqual(SMALL_WINDOW_CHARS);
+  });
+
+  it('keeps the model window when the registry does not know the id', async () => {
+    const { sent } = await rebuildOnce(LARGE_WINDOW, LONG_TEXT, () => undefined);
+    expect(sent).toBe(`[user]\n${LONG_TEXT}`);
+  });
+
+  it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
+    'uses the fallback window for a model contextWindow of %s',
+    async (contextWindow) => {
+      /** transcriptBudgetChars(FALLBACK_CONTEXT_WINDOW) */
+      const fallbackChars = 315_700;
+      const { sent } = await rebuildOnce(
+        { ...MODEL, contextWindow },
+        'x'.repeat(400_000),
+        () => undefined
+      );
+      expect(sent.length).toBeLessThanOrEqual(fallbackChars);
+      expect(sent.length).toBeGreaterThan(fallbackChars - 100);
+    }
+  );
 
   it('leaves an all-zero usage all zero after a cut', async () => {
     const h = makeProvider({

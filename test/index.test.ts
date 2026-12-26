@@ -18,6 +18,7 @@ import {
   type SimpleStreamOptions,
   type TranscriptContext,
 } from '@earendil-works/pi-ai';
+import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import type { BridgeConfig } from '../src/config.ts';
 import {
   BRIDGE_API,
@@ -29,6 +30,7 @@ import {
   reservedProviderNames,
   wireExtension,
 } from '../src/index.ts';
+import { HEAD_TRUNCATED_MARKER, transcriptBudgetChars } from '../src/transcript.ts';
 import { VIBE_ENV } from '../src/vibe-protocol.ts';
 import { refreshOf } from './helpers/refresh-models.ts';
 import {
@@ -564,6 +566,42 @@ describe('extension lifecycle wiring (session_start / session_shutdown)', () => 
         () => fake.children.every((c) => c.killedWith.length > 0),
         'all children killed'
       );
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it("limits the rebuild cap by the window of Pi's builtin registry", async () => {
+    // the smallest builtin window, so the test does not depend on a concrete id
+    const [small] = [...getBuiltinModels('mistral')].sort(
+      (a, b) => a.contextWindow - b.contextWindow
+    );
+    if (!small) throw new Error('empty builtin registry');
+    const fake: FakeSpawnHarness = makeFakeSpawn({
+      modelOptions: [{ value: 'alias-one', name: 'Model One', description: small.id }],
+    });
+    const { pi, registrations } = makeFakePi();
+    const provider = registerMistralProvider(pi, CONFIG, {
+      cwd: CWD,
+      spawnChild: fake.spawnChild,
+      logDir: LOG_DIR,
+      onWarn: () => {},
+    });
+    try {
+      const contextWindow = small.contextWindow * 100;
+      const history = 'x'.repeat(transcriptBudgetChars(small.contextWindow) + 1_000);
+      expect(history.length).toBeLessThan(transcriptBudgetChars(contextWindow));
+      const stream = registrations[0].config.streamSimple(
+        { ...MODEL, id: small.id, contextWindow },
+        ctxOf(history),
+        { sessionId: 'pi-1' } satisfies Partial<SimpleStreamOptions>
+      ) as AssistantMessageEventStream;
+      await collectStream(stream);
+
+      const prompt = fake.agents
+        .flatMap((a) => a.recorded)
+        .find((r) => r.method === 'session/prompt');
+      expect(prompt?.params.prompt[0].text).toContain(HEAD_TRUNCATED_MARKER);
     } finally {
       await provider.dispose();
     }

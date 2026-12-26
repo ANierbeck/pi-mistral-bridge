@@ -2,7 +2,7 @@
 
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
-**Status:** proposed (2026-12-26).
+**Status:** in progress (2026-12-26).
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
@@ -112,6 +112,11 @@ function withOmitted(usage: Usage, omitted: number): Usage {
 
 **Step 4:** gates. **Step 5:** CHANGELOG entry, commit
 `fix: size the rebuild cap by the model window and count what was cut`.
+
+**Follow-up (owner decision 2026-12-26):** the budget's window is the smaller of
+`model.contextWindow` (128,000 when not a positive number) and Pi's registry
+window for the API id (`ModelCatalog.registryContextWindowFor`), commit
+`fix: limit the rebuild cap by the registry window of the model`.
 
 ### Task 3: real run, review, PR
 

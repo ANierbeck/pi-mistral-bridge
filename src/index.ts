@@ -310,6 +310,8 @@ function registerProviderWithStartup(
     logDir: deps.logDir,
     onUsageContextSize: (apiId, contextSize): void =>
       catalogRef.current?.noteContextSize(apiId, contextSize),
+    registryContextWindow: (apiId): number | undefined =>
+      catalogRef.current?.registryContextWindowFor(apiId),
     // a cached start has no Vibe alias: the first turn waits for a live discovery (ADR-0032)
     awaitLiveModels: (): Promise<void> | null => catalogRef.current?.ensureLive() ?? null,
   });

@@ -165,7 +165,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isPositiveNumber(value: unknown): value is number {
+export function isPositiveNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
@@ -623,6 +623,15 @@ export class ModelCatalog {
     if (caps.contextWindow === contextSize) return;
     this.capabilities.set(apiId, { ...caps, contextWindow: contextSize });
     this.republishIfChanged();
+  }
+
+  /**
+   * The context window Pi's builtin registry lists for an API id, if it knows
+   * one. It limits the rebuild budget only (ADR-0033), never a model Pi sees.
+   */
+  registryContextWindowFor(apiId: string): number | undefined {
+    const contextWindow = this.registryLookup().find((m) => m.id === apiId)?.contextWindow;
+    return isPositiveNumber(contextWindow) ? contextWindow : undefined;
   }
 
   /** Stops the refresh timer and aborts an in-flight discovery (kills its child, AGENTS.md §15). */

@@ -256,6 +256,25 @@ describe('ModelCatalog capability enrichment (AGENTS.md §9: no hardcoded models
     }
   });
 
+  it('reports the registry context window of a known id, and none for an unknown id or a non-positive entry', () => {
+    const { catalog } = makeCatalog(makeFakeSpawn(), {
+      builtinModels: () => [
+        { id: 'api-known', contextWindow: 200_000 },
+        { id: 'api-zero', contextWindow: 0 },
+        { id: 'api-nan', contextWindow: Number.NaN },
+        { id: 'api-bare' },
+      ],
+    });
+    try {
+      expect(catalog.registryContextWindowFor('api-known')).toBe(200_000);
+      for (const apiId of ['api-unknown', 'api-zero', 'api-nan', 'api-bare']) {
+        expect(catalog.registryContextWindowFor(apiId), apiId).toBeUndefined();
+      }
+    } finally {
+      catalog.dispose();
+    }
+  });
+
   it("the default registry lookup is Pi's builtin catalog of the mistral provider (read-only, no network)", async () => {
     expect(PI_BUILTIN_MISTRAL_PROVIDER).toBe('mistral');
     // default lookup is used when builtinModels is not injected: the fake's
