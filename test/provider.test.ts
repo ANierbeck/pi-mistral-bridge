@@ -2979,7 +2979,9 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
   });
 
   describe('no second forced compaction (ADR-0036)', () => {
-    const BRAKED = expect.stringContaining('Pi is not asked to compact again');
+    const BRAKED =
+      'Vibe compacted the replaced session and, in its first prompt, the new one — Pi is not asked to ' +
+      'compact; histories can differ until a later raised compaction or the next rebuild';
 
     /** Vibe compacts in the prompts with these numbers, counted over all ACP sessions. */
     function compactsInPrompts(...numbers: number[]): PromptScript {

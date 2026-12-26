@@ -993,7 +993,8 @@ export class MistralProvider {
       session = await proc.newSession({
         cwd: this.options.cwd,
         mcpServer: { name: mcpServerName, url: scope.url, token: scope.token },
-        // the replaced session was compacted: Pi is not asked to compact again (ADR-0036)
+        // after a compacted session, the first prompt raises nothing, whether or not
+        // Pi saw the earlier raise (ADR-0036)
         brakeCompaction: state.replacedSessionCompacted,
       });
     } catch (error) {
@@ -1170,7 +1171,7 @@ export class MistralProvider {
         });
       })
       // the turn is over, its dead-turn retry and tool steps included: a later
-      // compaction of this session raises the reading again (ADR-0036)
+      // compaction of this session raises the reading (ADR-0036)
       .finally(() => live.session.releaseCompactionBrake());
   }
 

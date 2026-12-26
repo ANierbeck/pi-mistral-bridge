@@ -1577,7 +1577,7 @@ export class VibeAcpProcess {
       severity: 'warning',
       category: 'vibe-compaction',
       message: braked
-        ? 'Vibe compacted the rebuilt session during its first prompt too — Pi is not asked to compact again'
+        ? 'Vibe compacted the replaced session and, in its first prompt, the new one — Pi is not asked to compact; histories can differ until a later raised compaction or the next rebuild'
         : 'Vibe compacted its history — the context reading is reported as full so that Pi compacts',
     });
   }

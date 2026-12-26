@@ -33,15 +33,18 @@ Semantic Versioning.
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
   history and compacts.
-- When Vibe compacts its history on its own, Pi now compacts too: from then
-  until the ACP session is rebuilt, `usage.totalTokens` reports a full context,
-  a `vibe-compaction` warning goes to the error log and the request diagnostic
-  carries `vibeCompacted`. Before, the reading dropped below what Pi held, Pi
-  did not compact and the histories drifted apart (ADR-0035, see README
-  "Limitations"). Covered by tests against the fake agent only.
-- Pi is not asked to compact a second time in a row: when Vibe also compacts
-  the rebuilt ACP session during its first prompt, the reading stays as measured
-  and a `vibe-compaction` warning says so (ADR-0036).
+- When Vibe compacts its history on its own, the bridge now asks Pi to compact
+  too: from then until the ACP session is rebuilt, `usage.totalTokens` reports a
+  full context, a `vibe-compaction` warning goes to the error log and the request
+  diagnostic carries `vibeCompacted`. Pi acts on it through a message that ends
+  normally, not an aborted or failed one. Before, the reading dropped below what
+  Pi held, Pi did not compact and the histories drifted apart (ADR-0035, see
+  README "Limitations"). Covered by tests against the fake agent only.
+- When the ACP session a rebuild replaces was compacted, a compaction in the new
+  session's first prompt leaves the reading as measured, whether or not Pi
+  compacted in between, and a `vibe-compaction` warning says so. The histories of
+  Pi and Vibe then differ until a later compaction is raised or the next rebuild
+  (ADR-0036).
 - A rebuild is sized by the context size Vibe reports for the new session (its
   compaction threshold), which arrives before the `session/new` response and
   was dropped before. Without it the model's context window is used (ADR-0035).

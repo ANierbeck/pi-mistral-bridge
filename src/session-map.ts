@@ -73,9 +73,10 @@ export interface SessionState {
   omittedTokens: number;
   /**
    * True when Vibe compacted the ACP session the last rebuild released: a
-   * compaction in the first prompt of the next one does not make Pi compact
-   * again (ADR-0036). Kept until a later rebuild releases a live session, so
-   * a rebuild that fails in between does not lose it.
+   * compaction in the first prompt of the next one then does not raise the
+   * reading (ADR-0036), whether or not Pi saw the earlier raise. Kept until a
+   * later rebuild releases a live session, so a rebuild that fails in between
+   * does not lose it.
    */
   replacedSessionCompacted: boolean;
 }
