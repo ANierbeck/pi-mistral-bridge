@@ -32,6 +32,7 @@ import {
   isAllowedProviderRead,
   isBridgeToolName,
   type AcpPrompt,
+  type AcpSession,
   type AcpSessionEvent,
   type PromptResult,
   type ProviderReadAllowlist,
@@ -2565,6 +2566,91 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       expect(billed3).toEqual({ input: 100, output: 20, cacheRead: 0 });
       expect(billed1.input + billed2.input + billed3.input).toBe(200);
       expect(billed1.output + billed2.output + billed3.output).toBe(40);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  /** A response without any usage_update: only the `usage` object of the reply. */
+  const responseOnly = (input: number, output: number, cached: number) => ({
+    stopReason: 'end_turn' as const,
+    [PROMPT_RESPONSE_USAGE]: {
+      totalTokens: input + output,
+      inputTokens: input,
+      outputTokens: output,
+      cachedReadTokens: cached,
+    },
+  });
+
+  /** Delivers an update to the registered session between two prompts. */
+  async function sendBetweenPrompts(
+    h: Harness,
+    session: AcpSession,
+    update: acp.SessionUpdate
+  ): Promise<void> {
+    const agent = h.agents[0]?.agentCtx;
+    if (!agent) throw new Error('no fake agent context');
+    await sendUpdate(agent, session.sessionId, update);
+    await tick();
+    await tick();
+  }
+
+  it('feeds a usage-less first response into billed after the initial all-zero snapshot (ADR-0034)', async () => {
+    const h = makePool({ promptScript: async () => responseOnly(80, 20, 5) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await sendBetweenPrompts(h, session, cumulative(0, 0, 0, 0));
+      const first = await collect(session.prompt('go'));
+      expect(session.takeBilled()).toEqual({ input: 75, output: 20, cacheRead: 5 });
+      expect(first.result.usage).toMatchObject({
+        input: 75,
+        output: 20,
+        cacheRead: 5,
+        totalTokens: 100,
+      });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])(
+    'never takes a 2nd prompt response as the billed baseline after a usage-less first response, %s the zero snapshot (ADR-0034)',
+    async (_label, zeroSnapshot) => {
+      const h = makePool({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 1) return { stopReason: 'end_turn' }; // no usage at all
+          if (fake.promptCount === 2) return responseOnly(50, 10, 0); // per-prompt delta
+          await sendUpdate(agent, params.sessionId, cumulative(200, 40, 0, 240));
+          return { stopReason: 'end_turn' };
+        },
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        if (zeroSnapshot) await sendBetweenPrompts(h, session, cumulative(0, 0, 0, 0));
+        await collect(session.prompt('go'));
+        await collect(session.prompt('again'));
+        expect(session.takeBilled()).toEqual({ input: 0, output: 0, cacheRead: 0 });
+        await collect(session.prompt('once more'));
+        expect(session.takeBilled()).toEqual({ input: 200, output: 40, cacheRead: 0 });
+      } finally {
+        await h.pool.dispose();
+      }
+    }
+  );
+
+  it('adds nothing from a first response once counters were counted (ADR-0034)', async () => {
+    const h = makePool({ promptScript: async () => responseOnly(50, 10, 0) });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await sendBetweenPrompts(h, session, cumulative(100, 20, 0, 120));
+      await collect(session.prompt('go'));
+      expect(session.takeBilled()).toEqual({ input: 100, output: 20, cacheRead: 0 });
     } finally {
       await h.pool.dispose();
     }

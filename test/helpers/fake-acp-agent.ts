@@ -164,8 +164,9 @@ export function startFakeAgent(opts: FakeAgentOptions): FakeAgent {
         agentInfo: { name: 'fake-vibe', title: 'Fake Vibe', version: '0.0.0-test' },
       };
     })
-    .onRequest(acp.AGENT_METHODS.session_new, async ({ params }) => {
+    .onRequest(acp.AGENT_METHODS.session_new, async ({ params, client }) => {
       recorded.push({ method: 'session/new', params });
+      fake.agentCtx = client; // lets a test send updates before the first prompt
       await behavior.onSessionNew?.();
       const sessionId = nextSessionId();
       const response: acp.NewSessionResponse = {

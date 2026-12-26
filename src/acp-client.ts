@@ -663,15 +663,17 @@ export class AcpSession {
   private billedCached = 0;
   /**
    * The cumulative counter baseline of `billed` alone; null while no counter
-   * snapshot was seen. The prompt-response fallback feeds it only while null
-   * (a 1st prompt's response is cumulative from zero in every measured
-   * version); on a session with a baseline a response-derived step adds
-   * nothing — on vibe-acp 3.2.3 a 2nd+ prompt's response is the per-prompt
-   * DELTA (docs/research/2026-12-26-vibe-acp-usage-telemetry.md section 5),
-   * and storing it as a baseline would inflate the next snapshot's growth.
-   * The next usage_update's cumulative counters then cover the growth.
+   * snapshot was seen. The prompt-response fallback feeds it only on the
+   * session's first prompt and only while nothing was counted (null or an
+   * all-zero snapshot): that response is cumulative from zero in every
+   * measured version. Any later response adds nothing — on vibe-acp 3.2.3 a
+   * 2nd+ prompt's response is the per-prompt DELTA
+   * (docs/research/2026-12-26-vibe-acp-usage-telemetry.md section 5), and
+   * storing it as a baseline would inflate the next snapshot's growth. The
+   * next usage_update's cumulative counters then cover the growth.
    */
   private billedBaseline: Usage | null = null;
+  private promptsStarted = 0;
   /** True once a usage_update of the ACTIVE prompt was mapped (the response usage is then ignored). */
   private stepSeenInPrompt = false;
   private usageWarned = false;
@@ -802,6 +804,7 @@ export class AcpSession {
       typeof input === 'string' ? [{ type: 'text', text: input }] : input;
     const prompt = new AcpPrompt();
     this.activePrompt = prompt;
+    this.promptsStarted += 1;
     this.stepSeenInPrompt = false;
     // a fresh prompt starts with no tool call in flight
     this.activeToolCalls.clear();
@@ -958,10 +961,11 @@ export class AcpSession {
   /**
    * The step of a prompt that streamed no usage_update, derived from the
    * prompt response. message.usage keeps the ADR-0026 computation; billed is
-   * fed only while no billed baseline exists yet (see {@link billedBaseline}).
+   * fed from the first prompt's response only (see {@link billedBaseline}).
    */
   private stepFromResponse(cumulative: Usage): Usage {
-    if (this.billedBaseline === null) this.feedBilled(cumulative);
+    const nothingCounted = (this.billedBaseline?.totalTokens ?? 0) === 0;
+    if (this.promptsStarted === 1 && nothingCounted) this.feedBilled(cumulative);
     return this.stepUsage(cumulative, undefined, this.lastReading);
   }
 

@@ -19,10 +19,11 @@ Semantic Versioning.
   whose response carries no usage object no longer zeroes the cumulative
   counter baseline, which would have double-counted the next snapshot.
 - `billed` keeps its own cumulative counter baseline: a prompt that streamed
-  no `usage_update` feeds its response usage only while the session has no
-  baseline yet, because on vibe-acp 3.2.3 a 2nd+ prompt's response is the
-  per-prompt delta and storing it as a baseline would inflate the next
-  snapshot's growth (the next `usage_update` covers that growth).
+  no `usage_update` feeds its response usage only if it is the session's first
+  prompt and nothing has been counted yet, because on vibe-acp 3.2.3 a 2nd+
+  prompt's response is the per-prompt delta and storing it as a baseline would
+  inflate the next snapshot's growth (the next `usage_update` covers that
+  growth).
 
 ### Fixed
 
