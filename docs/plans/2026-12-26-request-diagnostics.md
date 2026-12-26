@@ -9,9 +9,7 @@ In progress (2026-12-26). The owner approved the plan, the ADR-0034 field list,
 writing the diagnostic always (open decision 1) and the implementation.
 ADR-0034 was accepted on 2026-12-26 (open decision 2).
 Step 1 is implemented, including the review fixes, and merged with PR #117.
-Step 2 is implemented locally and ahead of the router test, to see what
-`vibe-acp` reports; its pull request still waits for open
-decision 3.
+Step 2 is implemented; open decision 3 no longer holds back its pull request.
 
 ## Problem
 
@@ -38,7 +36,7 @@ a non-zero `usage.totalTokens` says the same.
 |---|---|---|
 | 1 | Written always, or only behind a config flag? | Decided 2026-12-26: always, numbers and categories only. |
 | 2 | Accept ADR-0034? | Yes, accepted on 2026-12-26. |
-| 3 | Does the diagnostic survive the router's stream proxy? | Open. The router session tests it against step 1. |
+| 3 | Does the diagnostic survive the router's stream proxy? | Yes, reported by the router session on 2026-12-26: proxy checked by reading and with a fake provider; persistence into the session file by reading Pi's code only. No entry from a real session has been seen yet. |
 
 Out of scope: the router logging why it switched models (router repo), and
 reducing the number of rebuilds (separate plan).
