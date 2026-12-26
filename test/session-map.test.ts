@@ -278,7 +278,7 @@ describe('decideFlow: divergence hint (ADR-0034)', () => {
     ['diverged history', [user('other')], 'alias-a', null],
   ];
 
-  it.each(['tool-run-ended'] as const)(
+  it.each(['tool-run-ended', 'after-failure'] as const)(
     'relabels only the history-diverged rebuild and never changes the flow: %s',
     (hint) => {
       for (const [name, messages, modelAlias, pending] of scenarios) {

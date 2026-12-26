@@ -70,6 +70,15 @@ non-zero `totalTokens` next to an all-zero `billed` is a repeated step, or a
 prompt that streamed no `usage_update` whose response added nothing to
 `billed` (see Consequences).
 
+`after-abort`, `after-dead-turn` and `after-failure` mean the previous turn left
+the session unusable, or (`after-failure`) failed without doing so: Pi's retry
+drops the failed message and the history no longer matches. `tool-run-ended`
+means Vibe's turn ended while Pi was still running its tools, for example after
+the pre-emptive tool timeout (ADR-0006). `history-diverged` is every other
+difference from what Vibe has seen: an edit, a compaction, a fork, or turns that
+another provider served in between (a router switching away and back).
+`model-switch` only covers a switch between two models of the bridge.
+
 Consumers must ignore unknown fields and unknown `rebuildReason` values. A
 change that alters the meaning of a field raises `v`.
 

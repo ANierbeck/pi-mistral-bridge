@@ -892,6 +892,100 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
+  it.each([
+    ['quota', new acp.RequestError(-32000, 'HTTP 429: Mistral quota exceeded, retry later')],
+    ['auth', acp.RequestError.authRequired('not signed in')],
+    ['protocol', new acp.RequestError(-32000, 'boom')],
+  ])(
+    'names after-failure when Pi retries a failed turn that left the session clean: %s',
+    async (_kind, error) => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 1) throw error;
+          return textTurnScript(params, agent, fake);
+        },
+      });
+      try {
+        const first = await collectStream(
+          h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+        );
+        expect(first.message.stopReason).toBe('error');
+        // Pi's auto-retry drops the failed assistant message from the context
+        const retry = await collectStream(
+          h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+        );
+        expect(h.sessionNews()).toBe(2); // the flow is a rebuild, as before
+        expect(details(retry.message)).toMatchObject({
+          flow: 'rebuild',
+          rebuildReason: 'after-failure',
+        });
+      } finally {
+        await h.provider.dispose();
+      }
+    }
+  );
+
+  it('forgets a failed turn once a later turn succeeded', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) throw acp.RequestError.authRequired('not signed in');
+        return textTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      const messages: Message[] = [user('hi')];
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      // the failed message stays in the context: the next turn is a delta
+      messages.push(first.message, user('again'));
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(details(second.message)).toMatchObject({ flow: 'delta' });
+      const third = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('edited')]), { sessionId: 'pi-1' })
+      );
+      expect(details(third.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'history-diverged',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('forgets a failed turn once the session was rebuilt', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) throw acp.RequestError.authRequired('not signed in');
+        // the retry stays open until it is abandoned, so no turn end resets the hint
+        if (fake.promptCount === 2) {
+          return new Promise<acp.PromptResponse>((resolve) => {
+            h.fake.behavior.onCancel = () => resolve({ stopReason: 'cancelled' });
+          });
+        }
+        return textTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+      await waitFor(() => h.prompts().length === 2, 'the retry prompt');
+      const third = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('edited')]), { sessionId: 'pi-1' })
+      );
+      expect(details(third.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'history-diverged',
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
   function gate(): { opened: Promise<void>; open: () => void } {
     let open!: () => void;

@@ -237,6 +237,13 @@ reports. `details`:
 | `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
 
+`after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
+authentication or protocol error), and `tool-run-ended` the one after Vibe ended
+its turn while Pi was still running the tools, for example past the pre-emptive
+tool timeout. `history-diverged` covers every other difference: an edit,
+compaction or fork, and turns that another provider served in between (a router
+switching away and back).
+
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
 change that alters the meaning of a field raises `v`.
 

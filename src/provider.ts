@@ -1572,9 +1572,11 @@ export class MistralProvider {
     const state = live.state;
     this.closeText(live);
     this.closeThinking(live);
-    // a stream already ended with its batch still pending: Vibe's turn ended
-    // while Pi was running the tools (ADR-0034)
-    state.divergenceHint = turn.ended && state.pendingToolBatch !== null ? 'tool-run-ended' : null;
+    // Label hint for a later history-diverged rebuild (ADR-0034). A stream
+    // already ended with its batch still pending: Vibe's turn ended while Pi
+    // was running the tools. A failure: Pi's retry drops the failed message.
+    if (turn.ended && state.pendingToolBatch !== null) state.divergenceHint = 'tool-run-ended';
+    else state.divergenceHint = failure !== null ? 'after-failure' : null;
     state.pendingToolBatch = null;
 
     if (failure !== null) {

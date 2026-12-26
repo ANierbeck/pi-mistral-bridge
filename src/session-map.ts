@@ -33,6 +33,9 @@ import { digestMessages } from './transcript.ts';
 /** Why a session went dirty — the cause behind an `after-*` rebuild category (ADR-0034). */
 export type DirtyCause = 'abort' | 'dead-turn' | 'failure';
 
+/** What the previous turn says about a later `history-diverged` rebuild (ADR-0034). */
+export type DivergenceHint = 'tool-run-ended' | 'after-failure';
+
 /** Recorded state of one Pi session's ACP counterpart. */
 export interface SessionState {
   /** ACP session id of the live session; null before the first one is created. */
@@ -59,7 +62,7 @@ export interface SessionState {
    * Names a `history-diverged` rebuild that the previous turn explains
    * (ADR-0034). A label only: it never changes the flow.
    */
-  divergenceHint: 'tool-run-ended' | null;
+  divergenceHint: DivergenceHint | null;
   /** True once a turn served a non-empty Pi tool list (provider-no-tools anomaly, ADR-0018). */
   hadTools: boolean;
   /**
