@@ -48,7 +48,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0032](0032-persisted-model-catalog-cache.md) | Persisted model catalog through Pi's own model store (fast startup) | Accepted | Revisits [0008](0008-implementation-deviations.md) §5 (in-memory catalog only); completes the cache mechanism of [0005](0005-models-and-auth-come-from-vibe.md) that was never implemented |
 | [0033](0033-rebuild-cap-follows-the-model-window.md) | The rebuild cap follows the model's window | Accepted | Replaces the tool-output truncation of [0003](0003-history-delta-with-rebuild-fallback.md); amends [0026](0026-usage-total-tokens-is-the-context-reading.md) after a shortened rebuild |
 | [0034](0034-request-diagnostics-on-the-assistant-message.md) | Request diagnostics travel on the assistant message | Accepted | — |
-| [0035](0035-vibe-compaction.md) | Vibe's compaction: size rebuilds by its threshold and make Pi compact | Proposed | — |
+| [0035](0035-vibe-compaction.md) | Vibe's compaction: size rebuilds by its threshold and make Pi compact | Accepted | — |
 
 ## Template
 

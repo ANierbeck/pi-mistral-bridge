@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-26). Waits for the owner's approval of ADR-0035.
+Approved (2026-12-26): the owner accepted ADR-0035.
 
 ## Problem
 
@@ -18,7 +18,6 @@ raise the context reading so that Pi compacts. Facts:
 
 ## Open decisions
 
-- ADR-0035 approval.
 - Whether a real `vibe-acp` run follows (needs an approved budget). Provoking a
   compaction cost about 291,000 tokens in the one observed case; a small run can
   check the early size without it.
