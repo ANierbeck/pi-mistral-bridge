@@ -221,6 +221,25 @@ prefix for quota errors. See
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
 
+## Diagnostics
+
+Every assistant message the bridge emits carries one content-free diagnostic
+entry `mistral-bridge.request` (ADR-0034) in the message's `diagnostics`
+array — numbers and fixed categories only, never prompt or tool content. Pi
+stores it in the session file next to the message and copies it into bug
+reports. `details`:
+
+| Field | Meaning |
+|---|---|
+| `v` | Format version, `1` |
+| `flow` | `delta`, `tool-results` or `rebuild` |
+| `rebuildReason` | Only with `rebuild`: why the ACP session was rebuilt (`new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged`, `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable`) |
+| `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
+| `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
+
+Consumers must ignore unknown fields and unknown `rebuildReason` values; a
+change that alters the meaning of a field raises `v`.
+
 ## Configuration
 
 The bridge reads two JSON files; the project file overrides the global one

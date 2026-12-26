@@ -88,6 +88,7 @@ import {
   type McpBridge,
   type ParkedCall,
 } from './mcp-bridge.ts';
+import { attachRequest, type RequestInfo } from './request-diagnostics.ts';
 import {
   SessionMap,
   decideFlow,
@@ -794,6 +795,13 @@ export class MistralProvider {
       }
       // attach the new stream to the still-running parked prompt
       const turnStream = this.newTurnStream(stream, model);
+      attachRequest(turnStream.message, {
+        flow: 'tool-results',
+        sentChars: decision.results
+          .flatMap((r) => r.content)
+          .reduce((n, c) => n + (c.type === 'text' ? c.text.length : 0), 0),
+        omittedChars: 0,
+      });
       live.current = turnStream;
       live.contextMessages = context.messages;
       live.options = options;
@@ -840,6 +848,10 @@ export class MistralProvider {
         live.scope.setTools(tools.map(toBridgeTool));
         live.scope.newTurn();
         const input = renderDelta(decision.newMessages);
+        const sentChars =
+          typeof input === 'string'
+            ? input.length
+            : input.reduce((n, b) => n + (b.type === 'text' ? b.text.length : 0), 0);
         const prompt = live.session.prompt(input);
         this.startTurn(
           key,
@@ -850,7 +862,8 @@ export class MistralProvider {
           context.messages,
           stream,
           model,
-          options
+          options,
+          { flow: 'delta', sentChars, omittedChars: 0 }
         );
         return;
       }
@@ -981,6 +994,7 @@ export class MistralProvider {
     state.systemPromptDigest = hashText(systemPrompt);
     state.toolsDigest = toolSetDigest(tools);
     let prompt: AcpPrompt;
+    let info: RequestInfo;
     try {
       // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
       // model does not imitate the past-tool-call records as text (real-run
@@ -999,6 +1013,17 @@ export class MistralProvider {
         ? `${systemPrompt}\n\n${framing}\n\n${transcript}`
         : `${framing}\n\n${transcript}`;
       prompt = session.prompt(promptText);
+      info = {
+        flow: 'rebuild',
+        rebuildReason:
+          args.decision.flow === 'rebuild'
+            ? args.decision.category
+            : args.decision.flow === 'delta'
+              ? 'session-unusable'
+              : 'tool-run-ended',
+        sentChars: promptText.length,
+        omittedChars: Math.max(0, fullTranscript.length - transcript.length),
+      };
     } catch (error) {
       // never leak the ACP session when the prompt cannot even start
       // (closed session / dead child): close it and its scope, and detach
@@ -1009,7 +1034,18 @@ export class MistralProvider {
       state.acpSessionId = null;
       throw error;
     }
-    this.startTurn(key, state, session, scope, prompt, context.messages, stream, model, options);
+    this.startTurn(
+      key,
+      state,
+      session,
+      scope,
+      prompt,
+      context.messages,
+      stream,
+      model,
+      options,
+      info
+    );
   }
 
   /** Debug log (content-free): links an ACP session id to its MCP scope label and server name. */
@@ -1039,9 +1075,11 @@ export class MistralProvider {
     contextMessages: readonly Message[],
     stream: AssistantMessageEventStream,
     model: Model<Api>,
-    options: SimpleStreamOptions | undefined
+    options: SimpleStreamOptions | undefined,
+    info: RequestInfo
   ): void {
     const turnStream = this.newTurnStream(stream, model);
+    attachRequest(turnStream.message, info);
     const live: LiveTurn = {
       key,
       state,

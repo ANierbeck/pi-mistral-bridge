@@ -41,6 +41,7 @@ import {
   type McpBridge,
 } from '../src/mcp-bridge.ts';
 import { MistralProvider, type MistralProviderOptions } from '../src/provider.ts';
+import { REQUEST_DIAGNOSTIC } from '../src/request-diagnostics.ts';
 import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
 import { renderToolGuide, toolPath } from '../src/tool-guide.ts';
 import {
@@ -296,6 +297,11 @@ async function collectStream(
   const events: AssistantMessageEvent[] = [];
   for await (const event of stream) events.push(event);
   return { types: events.map((e) => e.type), events, message: await stream.result() };
+}
+
+/** The details of a message's request diagnostic (ADR-0034), undefined while absent. */
+function details(message: AssistantMessage): Record<string, unknown> | undefined {
+  return message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
 }
 
 /** The bearer token of a session/new mcpServers entry (the session's bridge scope, ADR-0018). */
@@ -596,6 +602,90 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
       );
       expect(text1.startsWith(PROVIDER_TOOL_GUIDANCE)).toBe(true);
       expect(text1).not.toContain(SYSTEM_PROMPT);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
+describe('request diagnostics (ADR-0034)', () => {
+  it('marks the first turn as a rebuild and the next one as a delta', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [user('hello')];
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(details(first.message)).toMatchObject({
+        v: 1,
+        flow: 'rebuild',
+        rebuildReason: 'new-session',
+        sentChars: h.prompts()[0].params.prompt[0].text.length,
+        omittedChars: 0,
+      });
+
+      const second = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([...messages, first.message, user('again')]), {
+          sessionId: 'pi-1',
+        })
+      );
+      expect(h.sessionNews()).toBe(1); // the diagnostic does not change the digest
+      expect(details(second.message)).toMatchObject({ flow: 'delta', sentChars: 5 });
+      expect(details(second.message)).not.toHaveProperty('rebuildReason');
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('marks the message after a tool result as tool-results with the result text as sentChars', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        const sessionId = params.sessionId;
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Calling tool' },
+        });
+        await sendToolCallUpdate(agent, sessionId, 'effect-1', { text: 'hi' });
+        // Vibe's role: the HTTP call parks until the next streamSimple delivers the result
+        const client = await h.mcpClient();
+        await client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } });
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'done after tool' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('run the tool')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      expect(details(first.message)).toMatchObject({
+        flow: 'rebuild',
+        rebuildReason: 'new-session',
+      });
+
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      const second = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([
+            user('run the tool'),
+            first.message,
+            toolResult(call.id, 'echo', 'tool output'),
+          ]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(second.message.stopReason).toBe('stop');
+      expect(details(second.message)).toMatchObject({
+        flow: 'tool-results',
+        sentChars: 'tool output'.length,
+        omittedChars: 0,
+      });
+      expect(details(second.message)).not.toHaveProperty('rebuildReason');
     } finally {
       await h.provider.dispose();
     }
@@ -1409,6 +1499,26 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
       );
       expect(h.sessionNews()).toBe(2);
       expect(third.message.usage).toEqual(REPORTED_USAGE);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('counts the cut characters in omittedChars of the request diagnostic (ADR-0034)', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [user(LONG_TEXT)];
+      const { message } = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(details(message)).toMatchObject({
+        v: 1,
+        flow: 'rebuild',
+        rebuildReason: 'new-session',
+        sentChars: h.prompts()[0].params.prompt[0].text.length,
+        omittedChars: renderTranscript(messages).length - sentTranscript(h).length,
+      });
+      expect(details(message)?.omittedChars as number).toBeGreaterThan(70_000);
     } finally {
       await h.provider.dispose();
     }
