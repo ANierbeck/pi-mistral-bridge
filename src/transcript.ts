@@ -291,16 +291,18 @@ export function renderTranscript(
       parts.push(renderToolResult(message, maxToolResultChars));
     }
   }
-  let length = parts.join('\n\n').length;
-  const shortenedChars = limitOrDefault(options.maxToolResultChars, DEFAULT_MAX_TOOL_RESULT_CHARS);
-  for (const { index, message } of toolResults) {
-    if (length <= maxChars) break;
-    const full = parts[index] ?? '';
-    const shortened = renderToolResult(message, shortenedChars);
-    // just above the cap the marker is longer than what the cut removes
-    if (shortened.length >= full.length) continue;
-    length += shortened.length - full.length;
-    parts[index] = shortened;
+  // a given cap (not missing, not NaN) already applied to every result above
+  if (Number.isNaN(options.maxToolResultChars ?? Number.NaN)) {
+    let length = parts.join('\n\n').length;
+    for (const { index, message } of toolResults) {
+      if (length <= maxChars) break;
+      const full = parts[index] ?? '';
+      const shortened = renderToolResult(message, DEFAULT_MAX_TOOL_RESULT_CHARS);
+      // just above the cap the marker is longer than what the cut removes
+      if (shortened.length >= full.length) continue;
+      length += shortened.length - full.length;
+      parts[index] = shortened;
+    }
   }
   const text = parts.join('\n\n');
   if (text.length <= maxChars) return text;
