@@ -104,6 +104,7 @@ import {
   findImitatedToolCallText,
   renderDelta,
   renderTranscript,
+  transcriptBudgetChars,
 } from './transcript.ts';
 import {
   sessionMcpServerName,
@@ -253,6 +254,17 @@ function zeroUsage(): Usage {
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
+}
+
+/**
+ * The reading Pi gets for an ACP session whose rebuild cut its history: Vibe
+ * counts only what it was sent, so the omitted tokens are added to
+ * `totalTokens` (ADR-0033). An all-zero usage means "unknown" and stays so.
+ * Returns a copy: the ACP client reuses its usage objects.
+ */
+function withOmitted(usage: Usage, omitted: number): Usage {
+  if (omitted === 0 || usage.totalTokens === 0) return usage;
+  return { ...usage, totalTokens: usage.totalTokens + omitted };
 }
 
 function newAssistantMessage(model: Model<Api>): AssistantMessage {
@@ -917,7 +929,13 @@ export class MistralProvider {
     // so a rendering failure needs no cleanup for this turn's process or scope.
     // The tool guide and prompt text are built later, inside the prompt try block,
     // once the session's MCP server name is known (ADR-0019/0023, refs #102).
-    const transcript = renderTranscript(context.messages);
+    const fullTranscript = renderTranscript(context.messages);
+    const maxChars = transcriptBudgetChars(model.contextWindow);
+    const transcript =
+      fullTranscript.length <= maxChars
+        ? fullTranscript
+        : renderTranscript(context.messages, { maxChars });
+    state.omittedTokens = Math.ceil(Math.max(0, fullTranscript.length - transcript.length) / 4);
     const proc = await pool.get(modelAlias, thinking);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
     // and batch handler; the session/new entry below points Vibe at it under
@@ -1181,7 +1199,8 @@ export class MistralProvider {
         return;
       }
       case 'usage': {
-        turn.message.usage = event.usage; // cost already forced to 0 (ADR-0003)
+        // cost already forced to 0 (ADR-0003)
+        turn.message.usage = withOmitted(event.usage, live.state.omittedTokens);
         // `usage_update.size` is the active model's context window (ADR-0005
         // capability source): feed it to the model catalog, cached per API id
         // (T7, src/models.ts noteContextSize)
@@ -1534,7 +1553,7 @@ export class MistralProvider {
       // the dead-turn check (ADR-0010) so dead and dead-again endings keep the
       // token accounting of the most recent ACP result: a corrective response
       // overwrites the dead one, a second dead response leaves its own.
-      turn.message.usage = result.usage;
+      turn.message.usage = withOmitted(result.usage, state.omittedTokens);
       // Dead turn (ADR-0010): the response imitated a tool call as plain text
       // and called nothing — recover once, then fail explicitly. Only blocks
       // added since the last settle are checked: the first dead response's

@@ -51,6 +51,12 @@ export interface SessionState {
   dirty: boolean;
   /** True once a turn served a non-empty Pi tool list (provider-no-tools anomaly, ADR-0018). */
   hadTools: boolean;
+  /**
+   * Estimated tokens of Pi's history that the last rebuild cut and the ACP
+   * session therefore never saw; added to every reading of that session so
+   * Pi still compacts (ADR-0033).
+   */
+  omittedTokens: number;
 }
 
 /** The three turn flows of ADR-0003. */
@@ -85,6 +91,7 @@ export function createSessionState(modelAlias: string): SessionState {
     pendingToolBatch: null,
     dirty: false,
     hadTools: false,
+    omittedTokens: 0,
   };
 }
 

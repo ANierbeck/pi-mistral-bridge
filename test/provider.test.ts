@@ -1334,6 +1334,148 @@ describe('MistralProvider.streamSimple: divergence and abort rebuild (ADR-0003)'
   });
 });
 
+describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-0033)', () => {
+  const LARGE_WINDOW: Model<Api> = { ...MODEL, contextWindow: 400_000 };
+  /** transcriptBudgetChars(15_000) = 13_125 characters. */
+  const SMALL_WINDOW: Model<Api> = { ...MODEL, contextWindow: 15_000 };
+  const SMALL_WINDOW_CHARS = 13_125;
+  const LONG_TEXT = 'x'.repeat(300_000);
+  /** The reading of {@link textTurnScript} (`usage_update.used`). */
+  const REPORTED_USAGE = {
+    input: 75,
+    output: 20,
+    cacheRead: 5,
+    cacheWrite: 0,
+    totalTokens: 100,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+
+  /** The transcript part of the rebuild prompt the fake agent received. */
+  function sentTranscript(h: ProviderHarness, promptIndex = 0): string {
+    const text = h.prompts()[promptIndex].params.prompt[0].text as string;
+    const start = text.indexOf(HISTORY_PREAMBLE);
+    expect(start).toBeGreaterThanOrEqual(0);
+    return text.slice(start + HISTORY_PREAMBLE.length + 2);
+  }
+
+  /** What the reading must add for the part of `messages` that was not sent. */
+  function omittedTokens(h: ProviderHarness, messages: Message[]): number {
+    return Math.ceil((renderTranscript(messages).length - sentTranscript(h).length) / 4);
+  }
+
+  it('sends a history that fits the model window whole and leaves the reading unchanged', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [user(LONG_TEXT)];
+      const { message } = await collectStream(
+        h.provider.streamSimple(LARGE_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(sentTranscript(h)).toBe(`[user]\n${LONG_TEXT}`);
+      expect(message.usage).toEqual(REPORTED_USAGE);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('cuts to the window budget, counts the cut in totalTokens on every turn of that ACP session, and the next rebuild recounts', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      // --- rebuild with a history far above the budget ---
+      const messages = [user(LONG_TEXT)];
+      const first = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(sentTranscript(h).length).toBeLessThanOrEqual(SMALL_WINDOW_CHARS);
+      const omitted = omittedTokens(h, messages);
+      expect(omitted).toBeGreaterThan(70_000);
+      expect(first.message.usage).toEqual({ ...REPORTED_USAGE, totalTokens: 100 + omitted });
+
+      // --- a delta turn in the same ACP session carries the same addition ---
+      const second = await collectStream(
+        h.provider.streamSimple(
+          SMALL_WINDOW,
+          contextOf([...messages, first.message, user('again')]),
+          { sessionId: 'pi-1' }
+        )
+      );
+      expect(h.sessionNews()).toBe(1);
+      expect(second.message.usage).toEqual({ ...REPORTED_USAGE, totalTokens: 100 + omitted });
+
+      // --- a later rebuild with a short history adds nothing ---
+      const third = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf([user('short')]), { sessionId: 'pi-1' })
+      );
+      expect(h.sessionNews()).toBe(2);
+      expect(third.message.usage).toEqual(REPORTED_USAGE);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('counts the cut in the reading of a turn that parks on a tool batch', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        const sessionId = params.sessionId;
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 100,
+          size: 200_000,
+          _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 105 },
+        });
+        await sendToolCallUpdate(agent, sessionId, 'effect-1', { text: 'hi' });
+        const client = await h.mcpClient();
+        await client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      // the message of a parked turn never sees the prompt result: its reading
+      // comes from the usage_update event alone
+      const messages = [user(LONG_TEXT)];
+      const { message } = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      expect(message.stopReason).toBe('toolUse');
+      expect(sentTranscript(h).length).toBeLessThanOrEqual(SMALL_WINDOW_CHARS);
+      expect(message.usage).toEqual({
+        ...REPORTED_USAGE,
+        totalTokens: 100 + omittedTokens(h, messages),
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('leaves an all-zero usage all zero after a cut', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Hello' },
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const { message } = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf([user(LONG_TEXT)]), { sessionId: 'pi-1' })
+      );
+      expect(sentTranscript(h).length).toBeLessThanOrEqual(SMALL_WINDOW_CHARS);
+      expect(message.stopReason).toBe('stop');
+      expect(message.usage).toEqual({
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: error surfaces', () => {
   it('quota/429 errors carry the stable prefix (ADR-0002)', async () => {
     const h = makeProvider({
