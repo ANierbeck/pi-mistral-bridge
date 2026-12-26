@@ -39,6 +39,9 @@ Semantic Versioning.
   carries `vibeCompacted`. Before, the reading dropped below what Pi held, Pi
   did not compact and the histories drifted apart (ADR-0035, see README
   "Limitations"). Covered by tests against the fake agent only.
+- Pi is not asked to compact a second time in a row: when Vibe also compacts
+  the rebuilt ACP session during its first prompt, the reading stays as measured
+  and a `vibe-compaction` warning says so (ADR-0036).
 - A rebuild is sized by the context size Vibe reports for the new session (its
   compaction threshold), which arrives before the `session/new` response and
   was dropped before. Without it the model's context window is used (ADR-0035).

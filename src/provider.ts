@@ -280,10 +280,11 @@ function withOmitted(usage: Usage, omitted: number): Usage {
 
 /**
  * The reading Pi gets once Vibe compacted the ACP session: a full context, so
- * that Pi compacts too (ADR-0035). An all-zero usage stays so. Idempotent.
+ * that Pi compacts too (ADR-0035). Unchanged for a braked compaction
+ * (ADR-0036). An all-zero usage stays so. Idempotent.
  */
 function withVibeCompaction(usage: Usage, live: LiveTurn): Usage {
-  if (!live.session.compacted || usage.totalTokens === 0) return usage;
+  if (!live.session.compactionRaisesReading || usage.totalTokens === 0) return usage;
   const totalTokens = Math.max(
     usage.totalTokens,
     live.current.modelWindow,
@@ -955,6 +956,8 @@ export class MistralProvider {
       existing.scope.releaseParked('turn abandoned: steering or model switch (ADR-0003)');
       await existing.session.cancel().catch(() => {});
       await existing.session.close().catch(() => {});
+      // read after close(): no compaction of this session can arrive anymore
+      state.replacedSessionCompacted = existing.session.compacted;
     }
     // close the old ACP session's scope (ADR-0018): its listener and token die
     // with the session, so nothing can reach its tool list or parked calls anymore
@@ -990,6 +993,8 @@ export class MistralProvider {
       session = await proc.newSession({
         cwd: this.options.cwd,
         mcpServer: { name: mcpServerName, url: scope.url, token: scope.token },
+        // the replaced session was compacted: Pi is not asked to compact again (ADR-0036)
+        brakeCompaction: state.replacedSessionCompacted,
       });
     } catch (error) {
       // never leak a scope whose ACP session was not created
@@ -1137,32 +1142,36 @@ export class MistralProvider {
     this.live.set(key, live);
     stream.push({ type: 'start', partial: turnStream.message });
     this.attachAbort(live, state, options?.signal);
-    void this.consumeLoop(live, model).catch((error: unknown) => {
-      // last resort: consumeLoop already handles per-prompt errors; a throw
-      // from emit/finishTurn must never become an unhandled rejection nor
-      // leave the returned stream open (AGENTS.md §15)
-      markDirty(live.state, 'failure');
-      try {
-        this.sealTurn(live);
-      } catch {
-        // the seal must not throw out of this last-resort handler
-      }
-      const turn = live.current;
-      if (!turn.ended) {
-        turn.message.stopReason = 'error';
-        // content-free: never the raw error text (ADR-0013); the detail
-        // stays out of every user-visible surface
-        turn.message.errorMessage = `Mistral bridge internal error (${errorNameOf(error)}) — see the error log`;
-        turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
-        turn.stream.end();
-        turn.ended = true;
-      }
-      this.anomaly({
-        severity: 'error',
-        category: 'consume-failed',
-        message: `consumeLoop failed: ${errorNameOf(error)}`,
-      });
-    });
+    void this.consumeLoop(live, model)
+      .catch((error: unknown) => {
+        // last resort: consumeLoop already handles per-prompt errors; a throw
+        // from emit/finishTurn must never become an unhandled rejection nor
+        // leave the returned stream open (AGENTS.md §15)
+        markDirty(live.state, 'failure');
+        try {
+          this.sealTurn(live);
+        } catch {
+          // the seal must not throw out of this last-resort handler
+        }
+        const turn = live.current;
+        if (!turn.ended) {
+          turn.message.stopReason = 'error';
+          // content-free: never the raw error text (ADR-0013); the detail
+          // stays out of every user-visible surface
+          turn.message.errorMessage = `Mistral bridge internal error (${errorNameOf(error)}) — see the error log`;
+          turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
+          turn.stream.end();
+          turn.ended = true;
+        }
+        this.anomaly({
+          severity: 'error',
+          category: 'consume-failed',
+          message: `consumeLoop failed: ${errorNameOf(error)}`,
+        });
+      })
+      // the turn is over, its dead-turn retry and tool steps included: a later
+      // compaction of this session raises the reading again (ADR-0036)
+      .finally(() => live.session.releaseCompactionBrake());
   }
 
   private newTurnStream(stream: AssistantMessageEventStream, model: Model<Api>): TurnStream {

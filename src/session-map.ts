@@ -71,6 +71,13 @@ export interface SessionState {
    * Pi still compacts (ADR-0033).
    */
   omittedTokens: number;
+  /**
+   * True when Vibe compacted the ACP session the last rebuild released: a
+   * compaction in the first prompt of the next one does not make Pi compact
+   * again (ADR-0036). Kept until a later rebuild releases a live session, so
+   * a rebuild that fails in between does not lose it.
+   */
+  replacedSessionCompacted: boolean;
 }
 
 /** The three turn flows of ADR-0003. */
@@ -108,6 +115,7 @@ export function createSessionState(modelAlias: string): SessionState {
     divergenceHint: null,
     hadTools: false,
     omittedTokens: 0,
+    replacedSessionCompacted: false,
   };
 }
 

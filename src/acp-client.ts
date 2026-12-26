@@ -530,6 +530,11 @@ export interface NewSessionParams {
    * only map the bridge's own MCP tools (ADR-0006). Default false.
    */
   mapAllToolCalls?: boolean | undefined;
+  /**
+   * A compaction does not raise the context reading until
+   * {@link AcpSession.releaseCompactionBrake} (ADR-0036). Default false.
+   */
+  brakeCompaction?: boolean | undefined;
 }
 
 export interface ToolCallInfo {
@@ -668,6 +673,9 @@ export class AcpSession {
   private dirtyFlag = false;
   private reportedContextSize: number | undefined;
   private compactedFlag = false;
+  private compactionRaisesFlag = false;
+  /** While true a compaction leaves the reading as measured (ADR-0036). */
+  private compactionBraked: boolean;
   /**
    * `usage_update._meta` and the prompt-response `usage` are CUMULATIVE per ACP
    * session (Vibe 3.1.4); the bridge reports the usage of the last model call
@@ -721,6 +729,7 @@ export class AcpSession {
     this.mcpServerName = params.mcpServer?.name;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
+    this.compactionBraked = params.brakeCompaction ?? false;
   }
 
   /**
@@ -739,6 +748,19 @@ export class AcpSession {
    */
   get compacted(): boolean {
     return this.compactedFlag;
+  }
+
+  /**
+   * True once a compaction of this session must raise the context reading
+   * (ADR-0035): any compaction but a braked one (ADR-0036).
+   */
+  get compactionRaisesReading(): boolean {
+    return this.compactionRaisesFlag;
+  }
+
+  /** Ends the brake of {@link NewSessionParams.brakeCompaction}: the first prompt is over. */
+  releaseCompactionBrake(): void {
+    this.compactionBraked = false;
   }
 
   /** True after a crash or a watchdog kill — the next turn must rebuild (ADR-0003). */
@@ -967,7 +989,8 @@ export class AcpSession {
     this.reportedContextSize = reportedSize(update) ?? this.reportedContextSize;
     if (!this.mapAllToolCalls && isCompactionToolCall(update)) {
       this.compactedFlag = true;
-      this.process.reportVibeCompaction();
+      this.compactionRaisesFlag ||= !this.compactionBraked;
+      this.process.reportVibeCompaction(this.compactionBraked);
     }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       const info: ToolCallInfo = {
@@ -1545,13 +1568,17 @@ export class VibeAcpProcess {
     });
   }
 
-  /** One content-free warning per compaction of a provider session (ADR-0013, ADR-0035). */
-  reportVibeCompaction(): void {
+  /**
+   * One content-free warning per compaction of a provider session (ADR-0013,
+   * ADR-0035); `braked`: the reading stays as measured (ADR-0036).
+   */
+  reportVibeCompaction(braked: boolean): void {
     this.onAnomaly({
       severity: 'warning',
       category: 'vibe-compaction',
-      message:
-        'Vibe compacted its history — the context reading is reported as full so that Pi compacts',
+      message: braked
+        ? 'Vibe compacted the rebuilt session during its first prompt too — Pi is not asked to compact again'
+        : 'Vibe compacted its history — the context reading is reported as full so that Pi compacts',
     });
   }
 

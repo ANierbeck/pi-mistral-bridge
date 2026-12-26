@@ -2863,10 +2863,14 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
     }
   });
 
-  /** One tool step: `before` runs before the tool call parks, `whileParked` once it is parked. */
+  /**
+   * One tool step: `before` runs before the tool call parks, `whileParked` once
+   * it is parked, `later` in every prompt after the first.
+   */
   async function toolTurn(
     before: (agent: acp.AgentContext, sessionId: string) => Promise<void>,
-    whileParked?: (agent: acp.AgentContext, sessionId: string) => Promise<void>
+    whileParked?: (agent: acp.AgentContext, sessionId: string) => Promise<void>,
+    later?: (agent: acp.AgentContext, sessionId: string) => Promise<void>
   ) {
     const parked = Promise.withResolvers<void>();
     const done = Promise.withResolvers<void>();
@@ -2874,6 +2878,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
     const h: ProviderHarness = makeProvider({
       promptScript: async (params, agent) => {
         if (prompts++ > 0) {
+          await later?.(agent, params.sessionId);
           await sendReading(agent, params.sessionId);
           return { stopReason: 'end_turn' };
         }
@@ -2971,6 +2976,281 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
     } finally {
       await h.provider.dispose();
     }
+  });
+
+  describe('no second forced compaction (ADR-0036)', () => {
+    const BRAKED = expect.stringContaining('Pi is not asked to compact again');
+
+    /** Vibe compacts in the prompts with these numbers, counted over all ACP sessions. */
+    function compactsInPrompts(...numbers: number[]): PromptScript {
+      return async (params, agent, fake) => {
+        if (numbers.includes(fake.promptCount)) await sendCompaction(agent, params.sessionId);
+        return textTurnScript(params, agent, fake);
+      };
+    }
+
+    /** A turn of `pi-1` on a history of one user message: a new `text` means a rebuild. */
+    function turn(h: ProviderHarness, text: string, sessionId = 'pi-1') {
+      return collectStream(h.provider.streamSimple(MODEL, contextOf([user(text)]), { sessionId }));
+    }
+
+    it('keeps the measured reading when the rebuilt session is compacted again', async () => {
+      const h = makeProvider({ promptScript: compactsInPrompts(1, 2) });
+      try {
+        expect((await turn(h, 'hi')).message.usage).toEqual(RAISED);
+        const { message } = await turn(h, 'summary');
+        expect(h.sessionNews()).toBe(2);
+        expect(message.usage).toEqual(MEASURED);
+        expect(details(message)).toMatchObject({ vibeCompacted: true, contextReading: 100 });
+        expect(h.anomalies).toEqual([WARNING, BRAKED]);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it('brakes again after a session whose compaction was not raised', async () => {
+      const h = makeProvider({ promptScript: compactsInPrompts(1, 2, 3) });
+      try {
+        await turn(h, 'hi');
+        await turn(h, 'first summary');
+        const { message } = await turn(h, 'second summary');
+        expect(h.sessionNews()).toBe(3);
+        expect(message.usage).toEqual(MEASURED);
+        expect(h.anomalies).toEqual([WARNING, BRAKED, BRAKED]);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it('keeps the measured reading when Pi compacts between the two tool steps', async () => {
+      const { h, results } = await toolTurn(
+        async (agent, sessionId) => {
+          await sendCompaction(agent, sessionId);
+          await sendReading(agent, sessionId);
+        },
+        undefined,
+        sendCompaction
+      );
+      try {
+        const compacted = [user('summary of the history'), ...results.slice(1)];
+        const { message } = await collectStream(
+          h.provider.streamSimple(MODEL, contextOf(compacted), { sessionId: 'pi-1' })
+        );
+        expect(h.sessionNews()).toBe(2);
+        expect(message.usage).toEqual(MEASURED);
+        expect(details(message)).toMatchObject({
+          rebuildReason: 'tool-batch-unanswered',
+          vibeCompacted: true,
+        });
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it.each([
+      ['had compacted it too', [1, 2, 3]],
+      ['had not compacted it', [1, 3]],
+    ])(
+      'raises for a later prompt of a rebuilt session whose first prompt %s',
+      async (_first, numbers) => {
+        const h = makeProvider({ promptScript: compactsInPrompts(...numbers) });
+        try {
+          await turn(h, 'hi');
+          const messages = [user('summary')];
+          const rebuilt = await turn(h, 'summary');
+          const { message } = await collectStream(
+            h.provider.streamSimple(
+              MODEL,
+              contextOf([...messages, rebuilt.message, user('again')]),
+              { sessionId: 'pi-1' }
+            )
+          );
+          expect(h.sessionNews()).toBe(2);
+          expect(message.usage).toEqual(RAISED);
+        } finally {
+          await h.provider.dispose();
+        }
+      }
+    );
+
+    it('raises for a compaction between the first and the second prompt', async () => {
+      const h = makeProvider({ promptScript: compactsInPrompts(1) });
+      try {
+        await turn(h, 'hi');
+        const rebuilt = await turn(h, 'summary');
+        await sendCompaction(h.fake.agents[0].agentCtx!, 'sess-2');
+        await waitFor(() => h.anomalies.length > 1, 'the second compaction warning');
+        const { message } = await collectStream(
+          h.provider.streamSimple(
+            MODEL,
+            contextOf([user('summary'), rebuilt.message, user('again')]),
+            { sessionId: 'pi-1' }
+          )
+        );
+        expect(message.usage).toEqual(RAISED);
+        expect(h.anomalies).toEqual([WARNING, WARNING]);
+        expect(h.anomalies[1]).not.toEqual(BRAKED);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it('counts the dead-turn retry of the first prompt as part of it', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 2) {
+            await sendUpdate(agent, params.sessionId, {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: '[tool pi__echo {"text":"hi"}]' },
+            });
+          } else {
+            await sendCompaction(agent, params.sessionId);
+          }
+          await sendReading(agent, params.sessionId);
+          return { stopReason: 'end_turn' };
+        },
+      });
+      try {
+        await turn(h, 'hi');
+        const { message } = await turn(h, 'summary');
+        expect(h.prompts()).toHaveLength(3);
+        expect(message.usage.totalTokens).toBe(MEASURED.totalTokens);
+        expect(details(message)).toMatchObject({ vibeCompacted: true });
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it('counts the continuation after a tool step as part of the first prompt', async () => {
+      const parked = Promise.withResolvers<void>();
+      let prompts = 0;
+      const h: ProviderHarness = makeProvider({
+        promptScript: async (params, agent) => {
+          if (prompts++ === 0) {
+            await sendCompaction(agent, params.sessionId);
+          } else {
+            await sendToolCallUpdate(agent, params.sessionId, 'effect-1', { text: 'hi' });
+            const client = await h.mcpClient();
+            const call = client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } });
+            parked.resolve();
+            await call;
+            await sendCompaction(agent, params.sessionId);
+          }
+          await sendReading(agent, params.sessionId);
+          return { stopReason: 'end_turn' };
+        },
+      });
+      try {
+        await turn(h, 'hi');
+        const first = await turn(h, 'summary');
+        await parked.promise;
+        const call = first.message.content.find((c) => c.type === 'toolCall')!;
+        const { message } = await collectStream(
+          h.provider.streamSimple(
+            MODEL,
+            contextOf([user('summary'), first.message, toolResult(call.id, 'echo', 'hi')]),
+            { sessionId: 'pi-1' }
+          )
+        );
+        expect(h.sessionNews()).toBe(2);
+        expect(message.usage.totalTokens).toBe(MEASURED.totalTokens);
+        expect(details(message)).toMatchObject({ vibeCompacted: true });
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it.each([
+      ['right after it', [2]],
+      ['after an uncompacted rebuild in between', [1, 3]],
+    ])('raises in a rebuild after an uncompacted session, %s', async (_when, numbers) => {
+      const h = makeProvider({ promptScript: compactsInPrompts(...numbers) });
+      try {
+        let message = (await turn(h, 'hi')).message;
+        for (let n = 2; n <= Math.max(...numbers); n++) {
+          message = (await turn(h, `summary ${n}`)).message;
+        }
+        expect(h.sessionNews()).toBe(Math.max(...numbers));
+        expect(message.usage).toEqual(RAISED);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it.each(['an abort', 'a failed prompt', 'a crashed process'])(
+      'still brakes a session rebuilt after %s released the compacted one',
+      async (release) => {
+        const controller = new AbortController();
+        const cancelled = Promise.withResolvers<void>();
+        const h: ProviderHarness = makeProvider({
+          onCancel: () => cancelled.resolve(),
+          promptScript: async (params, agent, fake) => {
+            await sendCompaction(agent, params.sessionId);
+            if (fake.promptCount > 1) return textTurnScript(params, agent, fake);
+            if (release === 'a failed prompt') throw new Error('synthetic prompt failure');
+            if (release === 'a crashed process') {
+              h.fake.children[0].crash(1);
+              return new Promise<never>(() => {}); // a dead child never answers
+            }
+            await cancelled.promise;
+            return { stopReason: 'cancelled' };
+          },
+        });
+        try {
+          const first = collectStream(
+            h.provider.streamSimple(MODEL, contextOf([user('hi')]), {
+              sessionId: 'pi-1',
+              signal: controller.signal,
+            })
+          );
+          await waitFor(() => h.anomalies.length > 0, 'the compaction warning');
+          if (release === 'an abort') controller.abort();
+          expect((await first).message.stopReason).toBe(
+            release === 'an abort' ? 'aborted' : 'error'
+          );
+          const { message } = await turn(h, 'summary');
+          expect(h.sessionNews()).toBe(2);
+          expect(message.usage).toEqual(MEASURED);
+          expect(h.anomalies.at(-1)).toEqual(BRAKED);
+        } finally {
+          await h.provider.dispose();
+        }
+      }
+    );
+
+    it('still brakes after a rebuild that failed to open its session', async () => {
+      let sessionNews = 0;
+      const h = makeProvider({
+        onSessionNew: async () => {
+          if (++sessionNews === 2) throw new Error('synthetic session/new failure');
+        },
+        promptScript: compactsInPrompts(1, 2),
+      });
+      try {
+        await turn(h, 'hi');
+        expect((await turn(h, 'summary')).message.stopReason).toBe('error');
+        const { message } = await turn(h, 'summary');
+        expect(h.sessionNews()).toBe(3);
+        expect(message.usage).toEqual(MEASURED);
+        expect(h.anomalies.at(-1)).toEqual(BRAKED);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
+
+    it('leaves another Pi session unaffected', async () => {
+      const h = makeProvider({ promptScript: compactsInPrompts(1, 3) });
+      try {
+        await turn(h, 'hi');
+        await turn(h, 'summary'); // pi-1 now runs a braked session
+        const other = await turn(h, 'hi', 'pi-2');
+        expect(other.message.usage).toEqual(RAISED);
+        expect(h.anomalies).toEqual([WARNING, WARNING]);
+        expect(h.anomalies[1]).not.toEqual(BRAKED);
+      } finally {
+        await h.provider.dispose();
+      }
+    });
   });
 
   it('treats a summariser call with the same Pi session id like any rebuild', async () => {

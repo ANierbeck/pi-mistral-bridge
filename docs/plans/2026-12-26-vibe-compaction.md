@@ -4,7 +4,8 @@
 
 In progress (2026-12-26): the owner accepted ADR-0035. Tasks 1-5 are done on
 `feat/vibe-compaction`; its first review and mutation spot-check are done and
-their test gaps closed. The owner accepted ADR-0036; task 7 is open.
+their test gaps closed. The owner accepted ADR-0036; task 7 is implemented, its
+review and mutation spot-check are open.
 
 Deviation from task 4: there is no `compaction` event and no
 `SessionState.vibeCompacted`. The flag is `AcpSession.compacted`, set when the
@@ -21,7 +22,8 @@ Pi does not notice and keeps the full one. Blocks release 0.6.0 (owner decision
 ## Solution
 
 ADR-0035: size the rebuild budget by the session's threshold; on a compaction,
-raise the context reading so that Pi compacts. Facts:
+raise the context reading so that Pi compacts. ADR-0036: not twice in a row.
+Facts:
 `docs/research/2026-12-26-vibe-compaction.md`.
 
 ## Open decisions
@@ -57,8 +59,9 @@ Branch from `main` after `release/0.6.0` is merged.
    unaffected, a summariser call with the same Pi session id behaves like any
    rebuild.
 5. (done) **Docs.** README "Limitations", CHANGELOG, release plan 0.6.0.
-6. **Review** of the whole branch, then the mutation spot-check by a non-author.
-7. **Brake** (ADR-0036). `src/provider.ts` / `src/acp-client.ts`: a session that
+6. (done) **Review** of the whole branch, then the mutation spot-check by a
+   non-author.
+7. (implemented) **Brake** (ADR-0036). `src/provider.ts` / `src/acp-client.ts`: a session that
    replaces a compacted one does not raise for a compaction during its first
    prompt; a warning says so. Tests: rebuild compacted again stays measured;
    also with Pi compacting between tool steps; a later prompt raises; a rebuild
