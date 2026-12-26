@@ -1,0 +1,84 @@
+# 0034 — Request diagnostics travel on the assistant message
+
+## Status
+
+Proposed (2026-12-26).
+
+## Context
+
+The router that picks models per request cannot see what a model switch costs on
+this provider. A switch forces a rebuild (ADR-0007), and a rebuild may now send
+much more history than before (ADR-0033). What Pi stores does not show it:
+
+- Nothing on an assistant message says whether the turn was a delta, a
+  tool-result delivery or a rebuild, or why (`decideFlow`, `src/session-map.ts`).
+- `message.usage` holds the **last** model call of the message only
+  (`src/provider.ts`, `usage` event). A message that covers several calls
+  under-reports.
+- A snapshot without new counters repeats the previous step (`repeatLastStep`,
+  `src/acp-client.ts`), so a sum over messages can also count one call twice.
+- After a shortened rebuild `totalTokens` holds the reading plus the omitted
+  estimate (ADR-0033), and the two cannot be separated afterwards.
+
+`AssistantMessage.diagnostics` exists for this kind of record
+(`@earendil-works/pi-ai`, `utils/diagnostics`). Pi 1.11.0 stores the whole
+message in the session file (`session-manager.js`, `appendMessage`), and its
+bug report copies the diagnostics of every assistant message that has any into
+`diagnostics.json` (`bug-report.js`, `collectBugReportDiagnostics`).
+
+## Decision Drivers
+
+- A consumer must be able to add up tokens over messages without double counts.
+- No content: no prompts, tool arguments, results, paths or error texts
+  (AGENTS.md §8, §15).
+- No new file, format or cleanup to maintain.
+
+## Options Considered
+
+1. **Entry in `AssistantMessage.diagnostics`** — stored by Pi next to the
+   message it describes; whether a proxying provider keeps it is up to that
+   provider.
+2. **Sidecar JSONL written by the bridge** — independent of proxies, but needs a
+   correlation key, rotation and its own reader.
+3. **The existing debug log** — off by default, holds the raw ACP wire with
+   prompt content, one file set per process.
+
+## Decision
+
+Every assistant message of a started Vibe prompt carries one diagnostic:
+
+```
+{ type: 'mistral-bridge.request', timestamp, details }
+```
+
+`details`:
+
+| Field | Meaning |
+|---|---|
+| `v` | Format version, `1` |
+| `flow` | `delta`, `tool-results` or `rebuild` |
+| `rebuildReason` | Only with `rebuild`: `new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged` (edit, compaction or fork), `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable` |
+| `sentChars` | Characters of text the bridge handed to Vibe for this message; images are not counted |
+| `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
+| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped |
+| `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
+| `omittedTokens` | The estimate ADR-0033 adds to `usage.totalTokens` |
+
+The diagnostic is written regardless of `debug`. `billed` is the figure to sum
+for cost; `usage` keeps its meaning (ADR-0026, ADR-0033). A `usage` with a
+non-zero `totalTokens` next to an all-zero `billed` is a repeated step.
+
+Consumers must ignore unknown fields and unknown `rebuildReason` values. A
+change that alters the meaning of a field raises `v`.
+
+## Consequences
+
+- Rebuild frequency, cause and token cost can be measured from session files.
+- `billed` attributes by arrival: counters that arrive after a turn parked on a
+  tool batch count for the next message. The sum per ACP session is right.
+  Counters that arrive after a session's last message are not reported.
+- A message that fails before its prompt starts carries no diagnostic.
+- Every bridge message now appears in Pi's bug-report bundle. The fields are
+  numbers and fixed categories only.
+- Whether the diagnostic survives the router's stream proxy is **not verified**.
+  If it does not and the router cannot keep it, a sidecar needs a new ADR.

@@ -1,0 +1,420 @@
+# Request diagnostics implementation plan
+
+> **REQUIRED SUB-SKILL:** Use subagent-driven-development (AGENTS.md §13, §17)
+> to implement this plan task by task.
+
+## Status
+
+Proposed (2026-12-26). The owner chose the scope ("everything, in two steps");
+design and ADR-0034 are not yet approved.
+
+## Problem
+
+The cost of model switches and rebuilds on this provider cannot be measured.
+Pi's session file holds neither the flow of a turn nor the rebuild cause, and
+`message.usage` cannot be summed: it holds only the last model call of a message
+and can repeat the previous one. Details and sources:
+[ADR-0034](../adr/0034-request-diagnostics-on-the-assistant-message.md).
+
+## Solution
+
+One content-free diagnostic `mistral-bridge.request` on every assistant message
+of a started prompt. Two steps, one pull request each:
+
+1. **Rebuild data:** `flow`, `rebuildReason`, `sentChars`, `omittedChars`.
+2. **Cost data:** `billed`, `contextReading`, `omittedTokens`.
+
+No `usageRepeated` flag (asked for by the router): an all-zero `billed` next to
+a non-zero `usage.totalTokens` says the same.
+
+## Open decisions
+
+| # | Question | Proposal |
+|---|---|---|
+| 1 | Written always, or only behind a config flag? | Always: numbers and categories only. |
+| 2 | Accept ADR-0034? | After review of the field list. |
+| 3 | Does the diagnostic survive the router's stream proxy? | The router session tests it against step 1 before step 2 starts. |
+
+Out of scope: the router logging why it switched models (router repo), and
+reducing the number of rebuilds (separate plan).
+
+## Verified against
+
+`main` at `1c1f2cf`; Pi 1.11.0 (`session-manager.js`, `bug-report.js`);
+`@earendil-works/pi-ai` types in `node_modules`. Not verified: the router
+proxy, and whether Vibe sends a `usage_update` before a tool call parks.
+
+## Rules for every task
+
+- Worktree with `npm install` done; baseline gates green before the first test.
+- Red first. Write the prediction next to each red run (predictive-checks).
+- Gates before each commit: `npx tsc --noEmit`, `npm run lint`,
+  `npm run format:check`, `npx vitest run`; before the PR also
+  `npm run typecheck`, `npm run test:coverage`, `npm run build`.
+- Trailer: `Assisted-by: pi coding agent (router/dynamic)`.
+- No real `vibe-acp`.
+
+---
+
+## Step 1 — rebuild data (PR 1)
+
+### Task 1: rebuild categories in `decideFlow`
+
+**Files:** `src/session-map.ts`, `test/session-map.test.ts`
+
+**Red.** In each existing rebuild test (lines ~90-357) add the category, for
+example:
+
+```ts
+expect(decision).toMatchObject({ flow: 'rebuild', category: 'new-session' });
+```
+
+Order of the existing tests: `new-session`, `after-failure` (dirty without a
+cause), `model-switch`, `system-prompt-changed`, `tool-batch-unanswered`,
+`history-diverged`, `tools-changed`, `thinking-switch`. Add:
+
+```ts
+it.each([
+  ['abort', 'after-abort'],
+  ['dead-turn', 'after-dead-turn'],
+  ['failure', 'after-failure'],
+] as const)('names the cause of a dirty session: %s', (cause, category) => {
+  const state = createSessionState('m');
+  markDirty(state, cause);
+  expect(
+    decideFlow(state, { messages: [], modelAlias: 'm', systemPrompt: '' })
+  ).toMatchObject({ flow: 'rebuild', category });
+});
+```
+
+Prediction: red, `category` missing and `markDirty` not exported.
+
+**Green.** New module `src/request-diagnostics.ts`:
+
+```ts
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+
+/** Diagnostic type the bridge puts on its assistant messages (ADR-0034). */
+export const REQUEST_DIAGNOSTIC = 'mistral-bridge.request';
+
+export type RebuildReason =
+  | 'new-session'
+  | 'model-switch'
+  | 'tools-changed'
+  | 'thinking-switch'
+  | 'system-prompt-changed'
+  | 'tool-batch-unanswered'
+  | 'history-diverged'
+  | 'after-abort'
+  | 'after-dead-turn'
+  | 'after-failure'
+  | 'tool-run-ended'
+  | 'session-unusable';
+
+/** What the bridge sent for one assistant message. Numbers and categories only. */
+export interface RequestInfo {
+  flow: 'delta' | 'tool-results' | 'rebuild';
+  rebuildReason?: RebuildReason;
+  sentChars: number;
+  omittedChars: number;
+}
+
+export function attachRequest(message: AssistantMessage, info: RequestInfo): void {
+  (message.diagnostics ??= []).push({
+    type: REQUEST_DIAGNOSTIC,
+    timestamp: Date.now(),
+    details: { v: 1, ...info },
+  });
+}
+```
+
+In `src/session-map.ts`:
+
+```ts
+export type DirtyCause = 'abort' | 'dead-turn' | 'failure';
+
+// SessionState
+  /** Why the session is dirty; null while it is clean (ADR-0034). */
+  dirtyCause: DirtyCause | null;
+
+// createSessionState
+    dirtyCause: null,
+
+export function markDirty(state: SessionState, cause: DirtyCause): void {
+  state.dirty = true;
+  state.dirtyCause = cause;
+}
+
+// FlowDecision
+  | { flow: 'rebuild'; reason: string; category: RebuildReason };
+
+// decideFlow
+  const rebuild = (category: RebuildReason, reason: string): FlowDecision => ({
+    flow: 'rebuild',
+    reason,
+    category,
+  });
+  if (state.dirty) {
+    return rebuild(
+      `after-${state.dirtyCause ?? 'failure'}`,
+      'session is dirty (abort/crash/steering) — rebuild (ADR-0003)'
+    );
+  }
+```
+
+Every other `rebuild(...)` call gets its category as first argument, in the
+order listed above.
+
+In `src/provider.ts` replace every `….dirty = true` with `markDirty`:
+
+| Site | Cause |
+|---|---|
+| `runTurn`, signal already aborted | `abort` |
+| consumeLoop catch (`consume-failed`) | `failure` |
+| `attachAbort` | `abort` |
+| `finishTurn`, failure path | `error.kind === 'aborted' \|\| live.aborted ? 'abort' : 'failure'` |
+| `finishTurn`, `cancelled` | `abort` |
+| `handleDeadTurn` | `dead-turn` |
+| `endAborted` | `abort` |
+| `endWithError` | `failure` |
+
+`runRebuild` sets `state.dirtyCause = null` next to `state.dirty = false`.
+
+Commit: `refactor: name the cause of every rebuild`
+
+### Task 2: attach the diagnostic
+
+**Files:** `src/provider.ts`, `test/provider.test.ts`, `CHANGELOG.md`,
+`README.md`
+
+**Red.** New describe block `request diagnostics (ADR-0034)`:
+
+```ts
+const details = (m: AssistantMessage) =>
+  m.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+
+it('marks the first turn as a rebuild and the next one as a delta', async () => {
+  const h = makeProvider({ promptScript: textTurnScript });
+  try {
+    const messages = [user('hello')];
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+    );
+    expect(details(first.message)).toMatchObject({
+      v: 1,
+      flow: 'rebuild',
+      rebuildReason: 'new-session',
+      sentChars: h.prompts()[0].params.prompt[0].text.length,
+      omittedChars: 0,
+    });
+
+    const second = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([...messages, first.message, user('again')]), {
+        sessionId: 'pi-1',
+      })
+    );
+    expect(h.sessionNews()).toBe(1); // the diagnostic does not change the digest
+    expect(details(second.message)).toMatchObject({ flow: 'delta', sentChars: 5 });
+    expect(details(second.message)).not.toHaveProperty('rebuildReason');
+  } finally {
+    await h.provider.dispose();
+  }
+});
+```
+
+Add two more tests:
+
+- Cut rebuild, in the ADR-0033 describe block with `SMALL_WINDOW` and
+  `LONG_TEXT`: `omittedChars` equals
+  `renderTranscript(messages).length - sentTranscript(h).length`.
+- Tool turn, following `counts the cut in the reading of a turn that parks on a
+  tool batch`: the parked message has `flow: 'rebuild'`; the message after the
+  tool result has `flow: 'tool-results'`, `sentChars` equal to the length of the
+  result text, `omittedChars: 0`.
+
+Prediction: three tests red, `details(...)` is `undefined`.
+
+**Green.** `startTurn` takes a last parameter `info: RequestInfo` and calls
+`attachRequest(turnStream.message, info)` after `newTurnStream`.
+
+Delta branch of `runTurn`:
+
+```ts
+const sentChars =
+  typeof input === 'string'
+    ? input.length
+    : input.reduce((n, b) => n + (b.type === 'text' ? b.text.length : 0), 0);
+// startTurn(..., { flow: 'delta', sentChars, omittedChars: 0 })
+```
+
+Tool-results branch, directly after `newTurnStream`:
+
+```ts
+attachRequest(turnStream.message, {
+  flow: 'tool-results',
+  sentChars: decision.results
+    .flatMap((r) => r.content)
+    .reduce((n, c) => n + (c.type === 'text' ? c.text.length : 0), 0),
+  omittedChars: 0,
+});
+```
+
+`runRebuild`: declare `let sentChars = 0;` before the `try`, set
+`sentChars = promptText.length;` before `session.prompt(promptText)`, and pass:
+
+```ts
+{
+  flow: 'rebuild',
+  rebuildReason:
+    args.decision.flow === 'rebuild'
+      ? args.decision.category
+      : args.decision.flow === 'delta'
+        ? 'session-unusable'
+        : 'tool-run-ended',
+  sentChars,
+  omittedChars: Math.max(0, fullTranscript.length - transcript.length),
+}
+```
+
+CHANGELOG "Unreleased": one `Added` line. README: the field table from
+ADR-0034 under a "Diagnostics" heading.
+
+Commit: `feat: record flow and rebuild cause on each assistant message`
+
+**After merge:** pointer message to the router session (AGENTS.md §18) with the
+commit, this plan's path and open decision 3.
+
+---
+
+## Step 2 — cost data (PR 2, after open decision 3)
+
+### Task 3: billed tokens per message
+
+**Files:** `src/acp-client.ts`, `src/request-diagnostics.ts`,
+`src/provider.ts`, `test/provider.test.ts`, `CHANGELOG.md`, `README.md`
+
+**Red.** In the same describe block:
+
+```ts
+/** Two model calls in one prompt: counters grow twice. */
+const twoStepScript: PromptScript = async (params, agent) => {
+  for (const [promptTokens, completionTokens, cachedTokens, used] of [
+    [80, 20, 5, 100],
+    [200, 50, 15, 130],
+  ]) {
+    await sendUpdate(agent, params.sessionId, {
+      sessionUpdate: 'usage_update',
+      used,
+      size: 200_000,
+      _meta: {
+        promptTokens,
+        completionTokens,
+        cachedTokens,
+        totalTokens: promptTokens + completionTokens,
+        steps: 1,
+      },
+    });
+  }
+  return { stopReason: 'end_turn' };
+};
+
+it('reports every call of a message in billed', async () => {
+  const h = makeProvider({ promptScript: twoStepScript });
+  try {
+    const { message } = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(details(message)).toMatchObject({
+      billed: { input: 185, output: 50, cacheRead: 15 },
+      contextReading: 130,
+      omittedTokens: 0,
+    });
+    expect(message.usage.output).toBe(30); // the last call only
+  } finally {
+    await h.provider.dispose();
+  }
+});
+```
+
+Add:
+
+- Two turns with `textTurnScript` (same counters twice): the second message has
+  `billed: { input: 0, output: 0, cacheRead: 0 }` and
+  `usage.totalTokens > 0`.
+- Cut rebuild: `contextReading: 100`, `omittedTokens` equals the value of the
+  `omittedTokens(h, messages)` helper.
+- Tool turn: `billed` of the parked message plus `billed` of the following
+  message equals the script's final counters.
+
+Prediction: red, `billed` missing.
+
+**Green.** `AcpSession` in `src/acp-client.ts`:
+
+```ts
+private takenBaseline: Usage = toUsage(0, 0, 0, 0);
+
+/** Counter growth since the previous call, uncapped (ADR-0034). */
+takeBilled(): { input: number; output: number; cacheRead: number } {
+  const now = this.usageBaseline;
+  const last = this.takenBaseline;
+  this.takenBaseline = now;
+  const reset =
+    now.input < last.input || now.output < last.output || now.cacheRead < last.cacheRead;
+  const from = reset ? toUsage(0, 0, 0, 0) : last;
+  const cacheRead = now.cacheRead - from.cacheRead;
+  return {
+    input: Math.max(0, now.input - from.input - cacheRead),
+    output: now.output - from.output,
+    cacheRead,
+  };
+}
+
+/** Vibe's last context reading; 0 while unknown. */
+get contextReading(): number {
+  return this.lastReading;
+}
+```
+
+`src/request-diagnostics.ts`, additive because the dead-turn retry (ADR-0010)
+finishes one message twice:
+
+```ts
+export interface RequestCost {
+  billed: { input: number; output: number; cacheRead: number };
+  contextReading: number;
+  omittedTokens: number;
+}
+
+export function sealCost(message: AssistantMessage, cost: RequestCost): void {
+  const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+  if (!details) return;
+  const before = details['billed'] as RequestCost['billed'] | undefined;
+  details['billed'] = {
+    input: (before?.input ?? 0) + cost.billed.input,
+    output: (before?.output ?? 0) + cost.billed.output,
+    cacheRead: (before?.cacheRead ?? 0) + cost.billed.cacheRead,
+  };
+  if (cost.contextReading > 0) details['contextReading'] = cost.contextReading;
+  details['omittedTokens'] = cost.omittedTokens;
+}
+```
+
+`src/provider.ts`:
+
+```ts
+private sealCost(live: LiveTurn): void {
+  if (live.current.ended) return; // a delivered message stays as it is
+  sealCost(live.current.message, {
+    billed: live.session.takeBilled(),
+    contextReading: live.session.contextReading,
+    omittedTokens: live.state.omittedTokens,
+  });
+}
+```
+
+Call it at the top of `finishTurn` and in `emitBatch` before the `done` event
+(after its ended-stream guard).
+
+CHANGELOG and README: add the three fields.
+
+Commit: `feat: record billed tokens and the context reading per message`
