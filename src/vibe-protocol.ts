@@ -2,9 +2,9 @@
  * The ONE place that lists every Vibe-specific surface the bridge uses
  * (AGENTS.md §16, ADR-0007): the exact `VIBE_*` env var names and semantics,
  * the ACP `clientInfo`, the Vibe-specific ACP `_meta` / extension fields
- * observed on the wire, and the MCP server naming. Every entry names the
- * Vibe version it was verified against and the evidence file, so a Vibe
- * upgrade has exactly one module to re-check — and the unit tests in
+ * observed on the wire, and the MCP server naming. Entries name the Vibe
+ * version they were verified against where one applies, and the evidence
+ * file, so a Vibe upgrade has exactly one module to re-check — and the unit tests in
  * test/vibe-protocol.test.ts pin the literal strings, so a rename in a future
  * Vibe version fails loudly here instead of silently at runtime.
  *
