@@ -2336,6 +2336,28 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
     }
   });
 
+  it('counts what was not sent when tool results are cut below the budget', async () => {
+    const h = makeProvider({ promptScript: textTurnScript });
+    try {
+      const messages = [
+        user('run it'),
+        assistant([{ type: 'toolCall', id: 'call-1', name: 'echo', arguments: { text: 'x' } }]),
+        toolResult('call-1', 'echo', 'x'.repeat(20_000)),
+        user('the latest question'),
+      ];
+      const { message } = await collectStream(
+        h.provider.streamSimple(SMALL_WINDOW, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      // capping the tool result leaves the sent text well below the budget
+      expect(sentTranscript(h).length).toBeLessThan(SMALL_WINDOW_CHARS / 2);
+      expect(message.usage.totalTokens).toBe(
+        REPORTED_USAGE.totalTokens + omittedTokens(h, messages)
+      );
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   /** One rebuild turn over `text`; returns the sent transcript and the reading. */
   async function rebuildOnce(
     model: Model<Api>,
@@ -2511,6 +2533,44 @@ describe('MistralProvider.streamSimple: rebuild budget from the session context 
       await h.provider.dispose();
     }
   });
+
+  it('reports no size when Vibe reported none', async () => {
+    const onUsageContextSize = vi.fn();
+    const h = makeProvider(
+      { promptScript: async () => ({ stopReason: 'end_turn' }) },
+      {},
+      { onUsageContextSize }
+    );
+    try {
+      await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(onUsageContextSize).not.toHaveBeenCalled();
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('reports the early size under the API id of a prefixed model id', async () => {
+    const onUsageContextSize = vi.fn();
+    const h = makeProvider(
+      {
+        promptScript: async () => ({ stopReason: 'end_turn' }),
+        usageSizeBeforeSessionNew: 200_000,
+      },
+      {},
+      { onUsageContextSize }
+    );
+    try {
+      const prefixed = { ...MODEL, id: `${MODEL.provider}/${MODEL.id}` };
+      await collectStream(
+        h.provider.streamSimple(prefixed, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(onUsageContextSize.mock.calls).toEqual([[MODEL.id, 200_000]]);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
 });
 
 describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', () => {
@@ -2675,6 +2735,129 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
         totalTokens: 0,
       });
       expect(details(message)).toMatchObject({ vibeCompacted: true });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it.each([
+    ['the reported size covers', 300_000],
+    ['the measured total with the omitted tokens exceeds', 1_300_000],
+  ])('counts the omitted tokens of a cut history once when %s them', async (_relation, length) => {
+    const h = makeProvider(
+      { promptScript: compactsOnce() },
+      {},
+      { registryContextWindow: () => 15_000 }
+    );
+    try {
+      const messages = [user('x'.repeat(length))];
+      const { message } = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+      );
+      const text = h.prompts()[0].params.prompt[0].text as string;
+      const sent = text.slice(text.indexOf(HISTORY_PREAMBLE) + HISTORY_PREAMBLE.length + 2);
+      const omitted = Math.ceil((renderTranscript(messages).length - sent.length) / 4);
+      expect(message.usage.totalTokens).toBe(
+        Math.max(MEASURED.totalTokens + omitted, RAISED.totalTokens)
+      );
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it.each([Number.NaN, undefined as unknown as number])(
+    'reports the session size for a model window of %s',
+    async (contextWindow) => {
+      const h = makeProvider({ promptScript: compactsOnce() });
+      try {
+        const { message } = await collectStream(
+          h.provider.streamSimple({ ...MODEL, contextWindow }, contextOf([user('hi')]), {
+            sessionId: 'pi-1',
+          })
+        );
+        expect(message.usage).toEqual(RAISED);
+      } finally {
+        await h.provider.dispose();
+      }
+    }
+  );
+
+  /**
+   * A turn whose reading the provider has already handled when Vibe compacts,
+   * so only the seal of the ending message can raise it. `end` settles the prompt.
+   */
+  async function compactAfterReading(
+    end: () => Promise<acp.PromptResponse>,
+    prepare: (provider: MistralProvider) => void = () => {}
+  ) {
+    const readingHandled = Promise.withResolvers<void>();
+    const h = makeProvider({
+      promptScript: async (params, agent) => {
+        await sendReading(agent, params.sessionId);
+        await readingHandled.promise;
+        await sendCompaction(agent, params.sessionId);
+        return end();
+      },
+    });
+    prepare(h.provider);
+    const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' });
+    const start = (await stream[Symbol.asyncIterator]().next()).value as {
+      partial: AssistantMessage;
+    };
+    await waitFor(() => start.partial.usage.totalTokens > 0, 'the reading to be handled');
+    expect(start.partial.usage).toEqual(MEASURED);
+    readingHandled.resolve();
+    return { h, stream };
+  }
+
+  it('raises the message that dispose() ends after the compaction', async () => {
+    const { h, stream } = await compactAfterReading(() => new Promise(() => {}));
+    try {
+      await waitFor(() => h.anomalies.length > 0, 'the compaction warning');
+      await h.provider.dispose();
+      const message = await stream.result();
+      expect(message.stopReason).toBe('aborted');
+      expect(message.usage).toEqual(RAISED);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it.each([
+    ['fails', 'error'],
+    ['is cancelled', 'aborted'],
+  ] as const)(
+    'raises the message of a prompt that %s after the compaction',
+    async (outcome, stopReason) => {
+      const { h, stream } = await compactAfterReading(async () => {
+        if (outcome === 'fails') throw new Error('synthetic prompt failure');
+        return { stopReason: 'cancelled' };
+      });
+      try {
+        const message = await stream.result();
+        expect(message.stopReason).toBe(stopReason);
+        expect(message.usage).toEqual(RAISED);
+      } finally {
+        await h.provider.dispose();
+      }
+    }
+  );
+
+  it('raises the message the consume loop ends in its last-resort catch', async () => {
+    const { h, stream } = await compactAfterReading(
+      async () => ({ stopReason: 'end_turn' }),
+      (provider) => {
+        // no public path throws out of finishTurn (pin pattern, cast)
+        const internals = provider as unknown as { finishTurn: () => boolean };
+        internals.finishTurn = () => {
+          throw new Error('boom');
+        };
+      }
+    );
+    try {
+      const message = await stream.result();
+      expect(message.stopReason).toBe('error');
+      expect(message.usage).toEqual(RAISED);
     } finally {
       await h.provider.dispose();
     }
@@ -5699,6 +5882,35 @@ describe('MistralProvider.streamSimple: per-session MCP scope (ADR-0018)', () =>
       expect.soft(h.fake.agents[0].recorded.map((r) => r.method)).toContain('session/close');
       expect.soft(internals.scopes.size).toBe(0);
       expect.soft(atError.acpSessionId).toBeNull();
+      await expectPortRefused(urlOfSessionNew(recordedSessionNews(h)[0]));
+    }
+  );
+
+  it.each(['onUsageContextSize', 'registryContextWindow'] as const)(
+    'a rebuild whose %s throws closes the ACP session and its scope and detaches the state',
+    async (callback) => {
+      const h = makeProvider(
+        { promptScript: textTurnScript, usageSizeBeforeSessionNew: 200_000 },
+        {},
+        {
+          [callback]: () => {
+            throw new Error('synthetic sizing failure');
+          },
+        }
+      );
+      onTestFinished(() => h.provider.dispose());
+      const internals = h.provider as unknown as {
+        scopes: Map<string, BridgeScope>;
+        sessions: { get(key: string, modelAlias: string): { acpSessionId: string | null } };
+      };
+      const turn = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('a')]), { sessionId: 'pi-1' })
+      );
+      expect(turn.message.stopReason).toBe('error');
+      expect(h.prompts()).toHaveLength(0);
+      expect.soft(h.fake.agents[0].recorded.map((r) => r.method)).toContain('session/close');
+      expect.soft(internals.scopes.size).toBe(0);
+      expect.soft(internals.sessions.get('pi-1', 'devstral-small').acpSessionId).toBeNull();
       await expectPortRefused(urlOfSessionNew(recordedSessionNews(h)[0]));
     }
   );

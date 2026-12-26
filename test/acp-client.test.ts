@@ -2253,6 +2253,48 @@ describe('context size of a session (ADR-0035)', () => {
     }
   });
 
+  it('keeps an early size when a later early update carries none', async () => {
+    const h: ReturnType<typeof makePool> = makePool({
+      onSessionNew: async () => {
+        const agent = h.agents[0].agentCtx!;
+        await sendUpdate(agent, 'sess-1', sized(200_000));
+        await sendUpdate(agent, 'sess-1', sized(0));
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      expect(session.contextSize).toBe(200_000);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it.each([
+    [31, 200_000],
+    [32, undefined],
+  ])(
+    'holds 32 early sizes: after %i later unknown ids the own size is %s',
+    async (strangers, contextSize) => {
+      const h: ReturnType<typeof makePool> = makePool({
+        onSessionNew: async () => {
+          const agent = h.agents[0].agentCtx!;
+          await sendUpdate(agent, 'sess-1', sized(200_000));
+          for (let i = 0; i < strangers; i++) {
+            await sendUpdate(agent, `stranger-${i}`, sized(100_000));
+          }
+        },
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        expect(session.contextSize).toBe(contextSize);
+      } finally {
+        await h.pool.dispose();
+      }
+    }
+  );
+
   it('keeps the sizes of unregistered session ids bounded, dropping the oldest', async () => {
     const h: ReturnType<typeof makePool> = makePool({
       // the own session's size arrives first, then those of many unknown ids
@@ -2301,6 +2343,22 @@ describe('compaction of a session (ADR-0035)', () => {
       expect(events.map((e) => e.type)).not.toContain('tool_call');
       expect(h.anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
         ['warning', 'vibe-compaction'],
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  it('records a warning for every compaction of the session', async () => {
+    const h = makePool({ promptScript: compactionScript });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      await collect(session.prompt('go on'));
+      expect(h.anomalyEvents.map((e) => e.category)).toEqual([
+        'vibe-compaction',
+        'vibe-compaction',
       ]);
     } finally {
       await h.pool.dispose();
