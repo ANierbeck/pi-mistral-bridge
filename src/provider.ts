@@ -954,21 +954,10 @@ export class MistralProvider {
     state.divergenceHint = null;
     // Render the transcript before this turn's pool.get and bridge.openScope(),
     // so a rendering failure needs no cleanup for this turn's process or scope.
-    // The tool guide and prompt text are built later, inside the prompt try block,
-    // once the session's MCP server name is known (ADR-0019/0023, refs #102).
+    // It is cut to the budget after session/new, which tells the session's
+    // context size (ADR-0035). The tool guide and prompt text are built there
+    // too, once the session's MCP server name is known (ADR-0019/0023, refs #102).
     const fullTranscript = renderTranscript(context.messages);
-    const modelWindow = isPositiveNumber(model.contextWindow)
-      ? model.contextWindow
-      : FALLBACK_CONTEXT_WINDOW;
-    const registryWindow = this.options.registryContextWindow?.(this.modelApiIdFor(model));
-    const maxChars = transcriptBudgetChars(
-      Math.min(modelWindow, registryWindow ?? modelWindow, VIBE_LARGEST_REPORTED_CONTEXT_SIZE)
-    );
-    const transcript =
-      fullTranscript.length <= maxChars
-        ? fullTranscript
-        : renderTranscript(context.messages, { maxChars });
-    state.omittedTokens = Math.ceil(Math.max(0, fullTranscript.length - transcript.length) / 4);
     const proc = await pool.get(modelAlias, thinking);
     // one scope per ACP session (ADR-0018): its own listener, token, tool list
     // and batch handler; the session/new entry below points Vibe at it under
@@ -1001,6 +990,16 @@ export class MistralProvider {
     let prompt: AcpPrompt;
     let info: RequestInfo;
     try {
+      const sessionSize = session.contextSize;
+      if (sessionSize !== undefined) {
+        this.options.onUsageContextSize?.(this.modelApiIdFor(model), sessionSize);
+      }
+      const maxChars = this.rebuildBudgetChars(model, sessionSize);
+      const transcript =
+        fullTranscript.length <= maxChars
+          ? fullTranscript
+          : renderTranscript(context.messages, { maxChars });
+      state.omittedTokens = Math.ceil(Math.max(0, fullTranscript.length - transcript.length) / 4);
       // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
       // model does not imitate the past-tool-call records as text (real-run
       // finding after an abort-triggered rebuild, ADR-0003; record shape and
@@ -1050,6 +1049,22 @@ export class MistralProvider {
       model,
       options,
       info
+    );
+  }
+
+  /**
+   * The rebuild transcript budget (ADR-0033). `window` is the context size the
+   * new session reported (ADR-0035), else the model's published window; either
+   * is limited by the registry window and the largest reported size.
+   */
+  private rebuildBudgetChars(model: Model<Api>, sessionSize: number | undefined): number {
+    const modelWindow = isPositiveNumber(model.contextWindow)
+      ? model.contextWindow
+      : FALLBACK_CONTEXT_WINDOW;
+    const window = sessionSize ?? modelWindow;
+    const registryWindow = this.options.registryContextWindow?.(this.modelApiIdFor(model));
+    return transcriptBudgetChars(
+      Math.min(window, registryWindow ?? window, VIBE_LARGEST_REPORTED_CONTEXT_SIZE)
     );
   }
 
@@ -1266,9 +1281,9 @@ export class MistralProvider {
       case 'usage': {
         // cost already forced to 0 (ADR-0003)
         turn.message.usage = withOmitted(event.usage, live.state.omittedTokens);
-        // `usage_update.size` is the active model's context window (ADR-0005
-        // capability source): feed it to the model catalog, cached per API id
-        // (T7, src/models.ts noteContextSize)
+        // `usage_update.size` is the active model's context window as Vibe
+        // applies it (ADR-0005 capability source): feed it to the model
+        // catalog, cached per API id (T7, src/models.ts noteContextSize)
         if (event.contextSize !== undefined) {
           this.options.onUsageContextSize?.(this.modelApiIdFor(model), event.contextSize);
         }

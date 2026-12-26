@@ -2437,6 +2437,82 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
   });
 });
 
+describe('MistralProvider.streamSimple: rebuild budget from the session context size (ADR-0035)', () => {
+  /** transcriptBudgetChars(200_000) */
+  const SIZE_200K_CHARS = 542_500;
+
+  /** The transcript of one rebuild over a single user message of `length` characters. */
+  async function sentAfterRebuild(
+    length: number,
+    contextWindow: number,
+    usageSizeBeforeSessionNew: number | undefined,
+    providerOverrides: Partial<MistralProviderOptions> = {}
+  ): Promise<{ sent: string; full: string }> {
+    const h = makeProvider(
+      { promptScript: textTurnScript, usageSizeBeforeSessionNew },
+      {},
+      providerOverrides
+    );
+    try {
+      const messages = [user('x'.repeat(length))];
+      await collectStream(
+        h.provider.streamSimple({ ...MODEL, contextWindow }, contextOf(messages), {
+          sessionId: 'pi-1',
+        })
+      );
+      const text = h.prompts()[0].params.prompt[0].text as string;
+      const start = text.indexOf(HISTORY_PREAMBLE) + HISTORY_PREAMBLE.length + 2;
+      return { sent: text.slice(start), full: renderTranscript(messages) };
+    } finally {
+      await h.provider.dispose();
+    }
+  }
+
+  it('cuts to the budget of the session size when the model window is larger', async () => {
+    const { sent } = await sentAfterRebuild(600_000, 400_000, 200_000);
+    expect(sent.length).toBeLessThanOrEqual(SIZE_200K_CHARS);
+    expect(sent.length).toBeGreaterThan(SIZE_200K_CHARS - 100);
+  });
+
+  it('cuts nothing when the session size covers a history above the model window budget', async () => {
+    const { sent, full } = await sentAfterRebuild(400_000, 128_000, 400_000);
+    expect(sent).toBe(full);
+  });
+
+  it('sizes by the model window when Vibe reported no size', async () => {
+    const { sent, full } = await sentAfterRebuild(400_000, 128_000, undefined);
+    expect(sent.length).toBeLessThan(full.length);
+  });
+
+  it('limits the session size by a smaller registry window', async () => {
+    const { sent } = await sentAfterRebuild(300_000, 400_000, 200_000, {
+      registryContextWindow: () => 15_000,
+    });
+    /** transcriptBudgetChars(15_000) */
+    expect(sent.length).toBeLessThanOrEqual(13_125);
+  });
+
+  it('limits the session size by the largest window of 400,000 tokens', async () => {
+    const { sent } = await sentAfterRebuild(1_300_000, 128_000, 1_048_576);
+    /** transcriptBudgetChars(400_000) */
+    expect(sent.length).toBeLessThanOrEqual(1_172_500);
+    expect(sent.length).toBeGreaterThan(1_172_500 - 100);
+  });
+
+  it('reports the early size through onUsageContextSize', async () => {
+    const onUsageContextSize = vi.fn();
+    const h = makeProvider({ usageSizeBeforeSessionNew: 200_000 }, {}, { onUsageContextSize });
+    try {
+      await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(onUsageContextSize.mock.calls).toEqual([[MODEL.id, 200_000]]);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+});
+
 describe('MistralProvider.streamSimple: error surfaces', () => {
   it('quota/429 errors carry the stable prefix (ADR-0002)', async () => {
     const h = makeProvider({

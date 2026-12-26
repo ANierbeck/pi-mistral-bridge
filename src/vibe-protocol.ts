@@ -433,8 +433,9 @@ export const USAGE_UPDATE_COST = 'cost';
  * `session_total_llm_tokens`, a session counter that climbs past the window on
  * its own: the context reading is `usage_update.used` (ACP: "tokens currently
  * in context") or, repeated in `_meta`, `lastTurnTotalTokens` (ADR-0026).
- * `usage_update.size` (same notification, no `_meta`) is the active model's
- * context window (ADR-0005 capability source).
+ * `usage_update.size` (same notification, no `_meta`) is Vibe's compaction
+ * threshold for the active model; the bridge takes it as that model's context
+ * window (ADR-0005 capability source) and sizes rebuilds by it (ADR-0035).
  */
 export const USAGE_UPDATE_META = Object.freeze({
   promptTokens: 'promptTokens',
