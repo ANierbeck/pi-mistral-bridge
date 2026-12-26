@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
-## Unreleased
+## 0.6.0 - 2026-12-26
 
 ### Added
 
@@ -32,7 +32,17 @@ Semantic Versioning.
   history fits it (ADR-0033).
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
-  history and compacts.
+  history and compacts. This does not cover a compaction by Vibe itself: when a
+  prompt is over Vibe's threshold, the reading drops below what Pi holds and Pi
+  does not compact (seen in one real run, see README "Limitations").
+- A `vibe-acp` process that dies on its own after startup (crash, external kill)
+  now leaves a `vibe-child-error` record with its exit code or signal in
+  `errors-<pid>.jsonl` and an error notification in Pi's UI. Before, it was
+  noted in the opt-in debug log only (ADR-0013). Two limits: if Pi shuts the
+  bridge down before the exit is reported, no record is written; and when a
+  signal (`SIGTERM`, `SIGHUP`) shuts Pi down and reaches `vibe-acp` too, the
+  record can be written although nothing failed (from reading code and a test
+  against the fake agent, not observed with the real process).
 
 ### Changed
 

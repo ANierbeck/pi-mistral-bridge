@@ -220,6 +220,15 @@ prefix for quota errors. See
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
+- **After a large rebuild the context reading can be off, and the rebuild can be
+  expensive.** A rebuild sends Pi's history again, up to a cap that follows the
+  model's context window (ADR-0033), so it can cost considerably more tokens than
+  up to 0.5.1. When the history does not fit the cap, `usage.totalTokens`
+  includes an estimate for the part that was cut (four characters per token).
+  That estimate covers the bridge's own cut only: when Vibe compacts a prompt
+  that is over its threshold itself, the reading drops below what Pi holds and
+  Pi does not compact. This happened in
+  [one real run on one model](docs/research/2026-12-26-large-rebuild-real-run.md).
 
 ## Diagnostics
 
@@ -239,7 +248,7 @@ reports. `details`:
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
 | `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost. `input` excludes the cached tokens; they are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
-| `omittedTokens` | The estimate a cut rebuild adds to `usage.totalTokens` (ADR-0033) |
+| `omittedTokens` | The estimate for what a rebuild cut, else `0` (ADR-0033). Added to `usage.totalTokens` only when that is non-zero; recorded here also when `totalTokens` is `0` (unknown) and nothing was added |
 
 `after-failure` also names the rebuild of Pi's retry after a failed turn (quota,
 authentication or protocol error), and `tool-run-ended` the one after Vibe ended
@@ -405,10 +414,20 @@ to anything under Vibe's own directory.
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
   models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
 - Pi **1.11.0** (2026-12-23): typecheck (source and test configs), unit suite,
-  coverage run and build. The bundle was not loaded in the Pi 1.11.0 CLI and no
-  live turn was run inside Pi 1.11.0.
+  coverage run and build. At that date the bundle had not been loaded in the Pi
+  1.11.0 CLI and no live turn had been run inside it; see the next entry.
+- `vibe-acp` **3.2.3** with Pi **1.11.0** (2026-12-26): a paid run of 2 prompts
+  on one model through the real Pi in RPC mode
+  ([release 0.6.0 run](docs/research/2026-12-26-release-0-6-0-integration-run.md))
+  passed on the 0.6.0 candidate `4187629`: a rebuild of a synthetic history of
+  about 300,000 characters (above the old cap) that arrived uncut, a delta turn,
+  and the `mistral-bridge.request` diagnostic with `billed` equal to the growth
+  of Vibe's counters. Not covered: a rebuild that has to cut, Pi tools and the
+  `tool-results` flow, AskVibe, thinking levels other than `off`, abort, model
+  switch, compaction, dead turns and Pi's TUI. The error record for an
+  unexpected `vibe-acp` exit was added after the run and is unit-tested only.
 - Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
-  used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+  of 2026-12-12 used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 

@@ -1351,7 +1351,10 @@ export class VibeAcpProcess {
       const conn = app.connect(stream);
       const proc = new VibeAcpProcess(options, child, conn, debugLog);
       procRef.current = proc;
-      child.on('exit', proc.handleChildExit);
+      child.on('exit', (code, signal) => {
+        // a failed start is reported by its rejection, an abort is the bridge's own kill
+        proc.handleChildExit(code, signal, started && !options.signal?.aborted);
+      });
       if (child.stderr) {
         if (debugLog) {
           child.stderr.on('data', (chunk: Buffer) =>
@@ -1543,14 +1546,26 @@ export class VibeAcpProcess {
     return { outcome: { outcome: 'selected', optionId: option.optionId } };
   }
 
-  private readonly handleChildExit = (code: number | null, signal: string | null): void => {
+  /**
+   * `report`: an exit of a process still marked alive was not caused by the
+   * bridge (every stop of its own marks it dead first) and leaves an error
+   * record, whether or not the prompt already failed with the closed pipe.
+   */
+  private handleChildExit(code: number | null, signal: string | null, report: boolean): void {
     // Record the real exit even when markDead() already ran (terminate() marks
     // the process unavailable before the child exits, killNow() marks it at
     // watchdog time): classifyError() must report the actual code/signal, not
     // the placeholder stored at that first call.
     this.exitInfo = { code, signal };
+    if (this.alive && report) {
+      this.onAnomaly({
+        severity: 'error',
+        category: 'vibe-child-error',
+        message: `vibe-acp exited unexpectedly (${describeExit(this.exitInfo)})`,
+      });
+    }
     this.markDead(code, signal, 'exit');
-  };
+  }
 
   /**
    * A child `error` event after startup (broken pipe while writing to a child

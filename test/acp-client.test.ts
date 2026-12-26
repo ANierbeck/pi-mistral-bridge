@@ -5,6 +5,7 @@
 // stdio through ndJsonStream — the same wire shape the real vibe-acp speaks.
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -51,7 +52,7 @@ import {
   VIBE_RATE_LIMIT_ERROR_CODE,
   buildAcpMcpServerEntry,
 } from '../src/vibe-protocol.ts';
-import type { ErrorEvent } from '../src/error-log.ts';
+import { errorLogFileName, type ErrorEvent } from '../src/error-log.ts';
 import {
   FakeVibeChild,
   makeFakeSpawn,
@@ -1727,6 +1728,120 @@ describe('child crash mid-prompt', () => {
   });
 });
 
+describe('unexpected child exit leaves an error record (ADR-0013, AGENTS.md §15)', () => {
+  const neverAnswers: PromptScript = () => new Promise(() => {});
+  /** The child ends without the bridge stopping it: pipes and `exit` in the given order. */
+  const diesOnItsOwn = async (
+    child: FakeVibeChild,
+    exit: { code: number | null; signal: string | null; eofFirst: boolean }
+  ): Promise<void> => {
+    if (exit.eofFirst) {
+      child.stdout.end();
+      await tick();
+    }
+    child.exitCode = exit.code;
+    child.signalCode = exit.signal;
+    child.emit('exit', exit.code, exit.signal);
+    child.stdout.end();
+  };
+
+  it.each([
+    {
+      order: 'exit before the connection closes',
+      exit: { code: null, signal: 'SIGKILL', eofFirst: false },
+      kind: 'crashed',
+      reported: 'code null, signal SIGKILL',
+    },
+    {
+      order: 'connection closes before exit',
+      exit: { code: null, signal: 'SIGKILL', eofFirst: true },
+      kind: 'protocol',
+      reported: 'code null, signal SIGKILL',
+    },
+    {
+      order: 'exit code instead of a signal',
+      exit: { code: 1, signal: null, eofFirst: false },
+      kind: 'crashed',
+      reported: 'code 1, signal none',
+    },
+  ])('writes one record when the child dies during a prompt: $order', async (testCase) => {
+    const fake = makeFakeSpawn({ promptScript: neverAnswers });
+    const logDir = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-unexpected-exit-'));
+    const proc = await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir,
+      spawnChild: fake.spawnChild,
+      logFileBase: 'unexpected-exit',
+    }); // no onAnomaly: the default sink writes errors-<pid>.jsonl into logDir
+    const session = await proc.newSession({ cwd: CWD });
+    const failure = expect(session.prompt('go').result()).rejects.toMatchObject({
+      kind: testCase.kind,
+    });
+    await diesOnItsOwn(fake.children[0], testCase.exit);
+    await failure;
+    await proc.terminate('test done');
+    const records = existsSync(join(logDir, errorLogFileName()))
+      ? readFileSync(join(logDir, errorLogFileName()), 'utf8').trim().split('\n')
+      : [];
+    expect(records.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        category: 'vibe-child-error',
+        message: `vibe-acp exited unexpectedly (${testCase.reported})`,
+      }),
+    ]);
+  });
+
+  it('writes none when the child dies during startup: the rejected start reports it', async () => {
+    const h = makePool({
+      onInitialize: () => {
+        h.children[0].crash(1);
+        return new Promise(() => {});
+      },
+    });
+    await expect(h.pool.get('devstral-small')).rejects.toMatchObject({ name: 'AcpClientError' });
+    expect(h.anomalyEvents).toEqual([]);
+    await h.pool.dispose();
+  });
+
+  it('writes none when the bridge itself stops the child', async () => {
+    const h = makePool({ abortWatchdogMs: 20, promptScript: neverAnswers });
+    // abort watchdog
+    const hung = await h.pool.get('devstral-small');
+    const session = await hung.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+    const failure = expect(session.prompt('go').result()).rejects.toMatchObject({
+      kind: 'aborted',
+    });
+    await session.cancel();
+    await failure;
+    // pool dispose
+    await h.pool.get('mistral-medium');
+    await h.pool.dispose();
+    // abort hook of a started process (model discovery timeout or dispose)
+    const abort = new AbortController();
+    const fake = makeFakeSpawn();
+    const anomalies: ErrorEvent[] = [];
+    await VibeAcpProcess.start({
+      vibeAcpPath: 'vibe-acp',
+      cwd: CWD,
+      abortWatchdogMs: 5_000,
+      debug: false,
+      logDir: h.logDir,
+      spawnChild: fake.spawnChild,
+      onAnomaly: (event) => anomalies.push(event),
+      logFileBase: 'abort-hook',
+      signal: abort.signal,
+    });
+    abort.abort();
+    await vi.waitFor(() => expect(fake.children[0].signalCode).toBe('SIGKILL'));
+    expect([...h.children, ...fake.children]).toHaveLength(3);
+    expect([...h.anomalyEvents, ...anomalies]).toEqual([]);
+  });
+});
+
 describe('error classification', () => {
   it('maps quota/429 errors to the stable prefix and auth errors to the setup hint', () => {
     const quota = classifyAcpError(new Error('HTTP 429: quota exceeded for this key'));
@@ -2504,6 +2619,60 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
       await collect(session.prompt('again'));
       // growth 80->200 (120/30/10) plus the post-reset snapshot taken as-is (30/5/0)
       expect(session.takeBilled()).toEqual({ input: 140, output: 35, cacheRead: 10 });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  // one counter drops while the other three grow: each comparison in the reset detection counts
+  it.each([
+    { counter: 'input', after: { promptTokens: 900 } },
+    { counter: 'output', after: { completionTokens: 90 } },
+    { counter: 'cacheRead', after: { cachedTokens: 390 } },
+    { counter: 'totalTokens', after: { totalTokens: 1_050 } },
+  ])('treats a drop of $counter alone as a reset of all counters', async ({ after }) => {
+    const snapshot = (counters: Record<string, number>): acp.SessionUpdate => ({
+      sessionUpdate: 'usage_update',
+      used: 5_000, // above every counter: the reading never caps a step
+      size: 400_000,
+      _meta: { ...counters, steps: 1 },
+    });
+    const base = {
+      promptTokens: 1_000,
+      completionTokens: 100,
+      cachedTokens: 400,
+      totalTokens: 1_100,
+    };
+    const next = {
+      promptTokens: 1_200,
+      completionTokens: 130,
+      cachedTokens: 450,
+      totalTokens: 1_330,
+      ...after,
+    };
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, snapshot(base));
+        await sendUpdate(agent, params.sessionId, snapshot(next));
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      // the second snapshot counts from zero, not as growth over the first
+      const step = {
+        input: next.promptTokens - next.cachedTokens,
+        output: next.completionTokens,
+        cacheRead: next.cachedTokens,
+      };
+      expect(result.usage).toMatchObject(step);
+      expect(session.takeBilled()).toEqual({
+        input: 600 + step.input,
+        output: 100 + step.output,
+        cacheRead: 400 + step.cacheRead,
+      });
     } finally {
       await h.pool.dispose();
     }
