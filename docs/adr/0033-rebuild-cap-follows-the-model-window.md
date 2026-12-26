@@ -36,8 +36,8 @@ threshold. Measured in
 `max(window * 0.9 - 25,000, window * 0.25) * 3.5` characters. `window` is the
 `contextWindow` of the model the turn runs on, normally the value Vibe reports
 in `usage_update.size` (ADR-0005), limited by the window Pi's builtin registry
-lists for the same API id when it knows the id. A missing or non-positive
-`contextWindow` counts as 128,000. The models Pi sees keep their value. The 10%
+lists for the same API id when it knows the id. A `contextWindow` that is not a
+positive finite number counts as 128,000. The models Pi sees keep their value. The 10%
 is margin, 25,000 tokens cover system prompt and tools, and 3.5 is the lowest
 measured ratio of characters per token.
 
@@ -69,5 +69,6 @@ amends ADR-0026 after a shortened rebuild. Everything else in both stands.
 - A model with an unknown window uses the fallback of 128,000 tokens.
 - An id Pi's registry does not know keeps the reported value, which can exceed
   the real window.
+- A registry window that is outdated and too small cuts history that would fit.
 - To verify against the real `vibe-acp`: it accepts a prompt of about one
   million characters.

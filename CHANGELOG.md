@@ -10,7 +10,8 @@ Semantic Versioning.
 
 - A rebuild no longer cuts Pi's history to a fixed 200,000 characters, or every
   tool result to 2,000 characters. The cap follows the model's context window,
-  and nothing is shortened while the history fits it (ADR-0033).
+  limited by the window Pi's builtin registry lists for the same model id, and
+  nothing is shortened while the history fits it (ADR-0033).
 - What a rebuild does cut is counted in the context reading (`totalTokens`,
   estimated at four characters per token), so Pi still sees the size of its own
   history and compacts.
