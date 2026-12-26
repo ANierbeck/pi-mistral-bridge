@@ -238,6 +238,48 @@ describe('renderTranscript: shortened only when it does not fit (ADR-0033)', () 
     );
     expect(rendered.endsWith('[user]\nnewest request')).toBe(true);
   });
+
+  const marker = `${HEAD_TRUNCATED_MARKER}\n\n`;
+  const newestText = 'n'.repeat(200);
+  const newestPart = `[user]\n${newestText}`;
+  const conversation: Message[] = [
+    user('f'.repeat(900)),
+    assistant([{ type: 'text', text: 'm'.repeat(500) }]),
+    user(newestText),
+  ];
+  const firstPart = `[user]\n${'f'.repeat(900)}\n\n`;
+
+  it('keeps the newest message whole when the first message nearly fills maxChars', () => {
+    const maxChars = firstPart.length + 20;
+    const rendered = renderTranscript(conversation, { maxChars });
+    expect(rendered.length).toBeLessThanOrEqual(maxChars);
+    expect(rendered.startsWith(marker)).toBe(true);
+    expect(rendered.endsWith(newestPart)).toBe(true);
+  });
+
+  it('keeps the first message only while it, the marker and the newest message all fit', () => {
+    const exact = firstPart.length + marker.length + newestPart.length;
+    expect(renderTranscript(conversation, { maxChars: exact })).toBe(
+      `${firstPart}${marker}${newestPart}`
+    );
+    const oneShort = renderTranscript(conversation, { maxChars: exact - 1 });
+    expect(oneShort.length).toBeLessThanOrEqual(exact - 1);
+    expect(oneShort.startsWith(marker)).toBe(true);
+    expect(oneShort.endsWith(newestPart)).toBe(true);
+  });
+
+  it('keeps a tool result whole when shortening would not make it shorter', () => {
+    const slightlyOver = 'c'.repeat(DEFAULT_MAX_TOOL_RESULT_CHARS + 5);
+    const results: Message[] = [
+      toolResult('c1', 'read', [{ type: 'text', text: slightlyOver }]),
+      toolResult('c2', 'read', [{ type: 'text', text: newer }]),
+    ];
+    const maxChars = renderTranscript(results).length - 1;
+    const rendered = renderTranscript(results, { maxChars });
+    expect(rendered.length).toBeLessThanOrEqual(maxChars);
+    expect(rendered).toContain(`${slightlyOver}\n--- end past tool result ---`);
+    expect(rendered).not.toContain(HEAD_TRUNCATED_MARKER);
+  });
 });
 
 describe('renderDelta (the next prompt when only new user messages were appended)', () => {

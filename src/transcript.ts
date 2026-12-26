@@ -12,9 +12,9 @@
  *   here (the provider prepends it and {@link HISTORY_PREAMBLE} separately);
  *   user/assistant text is kept in full; tool calls and tool results
  *   render as delimited past-tool records (`--- past tool call … ---` /
- *   `--- past tool result … ---`, results truncated with a marker) — a
- *   record shape that must not be imitated as text (ADR-0010); images as
- *   `[image]`.
+ *   `--- past tool result … ---`, results cut with a marker only when the
+ *   transcript does not fit, ADR-0033) — a record shape that must not be
+ *   imitated as text (ADR-0010); images as `[image]`.
  * - {@link renderDelta} renders only the newly appended message(s) as the
  *   next prompt of a DELTA turn (text and image blocks, ADR-0003).
  * - {@link digestMessages} is a stable sha256 over a canonical serialization
@@ -295,17 +295,22 @@ export function renderTranscript(
   const shortenedChars = limitOrDefault(options.maxToolResultChars, DEFAULT_MAX_TOOL_RESULT_CHARS);
   for (const { index, message } of toolResults) {
     if (length <= maxChars) break;
+    const full = parts[index] ?? '';
     const shortened = renderToolResult(message, shortenedChars);
-    length += shortened.length - (parts[index]?.length ?? 0);
+    // just above the cap the marker is longer than what the cut removes
+    if (shortened.length >= full.length) continue;
+    length += shortened.length - full.length;
     parts[index] = shortened;
   }
   const text = parts.join('\n\n');
   if (text.length <= maxChars) return text;
   // the first message (usually the task itself) stays in front of the cut,
-  // unless it leaves no room for anything behind it
-  const first = parts[0] ?? '';
-  const anchor = `${first}\n\n`;
-  if (anchor.length >= maxChars) return keepTail(text, maxChars);
+  // but never at the cost of the newest one, which the model has to answer
+  const anchor = `${parts[0] ?? ''}\n\n`;
+  const newest = parts.at(-1) ?? '';
+  if (anchor.length + `${HEAD_TRUNCATED_MARKER}\n\n`.length + newest.length > maxChars) {
+    return keepTail(text, maxChars);
+  }
   return anchor + keepTail(text.slice(anchor.length), maxChars - anchor.length);
 }
 

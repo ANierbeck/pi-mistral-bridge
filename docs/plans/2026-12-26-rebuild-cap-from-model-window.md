@@ -65,7 +65,8 @@ means no limit). Render all parts in full. While the joined length exceeds
 `maxToolResultChars`. If it still exceeds, move today's head cut into
 `keepTail(text, maxChars)` unchanged and return
 `first + '\n\n' + keepTail(rest, maxChars - first.length - 2)`, or
-`keepTail(all, maxChars)` when `first.length + 2 >= maxChars`.
+`keepTail(all, maxChars)` when `first + '\n\n'`, the marker and the whole newest
+part do not fit `maxChars` together.
 
 **Step 4:** gates. **Step 5:** commit
 `fix: shorten a rebuild transcript only when it does not fit`.

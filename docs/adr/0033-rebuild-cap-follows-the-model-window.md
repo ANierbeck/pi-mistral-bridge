@@ -44,7 +44,8 @@ token.
 1. tool results are cut to 2,000 characters, oldest first, until it fits;
 2. if it still does not fit, the first message (after a compaction, the
    summary) stays and the oldest text after it is dropped, with a marker. If
-   the first message alone exceeds the cap, the transcript is cut from the head.
+   the first message, the marker and the whole newest message do not fit the
+   cap together, the transcript is cut from the head.
 
 **Reading.** If anything was cut, the bridge adds
 `ceil((full length - sent length) / 4)` tokens (the ratio of Pi's
