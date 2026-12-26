@@ -750,7 +750,6 @@ export class MistralProvider {
 
     const signal = options?.signal;
     if (signal?.aborted) {
-      markDirty(state, 'abort');
       this.endAborted(stream, state, newAssistantMessage(model), 'aborted before the turn started');
       return;
     }
