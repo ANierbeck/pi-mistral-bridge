@@ -3,7 +3,7 @@
 ## Status
 
 Done (approved 2026-11-24; steps 1-7 implemented in 0.1.0; follow-up work
-through 0.5.0). ADRs 0001–0007 accepted by the owner (2026-11-24).
+through 0.6.0). ADRs 0001–0007 accepted by the owner (2026-11-24).
 Spike done: `docs/research/2026-11-24-vibe-acp-surface.md`; open decisions 1–5
 answered, ADR-0006/0007 record the two design changes the evidence forced
 (permission bridge + 60 s effect budget; one process per model, env config).
@@ -24,12 +24,13 @@ A Pi extension that drives the user's installed `vibe-acp` over ACP
 
 - **Provider mode** (ADR-0002): Mistral models in Pi's model picker; Pi owns
   the loop; Pi's tools are served to Vibe through a loopback MCP server;
-  Vibe's own tools are disabled; tool calls are parked and resumed across
-  `streamSimple` calls. History via delta prompts with rebuild fallback
-  (ADR-0003).
-- **AskVibe** (ADR-0004): a Pi tool delegating a task to Vibe as a full
-  agent with its own tools; permissions bridged to Pi's UI, rejected when
-  headless.
+  Vibe's own tools are disabled except the read-only `read_file` builtin
+  (ADR-0011); tool calls are parked and resumed across `streamSimple` calls.
+  History via delta prompts with rebuild fallback (ADR-0003).
+- **AskVibe** (ADR-0004): the `ask_vibe` tool delegating a task to Vibe as a
+  full agent with its own tools; permissions bridged to Pi's UI, rejected when
+  headless. On vibe-acp >= 3.0 `plan` mode no longer exists and falls back to
+  `ask` (likewise `edit` → `accept-edits` → `ask`).
 
 Models and auth come from Vibe (ADR-0005).
 
@@ -37,7 +38,7 @@ Models and auth come from Vibe (ADR-0005).
 
 ```
  pi (agent loop, tools, UI)
-   │  registerProvider("mistral-bridge", streamSimple) · registerTool("AskVibe")
+   │  registerProvider("mistral-bridge", streamSimple) · registerTool("ask_vibe")
    ▼
  ┌──────────────────── pi-mistral-bridge ─────────────────────┐
  │ src/index.ts         extension entry, lifecycle, config    │
@@ -50,9 +51,16 @@ Models and auth come from Vibe (ADR-0005).
  │ src/session-map.ts   Pi session ↔ ACP session, digests,    │
  │                      delta/rebuild decision                │
  │ src/transcript.ts    compact rebuild transcript (pure)     │
+ │ src/tool-guide.ts    Pi tool paths for the rebuild prompt  │
  │ src/models.ts        model list from Vibe config options   │
- │ src/ask-vibe.ts      AskVibe tool, permission bridge       │
+ │ src/ask-vibe.ts      ask_vibe tool, permission bridge      │
  │ src/config.ts        mistral-bridge.json (global/project)  │
+ │ src/pi-paths.ts      Pi agent dir resolution (ADR-0029)    │
+ │ src/error-log.ts     content-free error records            │
+ │ src/commands.ts      /mistral-bridge.doctor/.models        │
+ │ src/command-output.ts  headless stdout writer              │
+ │ src/diagnostic-text.ts  sanitised diagnostic text          │
+ │ src/request-diagnostics.ts  per-message request diagnostic │
  └────────────────────────────────────────────────────────────┘
    │ ACP: initialize → session/new{mcpServers:[bridge]} → session/prompt
    ▼
@@ -61,10 +69,11 @@ Models and auth come from Vibe (ADR-0005).
 
 ### Lifecycle
 
-One `vibe-acp` child per Pi process, started lazily, serving many ACP
-sessions. On crash: restart, mark all sessions dirty (next turn rebuilds).
+One `vibe-acp` child per model alias (provider mode), started lazily and
+reaped after `processIdleTimeoutMs`, plus a separate AskVibe pool with its own
+idle reaping. On crash: restart, mark all sessions dirty (next turn rebuilds).
 On Pi `session_shutdown`: `close_session`; on extension unload: terminate
-the child. No orphaned processes (AGENTS.md §15).
+the children. No orphaned processes (AGENTS.md §15).
 
 ### Turn flow (`streamSimple`)
 
@@ -72,28 +81,32 @@ the child. No orphaned processes (AGENTS.md §15).
    open `session/prompt`.
 2. History prefix matches the recorded digest → send only the new user
    message (text + image blocks).
-3. Otherwise → rebuild: fresh ACP session, Pi system prompt + compact
-   transcript + current message.
+3. Otherwise → rebuild: fresh ACP session, Pi system prompt + tool guide +
+   HISTORY_PREAMBLE + window-sized transcript + current message (ADR-0003,
+   ADR-0023, ADR-0033).
 
 Streaming map: `agent_message_chunk` → `text_delta`, `agent_thought_chunk`
 → `thinking_delta`, MCP call on `pi__<tool>` → `toolCall` and
-`stopReason: "toolUse"`. Usage from Vibe, cost 0. Abort →
-`session/cancel`. Quota/429 → `Mistral Vibe quota exceeded…`. Steering while
-calls are parked → abort open prompt, mark dirty.
+`stopReason: "toolUse"`. `usage.totalTokens` is the context reading
+(ADR-0026/0035), cost 0. Abort → `session/cancel`. Quota/429 →
+`Mistral Vibe quota exceeded…`. Steering while calls are parked → abort open
+prompt, mark dirty.
 
 ### Configuration
 
-`~/.pi/agent/mistral-bridge.json`, optional project override
-`.pi/mistral-bridge.json`:
+`~/.pi/agent/mistral-bridge.json` (or wherever `PI_CODING_AGENT_DIR` moves
+Pi's agent dir, ADR-0029), optional project override `.pi/mistral-bridge.json`
+read from Pi's session cwd (no upward search). The full key set is the
+`BridgeConfig` of `src/config.ts`; the original keys:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `vibeAcpPath` | `vibe-acp` (PATH) | executable to spawn |
 | `providerName` | `mistral-bridge` | Pi provider id |
-| `askVibe.enabled` | `true` | register the AskVibe tool |
-| `askVibe.defaultMode` | `ask` | `ask` / `plan` / `edit` |
-| `askVibe.autoApprove` | `false` | approve Vibe permissions without UI |
-| `debug` | `false` | JSON-RPC log under `~/.pi/agent/logs/mistral-bridge/` (files `0600`, new directories `0700`) |
+| `askVibe.enabled` | `true` | register the `ask_vibe` tool |
+| `askVibe.defaultMode` | `ask` | `ask` / `plan` / `edit`; project file may only tighten (ADR-0022) |
+| `askVibe.autoApprove` | `false` | headless-only: answer permissions `allow_once` |
+| `debug` | `false` | JSON-RPC log under the agent dir's `logs/mistral-bridge/` |
 
 Update (2026-12-06, extended 2026-12-07): the project file cannot set
 security-sensitive keys (`vibeAcpPath`, `providerAllowedReadPaths`,
@@ -140,10 +153,9 @@ session files; any direct Mistral API access.
 3. Model list comes from the ACP `model` config option; aliases volatile, API id in `description` is the stable key → ADR-0007.
 4. Tool calls in one step arrive in parallel within ~15 ms → batch with a ~100 ms quiet window.
 5. System prompt is only extendable (prompt text), Vibe's own stays → as designed in ADR-0003.
-6. **Owner:** repository name/visibility on GitHub and whether to publish to npm (later, AGENTS.md §1).
+6. **Owner (resolved):** repository name/visibility on GitHub and npm publishing — resolved; the public repository and PR flow (§8) exist and npm publishing is active (`@anierbeck/pi-mistral-bridge` latest 0.6.0).
 
 New from the spike: hard 60 s per-turn effect budget (ADR-0006), cancel during pending approval hangs (bridge must always answer), duplicate execution on retry must be tolerated.
-   npm (later, AGENTS.md §1).
 
 ## Verified against
 

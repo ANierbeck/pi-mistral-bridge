@@ -8,10 +8,11 @@
  * test/vibe-protocol.test.ts pin the literal strings, so a rename in a future
  * Vibe version fails loudly here instead of silently at runtime.
  *
- * Verified against `vibe-acp` 3.1.4; evidence:
+ * The base surface was verified against `vibe-acp` 3.1.4; evidence:
  * docs/research/2026-11-24-vibe-acp-surface.md, sections "Vibe 3.1.4 re-check"
  * and "Vibe 3.1.4 paid run" (source line refs below are that file's 3.1.4
- * site-packages citations).
+ * site-packages citations). Entries added later name the newer version they
+ * were verified against in place (e.g. vibe-acp 3.2.0).
  */
 import { createRequire } from 'node:module';
 import type {
@@ -23,7 +24,8 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { AskVibeMode } from './config.ts';
 
-/** The `vibe-acp` version every entry in this module was verified against. */
+/** The `vibe-acp` version the base surface of this module was verified against;
+ * entries added later name their own version in place. */
 export const VIBE_VERSION_VERIFIED = '3.1.4';
 /** Where the observations behind this module live. */
 export const VIBE_EVIDENCE_FILE = 'docs/research/2026-11-24-vibe-acp-surface.md';
@@ -492,7 +494,7 @@ export const MODEL_CONFIG_OPTION_ID = 'model';
  * `_meta` key on each `model` select option: the thinking levels that model
  * offers, in display order (vibe-acp 3.2.0, `vibe/acp/utils.py`
  * `build_model_config`). Vibe's standard levels are `off`, `low`, `medium`,
- * `high`, `xhigh` and `max` (`vibe/config_values.py`). ADR-0015.
+ * `high`, `xhigh` and `max` (`vibe/config_values.py`). ADR-0024.
  */
 export const MODEL_OPTION_META_THINKING_LEVELS = 'thinking_levels';
 
@@ -500,7 +502,7 @@ export const MODEL_OPTION_META_THINKING_LEVELS = 'thinking_levels';
  * Name of Vibe's built-in Mistral provider (`DEFAULT_PROVIDERS` in
  * `vibe/core/config/vibe_schema.py`). A `VIBE_MODELS` entry must name a
  * provider to validate; the catalog models Vibe offers through ACP belong to
- * this one (ADR-0015).
+ * this one (ADR-0024).
  */
 export const VIBE_DEFAULT_PROVIDER = 'mistral';
 

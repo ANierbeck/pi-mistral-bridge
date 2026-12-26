@@ -85,8 +85,8 @@ changing behaviour.
   fix must be observed **RED against the unfixed implementation** before the
   implementation lands, and the report names the red evidence. A test that
   has never failed is untested itself.
-- Before every commit: `npx tsc --noEmit` clean, `npm run lint` clean,
-  `npm run format:check` clean, `npx vitest run` green.
+- Before every commit: `npm run typecheck` clean (includes tests),
+  `npm run lint` clean, `npm run format:check` clean, `npx vitest run` green.
 - **Coverage thresholds in `vitest.config.ts` are floors.** They are set from
   the first green measurement (rounded down) and **never lowered** to unblock
   a run — add tests instead. Raising them is welcome.
@@ -180,7 +180,7 @@ changing behaviour.
   (its model config option) — see ADR-0005.
 - Capability metadata Pi needs (context window, reasoning, image input) is
   taken from what Vibe reports; where Vibe reports nothing, the bridge may
-  enrich from Pi's own registry (`getModels("mistral")`) by matching id, and
+  enrich from Pi's own registry (`getBuiltinModels("mistral")`) by matching id, and
   otherwise uses a conservative documented default. Enrichment never admits a
   model Vibe did not report.
 - Tests may use model literals freely.
@@ -302,8 +302,9 @@ The bridge must stay on exactly that path:
   self builtins are outside it (ADR-0011 Consequences). A Vibe permission request in provider mode is
   **answered immediately, never left pending** (a pending request makes
   `session/cancel` hang on Vibe 3.1.4): `allow_once` if the toolCallId maps
-  to one of the bridge's own MCP tools, otherwise `reject_once` **and log**
-  the anomaly. `auto-approve` is never used in provider mode
+  to one of the bridge's own MCP tools or to an allowed `read_file` call
+  (ADR-0011/0014), otherwise `reject_once` **and log** the anomaly.
+  `auto-approve` is never used in provider mode
   (`VIBE_ENABLE_AUTO_APPROVE=false`).
 - Long Pi tools in provider mode: Vibe enforces a hard 60 s per-turn effect
   budget, so the bridge pre-emptively times Pi tools out at ~55 s and returns

@@ -30,7 +30,8 @@
   `stepUsage`:789-812, usage_update handler:889-896 — `contextUsed` is
   captured but unused for `totalTokens`), `refs/remotes/pr/28` (ADR-0014,
   `docs/research/2026-12-02-usage-update-context-reading.md` — research done
-  on vibe-acp 3.2.0; `used` was also observed on installed 3.1.4 in
+  on vibe-acp 3.2.0; that research file exists only on PR #28's ref, not on
+  `main`; `used` was also observed on installed 3.1.4 in
   `docs/research/2026-12-07-provider-compaction-loop-and-read-rejections.md`).
 
 ## Tasks

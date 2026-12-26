@@ -270,13 +270,6 @@ function resolveAllowedReadPath(entry: unknown, path: string, key: string, home:
   );
 }
 
-/**
- * ADR-0014 fixed deny list resolved from `home`: never allowed for
- * provider-mode reads, even when `providerAllowedReadPaths` also lists them.
- * ADR-0015 adds Pi's `models.json` and the inherited `VIBE_HOME` (the user's
- * relocated Vibe installation, passed to the child unchanged) when it is set
- * and absolute or `~`-relative; `~/.vibe` stays denied either way.
- */
 /** Entries of Pi's agent dir that provider-mode reads never reach (ADR-0014, ADR-0015). */
 const PI_AGENT_DIR_DENIED_ENTRIES = [
   'logs',
@@ -287,6 +280,13 @@ const PI_AGENT_DIR_DENIED_ENTRIES = [
   'models.json',
 ] as const;
 
+/**
+ * ADR-0014 fixed deny list resolved from `home`: never allowed for
+ * provider-mode reads, even when `providerAllowedReadPaths` also lists them.
+ * ADR-0015 adds Pi's `models.json` and the inherited `VIBE_HOME` (the user's
+ * relocated Vibe installation, passed to the child unchanged) when it is set
+ * and absolute or `~`-relative; `~/.vibe` stays denied either way.
+ */
 export function providerDeniedReadPaths(
   home: string,
   env: Readonly<Record<string, string | undefined>>

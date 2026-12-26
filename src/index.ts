@@ -16,11 +16,12 @@
  * - wires `session_start` / `session_shutdown` to the provider's per-Pi-session
  *   resources so no `vibe-acp` child or bridge socket is orphaned (AGENTS.md
  *   §15);
- * - refuses a `providerName` that collides with any provider Pi already
- *   registers (the builtin catalog is resolved at runtime from pi-ai's public
+ * - refuses a `providerName` that collides with Pi's builtin providers or
+ *   `mistral` (the builtin catalog is resolved at runtime from pi-ai's public
  *   `@earendil-works/pi-ai/providers/all` — see {@link reservedProviderNames})
  *   and registers nothing in that case, because `registerProvider` REPLACES a
- *   provider's model list and would shadow it (AGENTS.md §6).
+ *   provider's model list and would shadow it (AGENTS.md §6). A name already
+ *   used by `models.json` or another extension is not detected.
  *
  * When `config.askVibe.enabled` (default true), {@link wireExtension} also
  * registers the AskVibe tool (src/ask-vibe.ts, ADR-0004) — Pi's extension API
@@ -454,8 +455,8 @@ function registerProviderWithStartup(
 /**
  * Wires the bridge provider into Pi (see {@link registerProviderWithStartup})
  * and returns the provider — tests use it to drive `streamSimple` and to
- * dispose. Callers that need the startup wait use {@link wireExtension} /
- * {@link bridgeExtension} instead.
+ * dispose. The factory returns at once (ADR-0032); there is no startup wait
+ * to await — the model list reaches Pi through `refreshModels`.
  */
 export function registerMistralProvider(
   pi: ExtensionAPI,
@@ -481,8 +482,8 @@ export interface WiredExtension {
  * Wires the whole bridge into Pi: the provider mode
  * ({@link registerProviderWithStartup}) and — when `config.askVibe.enabled` —
  * the AskVibe tool ({@link registerAskVibeTool}, ADR-0004). Returns both
- * runtimes plus the startup wait so callers/tests can dispose them and await
- * the first discovery.
+ * runtimes so callers/tests can dispose them; the factory returns at once
+ * (ADR-0032), there is no startup wait to await.
  */
 export function wireExtension(
   pi: ExtensionAPI,

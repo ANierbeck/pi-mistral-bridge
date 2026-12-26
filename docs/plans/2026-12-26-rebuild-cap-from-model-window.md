@@ -2,8 +2,9 @@
 
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
-**Status:** done (2026-12-26). Tasks 1 to 3 are done, ADR-0033 is accepted and
-the branch is merged with PR #116 (`1c1f2cf`). Not released yet.
+**Status:** done (2026-12-26). Tasks 1 to 3 are done, ADR-0033 is accepted,
+the branch is merged with PR #116 (`1c1f2cf`) and the change is released in
+0.6.0.
 
 **Problem:** a rebuild cuts Pi's history to fixed caps, so information is lost,
 Vibe reports a context far below Pi's and Pi does not compact. See
