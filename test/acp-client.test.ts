@@ -2509,6 +2509,60 @@ describe('usage: per-step values from cumulative usage_update counters', () => {
     }
   });
 
+  // one counter drops while the other three grow: each comparison in the reset detection counts
+  it.each([
+    { counter: 'input', after: { promptTokens: 900 } },
+    { counter: 'output', after: { completionTokens: 90 } },
+    { counter: 'cacheRead', after: { cachedTokens: 390 } },
+    { counter: 'totalTokens', after: { totalTokens: 1_050 } },
+  ])('treats a drop of $counter alone as a reset of all counters', async ({ after }) => {
+    const snapshot = (counters: Record<string, number>): acp.SessionUpdate => ({
+      sessionUpdate: 'usage_update',
+      used: 5_000, // above every counter: the reading never caps a step
+      size: 400_000,
+      _meta: { ...counters, steps: 1 },
+    });
+    const base = {
+      promptTokens: 1_000,
+      completionTokens: 100,
+      cachedTokens: 400,
+      totalTokens: 1_100,
+    };
+    const next = {
+      promptTokens: 1_200,
+      completionTokens: 130,
+      cachedTokens: 450,
+      totalTokens: 1_330,
+      ...after,
+    };
+    const h = makePool({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, snapshot(base));
+        await sendUpdate(agent, params.sessionId, snapshot(next));
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      const { result } = await collect(session.prompt('go'));
+      // the second snapshot counts from zero, not as growth over the first
+      const step = {
+        input: next.promptTokens - next.cachedTokens,
+        output: next.completionTokens,
+        cacheRead: next.cachedTokens,
+      };
+      expect(result.usage).toMatchObject(step);
+      expect(session.takeBilled()).toEqual({
+        input: 600 + step.input,
+        output: 100 + step.output,
+        cacheRead: 400 + step.cacheRead,
+      });
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
   it('takeBilled never stores a 2nd+ prompt response delta as its baseline (vibe-acp 3.2.3, ADR-0034)', async () => {
     const h = makePool({
       promptScript: async (params, agent, fake) => {
