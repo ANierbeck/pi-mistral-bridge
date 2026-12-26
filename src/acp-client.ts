@@ -785,9 +785,14 @@ export class AcpSession {
         prompt: blocks,
       });
       const rawUsage = (response as unknown as Record<string, unknown>)[PROMPT_RESPONSE_USAGE];
-      // the response counters are cumulative like the usage_updates (they grow
-      // across the prompts of one ACP session, checked in the debug logs): the
-      // last step seen on the stream wins; only a prompt without any
+      // The response usage semantics are version-dependent (measured in the
+      // debug logs, docs/research/2026-12-26-vibe-acp-usage-telemetry.md
+      // section 5): up to vibe-acp 3.2.1 the response counters are cumulative
+      // across the prompts of one ACP session like the usage_updates; on
+      // 3.2.3 the response of a 2nd+ prompt carries the per-prompt delta
+      // instead (1st prompts read the same in both) - differencing it against
+      // the cumulative baseline reads as a counter reset.
+      // The last step seen on the stream wins; only a prompt without any
       // usage_update derives its step from the response, as a delta
       // A response without a usage object carries no counters: keep the last
       // step and do NOT move the cumulative baseline to zero — the next real

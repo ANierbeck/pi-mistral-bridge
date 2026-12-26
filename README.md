@@ -237,7 +237,7 @@ reports. `details`:
 | `rebuildReason` | Only with `rebuild`: why the ACP session was rebuilt (`new-session`, `model-switch`, `tools-changed`, `thinking-switch`, `system-prompt-changed`, `tool-batch-unanswered`, `history-diverged`, `after-abort`, `after-dead-turn`, `after-failure`, `tool-run-ended`, `session-unusable`) |
 | `sentChars` | Characters of text the bridge handed to Vibe for this message; images and the bridge's own "killed at budget" tool result are not counted |
 | `omittedChars` | Characters a rebuild cut from the transcript, else `0` |
-| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost |
+| `billed` | `{ input, output, cacheRead }`: growth of Vibe's counters since the previous message of the same ACP session, uncapped — the figure to sum for cost. `input` excludes the cached tokens; they are in `cacheRead` |
 | `contextReading` | Vibe's context reading without the omitted estimate; absent while unknown |
 | `omittedTokens` | The estimate a cut rebuild adds to `usage.totalTokens` (ADR-0033) |
 
