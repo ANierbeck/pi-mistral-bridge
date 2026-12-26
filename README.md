@@ -485,6 +485,10 @@ to anything under Vibe's own directory.
     abort, model switch, dead turns, a signal shutdown of Pi and Pi's TUI.
 - Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
   of 2026-12-12 used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+- Pi **1.12.0** (2026-12-26): typecheck, unit suite, coverage run and build. The
+  types the bridge imports from Pi are identical to 1.11.0. The bundle has not
+  been loaded in the Pi 1.12.0 CLI for this check and no live turn has been run
+  inside it; the two paid runs above used Pi 1.11.0.
 
 ## Troubleshooting
 

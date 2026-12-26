@@ -63,6 +63,12 @@ Semantic Versioning.
 - A rebuild can cost considerably more tokens than before: on a large-window
   model far more of the history is sent again.
 
+### Dependencies
+
+- Dev tooling only: the Pi devDependencies are aligned from 1.11.0 to 1.12.0 and
+  the version-scoped `semver` override is removed; `pi-coding-agent` 1.12.0
+  declares 7.8.6 itself (GHSA-rfgr-cjwv-66j6).
+
 ## 0.5.1 - 2026-12-23
 
 ### Fixed
