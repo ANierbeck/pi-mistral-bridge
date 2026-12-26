@@ -12,9 +12,9 @@
  *   here (the provider prepends it and {@link HISTORY_PREAMBLE} separately);
  *   user/assistant text is kept in full; tool calls and tool results
  *   render as delimited past-tool records (`--- past tool call … ---` /
- *   `--- past tool result … ---`, results truncated with a marker) — a
- *   record shape that must not be imitated as text (ADR-0010); images as
- *   `[image]`.
+ *   `--- past tool result … ---`, results cut with a marker only when the
+ *   transcript does not fit, ADR-0033) — a record shape that must not be
+ *   imitated as text (ADR-0010); images as `[image]`.
  * - {@link renderDelta} renders only the newly appended message(s) as the
  *   next prompt of a DELTA turn (text and image blocks, ADR-0003).
  * - {@link digestMessages} is a stable sha256 over a canonical serialization
@@ -40,13 +40,11 @@ import type {
 } from '@earendil-works/pi-ai';
 import { PI_TOOL_PREFIX } from './vibe-protocol.ts';
 
-/** Default cap on the kept transcript text for one rebuild prompt. */
-export const DEFAULT_MAX_TRANSCRIPT_CHARS = 200_000;
-/** Default per-tool-result cap inside a transcript. */
+/** Per-tool-result cap applied when a transcript does not fit its `maxChars`. */
 export const DEFAULT_MAX_TOOL_RESULT_CHARS = 2_000;
 /** Marker appended to a truncated tool result. */
 export const TRUNCATED_MARKER = '… [truncated]';
-/** Marker prepended when the whole transcript was head-truncated. */
+/** Marker that stands where the transcript was head-truncated. */
 export const HEAD_TRUNCATED_MARKER = '[... earlier transcript truncated ...]';
 
 /**
@@ -95,10 +93,36 @@ export function canonicalJson(value: unknown): string {
 
 // ------------------------------------------------------------------ rendering
 
+/** Share of the model window a rebuild transcript may fill (ADR-0033). */
+const WINDOW_SHARE = 0.9;
+/** Lower bound of that budget as a share of the window, for small windows. */
+const WINDOW_MIN_SHARE = 0.25;
+/** Tokens left out of the share for Vibe's own system prompt and tools. */
+const RESERVED_TOKENS = 25_000;
+/** Low end of the measured characters-per-token ratio, so the estimate errs small. */
+const MIN_CHARS_PER_TOKEN = 3.5;
+
+/** The rebuild transcript budget in characters for a model window in tokens (ADR-0033). */
+export function transcriptBudgetChars(contextWindow: number): number {
+  const tokens = Math.max(
+    contextWindow * WINDOW_SHARE - RESERVED_TOKENS,
+    contextWindow * WINDOW_MIN_SHARE
+  );
+  return Math.floor(tokens * MIN_CHARS_PER_TOKEN);
+}
+
 export interface RenderTranscriptOptions {
-  /** Cap on the kept transcript text; the head is cut with {@link HEAD_TRUNCATED_MARKER}. */
+  /**
+   * Budget for the transcript; without it nothing is shortened. Over budget,
+   * tool results are cut first (oldest first), then the head behind the first
+   * message with {@link HEAD_TRUNCATED_MARKER}.
+   */
   maxChars?: number;
-  /** Per-tool-result cap; the tail is cut with {@link TRUNCATED_MARKER}. */
+  /**
+   * Per-tool-result cap; the tail is cut with {@link TRUNCATED_MARKER}. Given,
+   * it caps every result; missing, results are cut only to fit `maxChars`, to
+   * {@link DEFAULT_MAX_TOOL_RESULT_CHARS}.
+   */
   maxToolResultChars?: number;
 }
 
@@ -213,30 +237,10 @@ function renderToolResult(message: ToolResultMessage, maxToolResultChars: number
 }
 
 /**
- * Compact plain-text transcript of a Pi message list for a rebuild prompt
- * (ADR-0003). System messages are skipped — the provider sends the system
- * prompt separately. Deterministic: identical input renders identically.
+ * The head cut: {@link HEAD_TRUNCATED_MARKER} followed by as much of the end of
+ * `text` as fits, `maxChars` in total. `text` must be longer than `maxChars`.
  */
-export function renderTranscript(
-  messages: readonly Message[],
-  options: RenderTranscriptOptions = {}
-): string {
-  // NaN would make every length comparison false (and the tail-cut loop
-  // below endless): it falls back to the default. +Infinity means no limit.
-  const maxChars = limitOrDefault(options.maxChars, DEFAULT_MAX_TRANSCRIPT_CHARS);
-  const maxToolResultChars = limitOrDefault(
-    options.maxToolResultChars,
-    DEFAULT_MAX_TOOL_RESULT_CHARS
-  );
-  const parts: string[] = [];
-  for (const message of messages) {
-    if (message.role === 'system') continue;
-    if (message.role === 'user') parts.push(`[user]\n${renderContent(message.content)}`);
-    else if (message.role === 'assistant') parts.push(`[assistant]\n${renderAssistant(message)}`);
-    else parts.push(renderToolResult(message, maxToolResultChars));
-  }
-  const text = parts.join('\n\n');
-  if (text.length <= maxChars) return text;
+function keepTail(text: string, maxChars: number): string {
   const marker = `${HEAD_TRUNCATED_MARKER}\n\n`;
   const keep = Math.max(0, maxChars - marker.length);
   const cut = text.length - keep;
@@ -260,6 +264,56 @@ export function renderTranscript(
     const kept = neutralizeHistoryMarkers(text.slice(start, fragmentEnd)) + text.slice(fragmentEnd);
     if (marker.length + kept.length <= maxChars) return marker + kept;
   }
+}
+
+/**
+ * Compact plain-text transcript of a Pi message list for a rebuild prompt
+ * (ADR-0003). System messages are skipped — the provider sends the system
+ * prompt separately. Nothing is shortened while it fits `maxChars`
+ * (ADR-0033). Deterministic: identical input renders identically.
+ */
+export function renderTranscript(
+  messages: readonly Message[],
+  options: RenderTranscriptOptions = {}
+): string {
+  // NaN would make every length comparison false (and the tail-cut loop
+  // endless): it counts as missing. +Infinity means no limit.
+  const maxChars = limitOrDefault(options.maxChars, Number.POSITIVE_INFINITY);
+  const maxToolResultChars = limitOrDefault(options.maxToolResultChars, Number.POSITIVE_INFINITY);
+  const parts: string[] = [];
+  const toolResults: { index: number; message: ToolResultMessage }[] = [];
+  for (const message of messages) {
+    if (message.role === 'system') continue;
+    if (message.role === 'user') parts.push(`[user]\n${renderContent(message.content)}`);
+    else if (message.role === 'assistant') parts.push(`[assistant]\n${renderAssistant(message)}`);
+    else {
+      toolResults.push({ index: parts.length, message });
+      parts.push(renderToolResult(message, maxToolResultChars));
+    }
+  }
+  // a given cap (not missing, not NaN) already applied to every result above
+  if (Number.isNaN(options.maxToolResultChars ?? Number.NaN)) {
+    let length = parts.join('\n\n').length;
+    for (const { index, message } of toolResults) {
+      if (length <= maxChars) break;
+      const full = parts[index] ?? '';
+      const shortened = renderToolResult(message, DEFAULT_MAX_TOOL_RESULT_CHARS);
+      // just above the cap the marker is longer than what the cut removes
+      if (shortened.length >= full.length) continue;
+      length += shortened.length - full.length;
+      parts[index] = shortened;
+    }
+  }
+  const text = parts.join('\n\n');
+  if (text.length <= maxChars) return text;
+  // the first message (usually the task itself) stays in front of the cut,
+  // but never at the cost of the newest one, which the model has to answer
+  const anchor = `${parts[0] ?? ''}\n\n`;
+  const newest = parts.at(-1) ?? '';
+  if (anchor.length + `${HEAD_TRUNCATED_MARKER}\n\n`.length + newest.length > maxChars) {
+    return keepTail(text, maxChars);
+  }
+  return anchor + keepTail(text.slice(anchor.length), maxChars - anchor.length);
 }
 
 /**
