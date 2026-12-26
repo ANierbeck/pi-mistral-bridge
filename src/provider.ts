@@ -795,9 +795,16 @@ export class MistralProvider {
       }
       // attach the new stream to the still-running parked prompt
       const turnStream = this.newTurnStream(stream, model);
+      const results = decision.results
+        .map((r) => toBridgeResult(batch, r))
+        .filter((r): r is BridgeToolResult => r !== null);
       attachRequest(turnStream.message, {
         flow: 'tool-results',
-        sentChars: decision.results
+        // ADR-0034: sentChars is the text the bridge actually handed to Vibe.
+        // deliverResults ignores a result whose call it already answered (the
+        // pre-emptive timeout), so only still-pending calls count.
+        sentChars: results
+          .filter((r) => live.scope.isPending(r.callId))
           .flatMap((r) => r.content)
           .reduce((n, c) => n + (c.type === 'text' ? c.text.length : 0), 0),
         omittedChars: 0,
@@ -819,9 +826,6 @@ export class MistralProvider {
       this.attachAbort(live, state, signal);
       // the session's scope keeps mirroring the CURRENT Pi tool set (ADR-0002)
       live.scope.setTools(tools.map(toBridgeTool));
-      const results = decision.results
-        .map((r) => toBridgeResult(batch, r))
-        .filter((r): r is BridgeToolResult => r !== null);
       live.scope.deliverResults(results);
       // New turn scope for the de-dup cache (ADR-0006): a call identical to one
       // of the answered calls must park again in this round and get the fresh

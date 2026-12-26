@@ -690,6 +690,67 @@ describe('request diagnostics (ADR-0034)', () => {
       await h.provider.dispose();
     }
   });
+
+  /** A promise plus its resolver, to sequence the fake Vibe script against the test. */
+  function gate(): { opened: Promise<void>; open: () => void } {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { opened, open };
+  }
+
+  it('counts only delivered results in sentChars when a parked call already timed out', async () => {
+    const finish = gate();
+    let timedOut = false;
+    const h = makeProvider(
+      {
+        promptScript: async (params, agent) => {
+          const sessionId = params.sessionId;
+          const client = await h.mcpClient();
+          const result = await client.callTool({ name: 'pi__echo', arguments: { text: 'a' } });
+          // Pi is slower than the pre-emptive timeout: the bridge answers the
+          // call 'killed at budget' before Pi's toolResult arrives
+          timedOut = (result as { isError?: boolean }).isError === true;
+          await finish.opened;
+          await sendUpdate(agent, sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'after the timeout' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      },
+      { toolPreTimeoutMs: 300 }
+    );
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('slow tool')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('toolUse');
+      const call = first.message.content.find((b) => b.type === 'toolCall');
+      if (call?.type !== 'toolCall') throw new Error('no tool call parked');
+      await waitFor(() => timedOut, 'the parked call to time out');
+
+      const deliverResults = vi.spyOn(h.scopes()[0], 'deliverResults');
+      const stream2 = h.provider.streamSimple(
+        MODEL,
+        contextOf([user('slow tool'), first.message, toolResult(call.id, 'echo', 'late answer')]),
+        { sessionId: 'pi-1' }
+      );
+      await waitFor(
+        () => deliverResults.mock.calls.length === 1,
+        'the late result to be delivered'
+      );
+      finish.open();
+      const second = await collectStream(stream2);
+      expect(second.message.stopReason).toBe('stop');
+      // deliverResults ignored the late result (the call was already answered),
+      // so no character of it reached Vibe (ADR-0034 sentChars)
+      expect(details(second.message)).toMatchObject({ flow: 'tool-results', sentChars: 0 });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
 });
 
 describe('MistralProvider.streamSimple: tool turn (park/resume, ADR-0002)', () => {
