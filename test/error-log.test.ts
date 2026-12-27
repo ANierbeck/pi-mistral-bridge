@@ -385,7 +385,7 @@ describe('static guard: no stderr, stdout or console on the runtime path', () =>
     .map(String)
     .filter((file) => file.endsWith('.ts'));
 
-  // ADR-0025: the one stdout writer is for user-invoked command output only
+  // ADR-0025, ADR-0037: the one stdout writer is for user-invoked command output only (src/command-output.ts)
   const STDOUT_WRITERS = new Set(['command-output.ts']);
 
   it.each(['process.stderr', 'process.stdout', 'console.'])('src/ contains no %s', (needle) => {

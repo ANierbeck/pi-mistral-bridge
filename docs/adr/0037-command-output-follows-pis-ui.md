@@ -22,11 +22,17 @@ reports `ctx.hasUI`, calls `ctx.ui.notify` and calls `process.stdout.write`:
 | Run mode | `ctx.hasUI` | `ctx.ui.notify` | `process.stdout.write` |
 |---|---|---|---|
 | RPC (`--mode rpc`) | `true` | a `notify` UI request on stdout | arrives on **stderr** |
-| print (`-p`) | `false` | not exercised | arrives on **stderr** |
-| JSON (`--mode json`) | `false` | not exercised | arrives on **stderr** |
+| print (`-p`) | `false` | no visible output | arrives on **stderr** |
+| JSON (`--mode json`) | `false` | no visible output | arrives on **stderr** |
 
 The interactive TUI was not part of this run; that it has a UI is Pi's
 documented behaviour and not in question here.
+
+The full run, with the lines each mode printed and the Pi sources the
+reasons rest on, is kept in
+[docs/research/2026-12-27-command-output-by-mode.md](../research/2026-12-27-command-output-by-mode.md).
+In print and JSON mode the `notify` call produced no visible line on either
+stream.
 
 The reason for the last column is Pi, not the bridge: in every non-interactive
 mode Pi redirects `process.stdout.write` to stderr (`takeOverStdout()`,
