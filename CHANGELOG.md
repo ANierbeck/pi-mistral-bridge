@@ -17,8 +17,9 @@ Semantic Versioning.
 
 - Pi's session totals no longer count a model call twice when a message brings
   no new token counters (Vibe repeated them, the message was delivered before
-  its counters arrived, or the prompt streamed none): such a message now reports `usage.input`, `usage.output` and
-  `usage.cacheRead` as `0` and keeps `usage.totalTokens` (ADR-0038).
+  its counters arrived, or the prompt streamed none): such a message now reports
+  `usage.input`, `usage.output` and `usage.cacheRead` as `0` and keeps
+  `usage.totalTokens` (ADR-0038).
 
 ## 0.6.0 - 2026-12-26
 
