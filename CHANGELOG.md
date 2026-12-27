@@ -12,6 +12,10 @@ Semantic Versioning.
   the bridge's commands arrives on stderr, because Pi redirects stdout in
   non-interactive modes. TUI and RPC mode show it through `ui.notify`. This
   corrects the documentation; the bridge's behaviour is unchanged.
+- Documentation corrections from the post-0.6.0 audit: the
+  `registryContextWindowFor` and `renderContent` comments now match the code,
+  and the README integration-run note marks the usage double-count as fixed by
+  ADR-0038.
 
 ### Fixed
 

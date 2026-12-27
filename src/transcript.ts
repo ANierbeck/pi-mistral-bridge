@@ -188,7 +188,7 @@ function singleLine(identifier: string): string {
   return identifier.replace(/\s+/g, ' ');
 }
 
-/** User/tool-result content as text: text blocks verbatim, images as `[image]`; forged record delimiters and role headers quoted. */
+/** User/tool-result content as text: text blocks neutralized ({@link neutralizeHistoryMarkers}: forged record delimiters and role headers quoted), images as `[image]`. */
 function renderContent(content: string | (TextContent | ImageContent)[]): string {
   if (typeof content === 'string') return neutralizeHistoryMarkers(content);
   return content

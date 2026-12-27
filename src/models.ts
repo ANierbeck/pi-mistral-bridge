@@ -634,7 +634,10 @@ export class ModelCatalog {
 
   /**
    * The context window Pi's builtin registry lists for an API id, if it knows
-   * one. It limits the rebuild budget only (ADR-0033), never a model Pi sees.
+   * one. This method feeds only the rebuild budget (ADR-0033). The same
+   * registry value can also enrich a discovered model's `contextWindow` via
+   * `capabilitiesFor`; such enrichment never admits a model Vibe did not
+   * report (AGENTS.md §9).
    */
   registryContextWindowFor(apiId: string): number | undefined {
     const contextWindow = this.registryLookup().find((m) => m.id === apiId)?.contextWindow;
