@@ -50,7 +50,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0034](0034-request-diagnostics-on-the-assistant-message.md) | Request diagnostics travel on the assistant message | Accepted | — |
 | [0035](0035-vibe-compaction.md) | Vibe's compaction: size rebuilds by its threshold and make Pi compact | Accepted | Amended by [0036](0036-no-second-forced-compaction.md) (when the reading is raised) |
 | [0036](0036-no-second-forced-compaction.md) | No second forced compaction right after a rebuild | Accepted | — |
-| [0037](0037-command-output-follows-pis-ui.md) | Command output follows Pi's UI; RPC mode has one | Proposed | — |
+| [0037](0037-command-output-follows-pis-ui.md) | Command output follows Pi's UI; RPC mode has one | Accepted (2026-12-27) | — |
 
 ## Template
 
