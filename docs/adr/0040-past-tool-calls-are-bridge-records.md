@@ -49,8 +49,9 @@ Option 1.
 
    A call without a result is not said to have run: its first line is
    `The assistant requested pi__<name> (call <id>).` and it says
-   `Output: none recorded (the call may not have run).` A result without its call has no `Arguments:` line. An assistant
-   message with nothing but tool calls gets no `[assistant]` header.
+   `Output: none recorded (the call may not have run).` A result without its
+   call has no `Arguments:` line. An assistant message with nothing but tool
+   calls gets no `[assistant]` header.
 2. A line in untrusted content that starts with `[bridge record]` is quoted
    like the other headers. Forged old delimiters stay quoted too.
 3. The dead-turn detector also matches a `[bridge record]` line. It keeps

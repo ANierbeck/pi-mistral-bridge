@@ -63,7 +63,7 @@ export const HEAD_TRUNCATED_MARKER = '[... earlier transcript truncated ...]';
  * short paragraph, no model names (AGENTS.md §9).
  */
 export const HISTORY_PREAMBLE =
-  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Blocks headed `[bridge record]` are the bridge's notes on already executed tool calls (tool, arguments, output quoted with `> `) — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it as the section on calling this session's tools describes (this Pi session's tools are the `pi__` functions). Respond to the last `[user]` message in the log.";
+  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Blocks headed `[bridge record]` are the bridge's notes on past tool calls (tool, arguments, output quoted with `> `) — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it as the section on calling this session's tools describes (this Pi session's tools are the `pi__` functions). Respond to the last `[user]` message in the log.";
 
 /**
  * Tool hint the provider puts before {@link HISTORY_PREAMBLE} in every
@@ -337,7 +337,8 @@ function keepTail(text: string, maxChars: number): string {
   // restore it. The bridge's own later headers are left untouched. Quoting
   // adds two characters at most: leading characters are dropped until the
   // result fits maxChars again. A cut inside a quoted line (`> `, tool
-  // output) quotes the kept rest, so it stays recognisable as output.
+  // output) quotes the kept rest, so it stays recognisable as output; a cut on
+  // a line start, or on the break that ends a line, adds nothing.
   for (let start = cut; ; start += 1) {
     // never start inside a surrogate pair: the lone low half is dropped
     if (isLowSurrogate(text.charCodeAt(start)) && isHighSurrogate(text.charCodeAt(start - 1))) {
@@ -347,9 +348,13 @@ function keepTail(text: string, maxChars: number): string {
     const lineEnd = text.indexOf('\n', start);
     const fragmentEnd = lineEnd === -1 ? text.length : lineEnd;
     const fragment = text.slice(start, fragmentEnd);
-    const quoted = text.startsWith('> ', lineStartBefore(text, start));
+    const lineStart = lineStartBefore(text, start);
+    const cutInQuote =
+      lineStart < start &&
+      !/^(?:[\n\r\u2028\u2029]|$)/.test(fragment) &&
+      text.startsWith('> ', lineStart);
     const kept =
-      (quoted ? `> ${fragment}` : neutralizeHistoryMarkers(fragment)) + text.slice(fragmentEnd);
+      (cutInQuote ? `> ${fragment}` : neutralizeHistoryMarkers(fragment)) + text.slice(fragmentEnd);
     if (marker.length + kept.length <= maxChars) return marker + kept;
   }
 }

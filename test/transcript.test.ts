@@ -607,17 +607,19 @@ describe('renderTranscript: dead-turn diagnostic (ADR-0039)', () => {
 });
 
 describe('HISTORY_PREAMBLE (rebuild prompt framing, ADR-0003)', () => {
-  it('is one short English paragraph that frames the transcript as a read-only log of already executed tool calls and forbids writing tool calls as text', () => {
+  it('is one short English paragraph that frames the transcript as a read-only log of past tool calls and forbids writing tool calls as text', () => {
     expect(typeof HISTORY_PREAMBLE).toBe('string');
     expect(HISTORY_PREAMBLE.length).toBeLessThanOrEqual(700);
     expect(HISTORY_PREAMBLE).not.toContain('\n');
-    // key tokens: the bridge record head (ADR-0040), "already executed",
+    // key tokens: the bridge record head (ADR-0040), "past tool calls"
     // the pi__ MCP tool prefix, the [user] marker of the last message to
     // answer — and never the old imitable [tool …] line shape (ADR-0010)
     expect(HISTORY_PREAMBLE).toContain('`[bridge record]`');
     expect(HISTORY_PREAMBLE).not.toContain('--- past tool');
     expect(HISTORY_PREAMBLE).not.toContain('[tool');
-    expect(HISTORY_PREAMBLE).toContain('already executed');
+    // a record without a result was requested only: never "already executed"
+    expect(HISTORY_PREAMBLE).toContain('past tool calls');
+    expect(HISTORY_PREAMBLE).not.toContain('executed');
     expect(HISTORY_PREAMBLE).toContain('pi__');
     expect(HISTORY_PREAMBLE).toContain('[user]');
     // the actual instructions, not just tokens (Sourcery finding on PR #10):
@@ -989,6 +991,32 @@ describe('renderTranscript: head cut inside a quoted output line', () => {
       const maxChars = marker.length + 50;
       const rendered = renderTranscript(messages, { maxChars });
       expect(rendered).toBe(`${marker}> ${'a'.repeat(44)}TAIL`);
+    }
+  );
+});
+
+describe('renderTranscript: head cut at a line start of quoted output', () => {
+  const marker = `${HEAD_TRUNCATED_MARKER}\n\n`;
+  const cutTo = (output: string, tail: string, slack = 0) => {
+    const messages: Message[] = [toolResult('c1', 'read', [{ type: 'text', text: output }])];
+    return renderTranscript(messages, { maxChars: marker.length + tail.length + slack });
+  };
+
+  it.each(['\r', '\u2028', '\u2029'])(
+    'does not quote a second time a quoted line that starts after %j',
+    (lineBreak) => {
+      // two spare characters: the room a second `> ` would take
+      const rendered = cutTo(`${'a'.repeat(400)}${lineBreak}second line`, '> second line', 2);
+      expect(rendered).toBe(`${marker}${lineBreak}> second line`);
+    }
+  );
+
+  it.each(['\n', '\r\n', '\r', '\u2028', '\u2029'])(
+    'leaves no stray "> " line when the cut lands on the %j ending a quoted line',
+    (lineBreak) => {
+      const tail = `${lineBreak}> second line`;
+      const rendered = cutTo(`${'a'.repeat(400)}${lineBreak}second line`, tail);
+      expect(rendered).toBe(`${marker}${tail}`);
     }
   );
 });
