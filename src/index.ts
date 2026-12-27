@@ -109,7 +109,8 @@ export const BRIDGE_API_KEY = 'not-used';
  * has no provider-listing method, so the reserved set is resolved at RUNTIME
  * from pi-ai's public builtin catalog (`@earendil-works/pi-ai/providers/all`,
  * a documented package subpath — no private reach-through), plus `mistral`
- * explicitly in case the catalog ever changes.
+ * explicitly in case the catalog ever changes. Only these names are checked: a
+ * name used by `models.json` or another extension is not detected.
  */
 export function reservedProviderNames(): ReadonlySet<string> {
   return new Set<string>([...getBuiltinProviders(), PI_BUILTIN_MISTRAL_PROVIDER]);
@@ -256,16 +257,17 @@ function registerProviderWithStartup(
   const onAnomaly = deps.onAnomaly ?? errors.sink;
 
   // AGENTS.md §6: the bridge registers only its OWN provider; it must never
-  // shadow any provider Pi already registers (registerProvider REPLACES the
-  // model list of the named provider). The reserved names are Pi's builtin
-  // providers, resolved at runtime (see reservedProviderNames).
+  // shadow a provider it does not own (registerProvider REPLACES the model
+  // list of the named provider). Only Pi's builtin provider names are checked,
+  // resolved at runtime (see reservedProviderNames).
   if (reservedProviderNames().has(config.providerName)) {
     warn({
       severity: 'error',
       category: 'provider-name-collision',
       message:
-        `mistral-bridge.json: "providerName" "${config.providerName}" collides with a Pi provider; ` +
-        `nothing was registered (AGENTS.md §6). Choose a unique name (default "${DEFAULT_PROVIDER_NAME}").`,
+        `mistral-bridge.json: "providerName" "${config.providerName}" collides with a Pi builtin ` +
+        `provider name; nothing was registered (AGENTS.md §6). Choose a unique name (default ` +
+        `"${DEFAULT_PROVIDER_NAME}").`,
     });
     // Register NOTHING (AGENTS.md §6). The returned provider is an inert
     // placeholder so the caller's lifecycle hooks have a valid object: no
@@ -284,8 +286,8 @@ function registerProviderWithStartup(
       home: deps.home,
       catalog: null,
       notRegisteredReason:
-        `"providerName" is "${config.providerName}", which collides with a provider Pi already ` +
-        `registers — nothing was registered (AGENTS.md §6); pick a unique name (default ` +
+        `"providerName" is "${config.providerName}", which collides with a Pi builtin provider ` +
+        `name — nothing was registered (AGENTS.md §6); pick a unique name (default ` +
         `"${DEFAULT_PROVIDER_NAME}") in mistral-bridge.json, then /reload`,
       write: deps.commandWrite,
     });

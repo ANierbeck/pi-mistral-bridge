@@ -253,13 +253,14 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
 
   it('refuses any providerName colliding with a Pi builtin provider, not just mistral (AGENTS.md §6)', async () => {
     const fake = makeFakeSpawn();
-    const { pi, registrations } = makeFakePi();
+    const { pi, registrations, commands } = makeFakePi();
     const warns: string[] = [];
     const provider = registerMistralProvider(
       pi,
       { ...CONFIG, providerName: 'anthropic' },
       {
         cwd: CWD,
+        home: CWD,
         spawnChild: fake.spawnChild,
         logDir: LOG_DIR,
         onWarn: (e) => warns.push(e.message),
@@ -269,7 +270,20 @@ describe('registerMistralProvider: model discovery + registration (ADR-0005/0007
       await waitFor(() => warns.length === 1, 'collision warning');
       expect(registrations).toEqual([]); // nothing registered: no shadowing
       expect(warns[0]).toContain('anthropic');
-      expect(warns[0]).toContain('collides');
+      expect(warns[0]).toContain('collides with a Pi builtin provider name');
+      // the commands name the same check: only builtin names are compared
+      const notes: string[] = [];
+      const ctx = {
+        hasUI: true,
+        ui: { notify: (text: string) => notes.push(text) },
+      } as unknown as ExtensionCommandContext;
+      for (const command of ['mistral-bridge.doctor', 'mistral-bridge.models']) {
+        await commands.get(command)?.handler('', ctx);
+      }
+      expect(notes).toHaveLength(2);
+      for (const note of notes) {
+        expect(note).toContain('collides with a Pi builtin provider name');
+      }
       expect(fake.spawns).toHaveLength(0); // no discovery process needed
     } finally {
       await provider.dispose();

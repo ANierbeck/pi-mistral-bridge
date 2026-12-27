@@ -20,6 +20,10 @@ Semantic Versioning.
   its counters arrived, or the prompt streamed none): such a message now reports
   `usage.input`, `usage.output` and `usage.cacheRead` as `0` and keeps
   `usage.totalTokens` (ADR-0038).
+- The provider-name collision error and the doctor/models output now say that
+  `providerName` collides with a Pi builtin provider name, which is all the
+  bridge checks; they no longer suggest that names from `models.json` or other
+  extensions are detected.
 
 ## 0.6.0 - 2026-12-26
 
