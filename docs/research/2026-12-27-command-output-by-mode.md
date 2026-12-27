@@ -64,11 +64,9 @@ Warning on stderr in all three modes, because no model is configured:
 ## Comparison with ADR-0037
 
 - The `hasUI` column and the stdout/stderr placement match the ADR's table.
-- The ADR marked the print and JSON `ctx.ui.notify` cells "not exercised".
-  They are now observed: `notify` is called and produces no visible line on
-  either stream. The ADR's decision is not affected. The bridge routes to the
-  stdout writer when `hasUI` is false and never calls `notify` in those modes
-  (`src/commands.ts`, `emit`).
+- In print and JSON mode `ctx.ui.notify` produces no visible line on either
+  stream. The bridge routes to its stdout writer when `hasUI` is false and
+  never calls `notify` there (`src/commands.ts`, `emit`).
 - No observation contradicts the ADR.
 
 ## Pi sources (1.12.0, `node_modules/@earendil-works/pi-coding-agent/dist`)
