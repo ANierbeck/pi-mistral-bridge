@@ -6341,7 +6341,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       expect(rendered).not.toContain(DEAD_TEXT);
       expect(rendered).toContain('corrective thinking');
       expect(rendered).toContain('recovered');
-      expect(rendered).toContain('The bridge ran pi__echo for the assistant');
+      expect(rendered).toContain('The assistant requested pi__echo');
     } finally {
       await h.provider.dispose();
     }

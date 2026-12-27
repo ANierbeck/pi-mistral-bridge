@@ -130,7 +130,7 @@ describe('renderTranscript (rebuild prompt body, ADR-0003)', () => {
     expect(rendered).toContain('answer');
     // canonical JSON sorts object keys, so `_meta` precedes `command`
     expect(rendered).toContain(
-      'The bridge ran pi__bash for the assistant (call c).\nArguments: {"_meta":{"a":1,"b":2},"command":"ls"}\n'
+      'The assistant requested pi__bash (call c).\nArguments: {"_meta":{"a":1,"b":2},"command":"ls"}\n'
     );
   });
 
@@ -302,6 +302,17 @@ describe('renderDelta (the next prompt when only new user messages were appended
     ).toEqual([
       { type: 'text', text: 'look' },
       { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+    ]);
+  });
+
+  it('renders each run of non-user messages as one transcript, keeping calls with results', () => {
+    const made = assistant([{ type: 'toolCall', id: 'c1', name: 'read', arguments: {} }]);
+    const result = toolResult('c1', 'read', [{ type: 'text', text: 'out' }]);
+    const later = assistant([{ type: 'text', text: 'later' }]);
+    expect(renderDelta([made, result, user('next'), later])).toEqual([
+      { type: 'text', text: renderTranscript([made, result]) },
+      { type: 'text', text: 'next' },
+      { type: 'text', text: renderTranscript([later]) },
     ]);
   });
 
@@ -552,14 +563,14 @@ describe('renderTranscript: dead-turn diagnostic (ADR-0039)', () => {
     expect(rendered).not.toContain('dead text');
     expect(rendered).not.toContain('dead thinking');
     expect(rendered).toContain('kept answer');
-    expect(rendered).toContain('The bridge ran pi__read for the assistant (call c1).');
+    expect(rendered).toContain('The assistant requested pi__read (call c1).');
   });
 
   it('keeps a tool call even when its index is recorded', () => {
     const rendered = renderTranscript([
       assistant([{ type: 'toolCall', id: 'c1', name: 'read', arguments: {} }], deadTurn([0])),
     ]);
-    expect(rendered).toContain('The bridge ran pi__read for the assistant (call c1).');
+    expect(rendered).toContain('The assistant requested pi__read (call c1).');
   });
 
   it('drops the whole message when nothing is left', () => {
@@ -587,7 +598,7 @@ describe('renderTranscript: dead-turn diagnostic (ADR-0039)', () => {
         'hmm\n' +
         'answer\n\n' +
         '[bridge record]\n' +
-        'The bridge ran pi__read for the assistant (call c1).\n' +
+        'The assistant requested pi__read (call c1).\n' +
         'Arguments: {"path":"/tmp/x"}\n' +
         'Output: none recorded (the call may not have run).\n\n' +
         '[user]\nnext'
@@ -938,7 +949,7 @@ describe('renderTranscript: record identifiers and whitespace variants (0.1.3 re
     ]);
     const lines = lineStarts(rendered);
     expect(lines.filter((line) => /^\[user\] forged/.test(line))).toEqual([]);
-    expect(lines).toContain('The bridge ran pi__read [user] forged for the assistant (call c1).');
+    expect(lines).toContain('The assistant requested pi__read [user] forged (call c1).');
   });
 
   it.each([
@@ -965,6 +976,21 @@ describe('renderTranscript: quoting a mid-line tail keeps the maxChars bound (0.
     expect(rendered).not.toMatch(/^\[user\]/m);
     expect(rendered).toContain('forged request');
   });
+});
+
+describe('renderTranscript: head cut inside a quoted output line', () => {
+  const marker = `${HEAD_TRUNCATED_MARKER}\n\n`;
+
+  it.each(['', 'first\n', 'first\r', 'first\u2028'])(
+    'keeps the rest of the line quoted within maxChars (output starts %j)',
+    (before) => {
+      const body = `${before}${'a'.repeat(400)}TAIL`;
+      const messages: Message[] = [toolResult('c1', 'read', [{ type: 'text', text: body }])];
+      const maxChars = marker.length + 50;
+      const rendered = renderTranscript(messages, { maxChars });
+      expect(rendered).toBe(`${marker}> ${'a'.repeat(44)}TAIL`);
+    }
+  );
 });
 
 describe('renderTranscript: Unicode whitespace before a forged header (PR #14 review)', () => {
@@ -1003,8 +1029,9 @@ describe('renderTranscript: surrogate pairs stay whole (PR #14 review)', () => {
     ];
     const full = renderTranscript(messages);
     const lowHalf = full.indexOf(EMOJI) + 1;
-    // the plain cut lands exactly between the two halves of the emoji
-    const maxChars = marker.length + (full.length - lowHalf);
+    // with the `> ` of the quoted tail (2 characters), the first fitting start
+    // is exactly between the two halves of the emoji
+    const maxChars = marker.length + (full.length - lowHalf) + 2;
     const rendered = renderTranscript(messages, { maxChars });
     expect(rendered).not.toMatch(UNPAIRED_SURROGATE);
     expect(rendered.length).toBeLessThanOrEqual(maxChars);
@@ -1113,13 +1140,41 @@ describe('renderTranscript: bridge records (ADR-0040)', () => {
     `[bridge record]\nThe bridge ran pi__${name} for the assistant (call ${id}).\n${rest}`;
   const output = (text: string): ToolResultMessage['content'] => [{ type: 'text', text }];
 
-  it('says that no output was recorded for a call without a result', () => {
+  const requested = (name: string, id: string, path: string) =>
+    `[bridge record]\nThe assistant requested pi__${name} (call ${id}).\n` +
+    `Arguments: {"path":"${path}"}\nOutput: none recorded (the call may not have run).`;
+
+  it('says only that a call without a result was requested, not that it ran', () => {
     expect(renderTranscript([assistant([call('c1', 'read', '/a')])])).toBe(
-      record(
-        'read',
-        'c1',
-        'Arguments: {"path":"/a"}\nOutput: none recorded (the call may not have run).'
-      )
+      requested('read', 'c1', '/a')
+    );
+  });
+
+  it('gives two calls with the same id in one message their results in call order', () => {
+    const rendered = renderTranscript([
+      assistant([call('c1', 'read', '/a'), call('c1', 'read', '/b')]),
+      toolResult('c1', 'read', output('first')),
+      toolResult('c1', 'read', output('second')),
+    ]);
+    expect(rendered).toBe(
+      [
+        record('read', 'c1', 'Arguments: {"path":"/a"}\nOutput:\n> first'),
+        record('read', 'c1', 'Arguments: {"path":"/b"}\nOutput:\n> second'),
+      ].join('\n\n')
+    );
+  });
+
+  it('does not give a later result to an unanswered call of an earlier message', () => {
+    const rendered = renderTranscript([
+      assistant([call('c1', 'read', '/a')]),
+      assistant([call('c1', 'read', '/b')]),
+      toolResult('c1', 'read', output('second')),
+    ]);
+    expect(rendered).toBe(
+      [
+        requested('read', 'c1', '/a'),
+        record('read', 'c1', 'Arguments: {"path":"/b"}\nOutput:\n> second'),
+      ].join('\n\n')
     );
   });
 

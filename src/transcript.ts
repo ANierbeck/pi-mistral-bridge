@@ -265,9 +265,14 @@ interface PastToolCall {
  * imitated as text. The output is cut to `maxToolResultChars`, then quoted.
  */
 function renderBridgeRecord(call: PastToolCall, maxToolResultChars: number): string {
+  const tool = `${PI_TOOL_PREFIX}${singleLine(call.name)}`;
+  const id = singleLine(call.id);
   const lines = [
     '[bridge record]',
-    `The bridge ran ${PI_TOOL_PREFIX}${singleLine(call.name)} for the assistant (call ${singleLine(call.id)}).`,
+    // without a result the call is not known to have run
+    call.result === null
+      ? `The assistant requested ${tool} (call ${id}).`
+      : `The bridge ran ${tool} for the assistant (call ${id}).`,
   ];
   if (call.argumentsJson !== null) lines.push(`Arguments: ${call.argumentsJson}`);
   if (call.result === null) {
@@ -280,28 +285,39 @@ function renderBridgeRecord(call: PastToolCall, maxToolResultChars: number): str
 }
 
 /**
- * Pairs each tool call with the first later result of the same id. A call id
- * may repeat in a later turn, so a result closes its call.
+ * Pairs tool calls with later results of the same id, in call order. A call id
+ * may repeat in a later turn, so a result closes its call, and a newer
+ * assistant message using the id supersedes unanswered older calls.
  */
 function pairToolResults(
   messages: readonly Message[]
 ): Map<ToolCall | ToolResultMessage, ToolResultMessage> {
   const pairs = new Map<ToolCall | ToolResultMessage, ToolResultMessage>();
-  const open = new Map<string, ToolCall>();
+  const open = new Map<string, ToolCall[]>();
   for (const message of messages) {
     if (message.role === 'assistant') {
+      const made = new Map<string, ToolCall[]>();
       for (const block of message.content) {
-        if (block.type === 'toolCall') open.set(block.id, block);
+        if (block.type !== 'toolCall') continue;
+        const queue = made.get(block.id);
+        if (queue === undefined) made.set(block.id, [block]);
+        else queue.push(block);
       }
+      for (const [id, queue] of made) open.set(id, queue);
     } else if (message.role === 'toolResult') {
-      const call = open.get(message.toolCallId);
+      const call = open.get(message.toolCallId)?.shift();
       if (call === undefined) continue;
       pairs.set(call, message);
       pairs.set(message, message);
-      open.delete(message.toolCallId);
     }
   }
   return pairs;
+}
+
+/** Where the line holding `index` starts, for every break {@link quoteLines} quotes after. */
+function lineStartBefore(text: string, index: number): number {
+  const breaks = ['\n', '\r', '\u2028', '\u2029'];
+  return Math.max(...breaks.map((lineBreak) => text.lastIndexOf(lineBreak, index - 1))) + 1;
 }
 
 /**
@@ -320,7 +336,8 @@ function keepTail(text: string, maxChars: number): string {
   // a cut inside a quoted forged header (`> [user]` -> `[user]`) must not
   // restore it. The bridge's own later headers are left untouched. Quoting
   // adds two characters at most: leading characters are dropped until the
-  // result fits maxChars again.
+  // result fits maxChars again. A cut inside a quoted line (`> `, tool
+  // output) quotes the kept rest, so it stays recognisable as output.
   for (let start = cut; ; start += 1) {
     // never start inside a surrogate pair: the lone low half is dropped
     if (isLowSurrogate(text.charCodeAt(start)) && isHighSurrogate(text.charCodeAt(start - 1))) {
@@ -329,7 +346,10 @@ function keepTail(text: string, maxChars: number): string {
     if (start >= text.length || text[start - 1] === '\n') return marker + text.slice(start);
     const lineEnd = text.indexOf('\n', start);
     const fragmentEnd = lineEnd === -1 ? text.length : lineEnd;
-    const kept = neutralizeHistoryMarkers(text.slice(start, fragmentEnd)) + text.slice(fragmentEnd);
+    const fragment = text.slice(start, fragmentEnd);
+    const quoted = text.startsWith('> ', lineStartBefore(text, start));
+    const kept =
+      (quoted ? `> ${fragment}` : neutralizeHistoryMarkers(fragment)) + text.slice(fragmentEnd);
     if (marker.length + kept.length <= maxChars) return marker + kept;
   }
 }
@@ -408,16 +428,23 @@ export function renderTranscript(
  * string content, otherwise ACP content blocks (any user message with array
  * content, text-only included; text and image blocks pass through so Vibe
  * sees images). Non-user messages (not produced by the delta flow in
- * src/session-map.ts) fall back to their transcript rendering as one text
- * block.
+ * src/session-map.ts) fall back to their transcript rendering, one text block
+ * per consecutive run so a call stays with its result.
  */
 export function renderDelta(newMessages: readonly Message[]): string | acp.ContentBlock[] {
   if (newMessages.length === 0) return '';
   const blocks: acp.ContentBlock[] = [];
   const texts: string[] = [];
   let allPlainUserText = true;
+  let run: Message[] = [];
+  const flushRun = (): void => {
+    if (run.length === 0) return;
+    blocks.push({ type: 'text', text: renderTranscript(run) });
+    run = [];
+  };
   for (const message of newMessages) {
     if (message.role === 'user') {
+      flushRun();
       if (typeof message.content === 'string') {
         texts.push(message.content);
         blocks.push({ type: 'text', text: message.content });
@@ -433,9 +460,10 @@ export function renderDelta(newMessages: readonly Message[]): string | acp.Conte
       }
     } else {
       allPlainUserText = false;
-      blocks.push({ type: 'text', text: renderTranscript([message]) });
+      run.push(message);
     }
   }
+  flushRun();
   return allPlainUserText ? texts.join('\n\n') : blocks;
 }
 
