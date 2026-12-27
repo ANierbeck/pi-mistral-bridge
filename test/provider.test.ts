@@ -304,6 +304,12 @@ function details(message: AssistantMessage): Record<string, unknown> | undefined
   return message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
 }
 
+/**
+ * The usage parts Pi sums for its session totals, all zero: what a message
+ * without new counters reports (ADR-0038).
+ */
+const NO_PARTS = { input: 0, output: 0, cacheRead: 0 };
+
 /** The bearer token of a session/new mcpServers entry (the session's bridge scope, ADR-0018). */
 function bearerOfSessionNew(record: { method: string; params: any }): string {
   const value = record.params?.mcpServers?.[0]?.headers?.[0]?.value ?? '';
@@ -1194,25 +1200,117 @@ describe('request diagnostics (ADR-0034)', () => {
     }
   });
 
-  it('reports an all-zero billed next to a non-zero usage when the counters repeat (ADR-0034)', async () => {
+  /** Repeats the counters of textTurnScript: no new model call was counted. */
+  async function sendRepeatedCounters(agent: acp.AgentContext, sessionId: string): Promise<void> {
+    await sendUpdate(agent, sessionId, {
+      sessionUpdate: 'usage_update',
+      used: 100,
+      size: 200_000,
+      _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 105 },
+    });
+  }
+
+  /** textTurnScript for the session's first prompt, `later` for every prompt after it. */
+  function afterTextTurn(later: PromptScript): PromptScript {
+    return async (params, agent, fake) =>
+      fake.promptCount === 1 ? textTurnScript(params, agent, fake) : later(params, agent, fake);
+  }
+
+  /** Runs two messages in one ACP session and returns both. */
+  async function twoMessages(
+    h: ProviderHarness
+  ): Promise<{ first: AssistantMessage; second: AssistantMessage }> {
+    const messages = [user('hi')];
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
+    );
+    const second = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([...messages, first.message, user('again')]), {
+        sessionId: 'pi-1',
+      })
+    );
+    expect(h.sessionNews()).toBe(1);
+    return { first: first.message, second: second.message };
+  }
+
+  it('reports only totalTokens and no usage parts when the counters repeat (ADR-0038)', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
-    try {
-      const messages = [user('hi')];
-      const first = await collectStream(
-        h.provider.streamSimple(MODEL, contextOf(messages), { sessionId: 'pi-1' })
-      );
-      const second = await collectStream(
-        h.provider.streamSimple(MODEL, contextOf([...messages, first.message, user('again')]), {
-          sessionId: 'pi-1',
-        })
-      );
-      expect(details(second.message)).toMatchObject({
-        billed: { input: 0, output: 0, cacheRead: 0 },
-      });
-      expect(second.message.usage.totalTokens).toBeGreaterThan(0);
-    } finally {
-      await h.provider.dispose();
-    }
+    onTestFinished(() => h.provider.dispose());
+    const { first, second } = await twoMessages(h);
+    expect(details(second)).toMatchObject({ billed: NO_PARTS });
+    expect(second.usage).toMatchObject({ ...NO_PARTS, totalTokens: 100 });
+    // the already delivered message keeps what it reported
+    expect(first.usage).toMatchObject({ input: 75, output: 20, cacheRead: 5 });
+  });
+
+  it('reports no usage parts on a toolUse message that saw only repeated counters (ADR-0038)', async () => {
+    const h = makeProvider({
+      promptScript: afterTextTurn(async (params, agent) => {
+        await sendRepeatedCounters(agent, params.sessionId);
+        await sendToolCallUpdate(agent, params.sessionId, 'effect-1', { text: 'hi' });
+        const client = await h.mcpClient();
+        // never answered: the turn stays parked until dispose
+        await client.callTool({ name: 'pi__echo', arguments: { text: 'hi' } }).catch(() => {});
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    onTestFinished(() => h.provider.dispose());
+    const { second } = await twoMessages(h);
+    expect(second.stopReason).toBe('toolUse');
+    expect(second.usage).toMatchObject({ ...NO_PARTS, totalTokens: 100 });
+  });
+
+  it('reports no usage parts when repeated counters are followed by an error (ADR-0038)', async () => {
+    const h = makeProvider({
+      promptScript: afterTextTurn(async (params, agent) => {
+        await sendRepeatedCounters(agent, params.sessionId);
+        throw new Error('synthetic prompt failure');
+      }),
+    });
+    onTestFinished(() => h.provider.dispose());
+    const { second } = await twoMessages(h);
+    expect(second.stopReason).toBe('error');
+    expect(second.usage).toMatchObject({ ...NO_PARTS, totalTokens: 100 });
+  });
+
+  it('reports no usage parts for a 2nd prompt that only has usage in its response (ADR-0038)', async () => {
+    const h = makeProvider({
+      // vibe-acp 3.2.3: the response of a 2nd+ prompt carries that prompt's
+      // delta, which the bridge reads as a reset counter and billed ignores
+      promptScript: afterTextTurn(async () => ({
+        stopReason: 'end_turn',
+        [PROMPT_RESPONSE_USAGE]: {
+          totalTokens: 40,
+          inputTokens: 30,
+          outputTokens: 10,
+          cachedReadTokens: 2,
+        },
+      })),
+    });
+    onTestFinished(() => h.provider.dispose());
+    const { second } = await twoMessages(h);
+    expect(details(second)).toMatchObject({ billed: NO_PARTS });
+    expect(second.usage).toMatchObject({ ...NO_PARTS, totalTokens: 100 });
+  });
+
+  it('keeps the response-derived usage parts of a first prompt without usage_update (ADR-0038)', async () => {
+    const h = makeProvider({
+      promptScript: async () => ({
+        stopReason: 'end_turn',
+        [PROMPT_RESPONSE_USAGE]: {
+          totalTokens: 105,
+          inputTokens: 80,
+          outputTokens: 20,
+          cachedReadTokens: 5,
+        },
+      }),
+    });
+    onTestFinished(() => h.provider.dispose());
+    const { message } = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(details(message)).toMatchObject({ billed: { input: 75, output: 20, cacheRead: 5 } });
+    expect(message.usage).toMatchObject({ input: 75, output: 20, cacheRead: 5 });
   });
 
   it('attributes usage that arrives while a turn is parked to the next message (ADR-0034)', async () => {
@@ -2253,7 +2351,11 @@ describe('MistralProvider.streamSimple: rebuild cap and context reading (ADR-003
         )
       );
       expect(h.sessionNews()).toBe(1);
-      expect(second.message.usage).toEqual({ ...REPORTED_USAGE, totalTokens: 100 + omitted });
+      expect(second.message.usage).toEqual({
+        ...REPORTED_USAGE,
+        ...NO_PARTS,
+        totalTokens: 100 + omitted,
+      });
 
       // --- a later rebuild with a short history adds nothing ---
       const third = await collectStream(
@@ -2659,7 +2761,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
         })
       );
       expect(h.sessionNews()).toBe(1);
-      expect(second.message.usage).toEqual(RAISED);
+      expect(second.message.usage).toEqual({ ...RAISED, ...NO_PARTS });
       expect(details(second.message)).toMatchObject({ vibeCompacted: true });
 
       const third = await collectStream(
@@ -2689,7 +2791,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
           sessionId: 'pi-1',
         })
       );
-      expect(second.message.usage).toEqual(RAISED);
+      expect(second.message.usage).toEqual({ ...RAISED, ...NO_PARTS });
     } finally {
       await h.provider.dispose();
     }
@@ -2921,7 +3023,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
         const second = await collectStream(
           h.provider.streamSimple(MODEL, contextOf(results), { sessionId: 'pi-1' })
         );
-        expect(second.message.usage).toEqual(RAISED);
+        expect(second.message.usage).toEqual({ ...RAISED, ...NO_PARTS });
         expect(h.sessionNews()).toBe(1);
       } finally {
         await h.provider.dispose();
@@ -2936,7 +3038,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
       const second = await collectStream(
         h.provider.streamSimple(MODEL, contextOf(results), { sessionId: 'pi-1' })
       );
-      expect(second.message.usage).toEqual(RAISED);
+      expect(second.message.usage).toEqual({ ...RAISED, ...NO_PARTS });
     } finally {
       await h.provider.dispose();
     }
@@ -3068,7 +3170,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
             )
           );
           expect(h.sessionNews()).toBe(2);
-          expect(message.usage).toEqual(RAISED);
+          expect(message.usage).toEqual({ ...RAISED, ...NO_PARTS });
         } finally {
           await h.provider.dispose();
         }
@@ -3089,7 +3191,7 @@ describe('MistralProvider.streamSimple: Vibe compacted the session (ADR-0035)', 
             { sessionId: 'pi-1' }
           )
         );
-        expect(message.usage).toEqual(RAISED);
+        expect(message.usage).toEqual({ ...RAISED, ...NO_PARTS });
         expect(h.anomalies).toEqual([WARNING, WARNING]);
         expect(h.anomalies[1]).not.toEqual(BRAKED);
       } finally {
@@ -5437,6 +5539,29 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
     } finally {
       await h.provider.dispose();
     }
+  });
+
+  it('keeps the usage parts when only the dead response brought new counters (ADR-0038)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        // the counters of deadTurnScript again
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'usage_update',
+          used: 100,
+          size: 200_000,
+          _meta: { promptTokens: 80, completionTokens: 20, cachedTokens: 5, totalTokens: 105 },
+        });
+        return healthyTurnScript(params, agent, fake);
+      },
+    });
+    onTestFinished(() => h.provider.dispose());
+    const { message } = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(h.prompts()).toHaveLength(2);
+    expect(details(message)?.billed).toEqual({ input: 75, output: 20, cacheRead: 5 });
+    expect(message.usage).toMatchObject({ input: 75, output: 20, cacheRead: 5 });
   });
 
   it('names after-dead-turn as the reason of the rebuild that follows a dead turn (ADR-0034)', async () => {

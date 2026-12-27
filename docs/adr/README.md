@@ -39,7 +39,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0023](0023-rebuild-prompt-names-pi-tool-paths.md) | The rebuild prompt names the path of every Pi tool (extends ADR-0002/0006) | Accepted (2026-12-22) | — |
 | [0024](0024-thinking-level-per-process-via-vibe-models.md) | Thinking level per process via `VIBE_MODELS` (extends ADR-0007) | Accepted (2026-12-22) | — |
 | [0025](0025-diagnostics-commands-and-warning-routing.md) | Diagnostics commands and warning routing (`/mistral-bridge.doctor`, `/mistral-bridge.models`, session notifier) | Accepted (2026-12-22) | Amended by [0037](0037-command-output-follows-pis-ui.md) (which modes have a UI, where headless output lands) |
-| [0026](0026-usage-total-tokens-is-the-context-reading.md) | `usage.totalTokens` carries the context reading, not Vibe's session counter (builds on the per-step usage design) | Accepted (2026-12-22) | Amended by [0033](0033-rebuild-cap-follows-the-model-window.md) (after a shortened rebuild) and [0035](0035-vibe-compaction.md) (after a Vibe compaction) |
+| [0026](0026-usage-total-tokens-is-the-context-reading.md) | `usage.totalTokens` carries the context reading, not Vibe's session counter (builds on the per-step usage design) | Accepted (2026-12-22) | Amended by [0033](0033-rebuild-cap-follows-the-model-window.md) (after a shortened rebuild) and [0035](0035-vibe-compaction.md) (after a Vibe compaction); by [0038](0038-no-usage-parts-without-new-counters.md) (a message without new counters reports no usage parts) |
 | [0027](0027-tool-set-change-warning.md) | A mid-session change of the Pi tool set is recorded as a warning (issue #40) | Accepted (2026-12-22) | — |
 | [0028](0028-askvibe-always-is-a-pi-session-grant.md) | AskVibe: an explicit "Allow always" is a grant for the Pi session, never forwarded to Vibe | Accepted (2026-12-22) | — |
 | [0029](0029-follow-pis-agent-directory.md) | The bridge follows Pi's agent directory (`PI_CODING_AGENT_DIR`) | Accepted (2026-12-22) | — |
@@ -47,10 +47,11 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0031](0031-synthetic-thinking-block-first-action-wait.md) | Synthetic thinking block when a silent tool phase precedes all content (extends ADR-0030) | Accepted | — |
 | [0032](0032-persisted-model-catalog-cache.md) | Persisted model catalog through Pi's own model store (fast startup) | Accepted | — |
 | [0033](0033-rebuild-cap-follows-the-model-window.md) | The rebuild cap follows the model's window | Accepted | Amended by [0035](0035-vibe-compaction.md) (the cap follows the session's context size) |
-| [0034](0034-request-diagnostics-on-the-assistant-message.md) | Request diagnostics travel on the assistant message | Accepted | — |
+| [0034](0034-request-diagnostics-on-the-assistant-message.md) | Request diagnostics travel on the assistant message | Accepted | Amended by [0038](0038-no-usage-parts-without-new-counters.md) (a message without new counters reports no usage parts) |
 | [0035](0035-vibe-compaction.md) | Vibe's compaction: size rebuilds by its threshold and make Pi compact | Accepted | Amended by [0036](0036-no-second-forced-compaction.md) (when the reading is raised) |
 | [0036](0036-no-second-forced-compaction.md) | No second forced compaction right after a rebuild | Accepted | — |
 | [0037](0037-command-output-follows-pis-ui.md) | Command output follows Pi's UI; RPC mode has one | Accepted (2026-12-27) | — |
+| [0038](0038-no-usage-parts-without-new-counters.md) | A message without new token counters reports no usage parts | Accepted (2026-12-27) | — |
 
 ## Template
 
