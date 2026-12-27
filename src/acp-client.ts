@@ -93,7 +93,9 @@ function hasRateLimitCode(error: unknown): boolean {
  * Maps any error from an ACP request to an {@link AcpClientError} with a
  * stable kind: `quota` (Vibe's rate-limit error code or a matching message;
  * the message starts with {@link QUOTA_ERROR_PREFIX}),
- * `auth` (message names `vibe-acp --setup`), otherwise `protocol`.
+ * `auth` (the message matches `AUTH_RE`; the resulting text then names
+ * `vibe-acp --setup`), otherwise `protocol`. An {@link AcpClientError} passes
+ * through unchanged.
  */
 export function classifyAcpError(error: unknown): AcpClientError {
   if (error instanceof AcpClientError) return error;
@@ -175,8 +177,9 @@ const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 
 /**
  * Append-only JSONL log of raw JSON-RPC lines, written only when `debug` is
- * enabled. Authorization headers and every known secret (the MCP bearer
- * token) are redacted (AGENTS.md §15). The file is created 0600 and a new
+ * enabled. `Bearer <token>` patterns and every registered secret (the MCP
+ * bearer token) are redacted (AGENTS.md §15); other forms of an
+ * Authorization header are not recognised. The file is created 0600 and a new
  * log directory 0700: the log holds full prompts and tool I/O.
  */
 export class AcpDebugLog {
@@ -1460,9 +1463,10 @@ export class VibeAcpProcess {
       }
       return proc;
     } catch (error) {
-      // No orphan window (AGENTS.md §15): everything after spawnChild runs
-      // inside this try — any throw (debug-log mkdir, stream setup, connect,
-      // initialize) must not leak a running child.
+      // No orphan window (AGENTS.md §15): any throw inside this try (debug-log
+      // mkdir, stream setup, connect, initialize) must not leak a running
+      // child. The listener and abort wiring between spawnChild and the try is
+      // outside it.
       child.kill('SIGKILL');
       throw error;
     }

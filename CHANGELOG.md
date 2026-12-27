@@ -29,6 +29,9 @@ Semantic Versioning.
   `providerName` collides with a Pi builtin provider name, which is all the
   bridge checks; they no longer suggest that names from `models.json` or other
   extensions are detected.
+- The doctor report's `debug log` line now says `only bearer tokens redacted`
+  instead of `redacted`: the debug logs hold prompts, tool input and output and
+  any other secret in them as they are.
 
 ## 0.6.0 - 2026-12-26
 

@@ -340,8 +340,8 @@ export const ACP_CLIENT_NAME = 'pi-mistral-bridge';
 /** Reads the real package version; resolved at runtime, not bundled. */
 function readBridgeVersion(): string {
   try {
-    // In the shipped package dist/index.js sits next to package.json; in the
-    // repo src/ does. A variable specifier keeps esbuild from inlining it.
+    // dist/ (shipped package) and src/ (repo) are both one level below
+    // package.json. A variable specifier keeps esbuild from inlining it.
     const require = createRequire(import.meta.url);
     const pkgPath = '../package.json';
     const pkg = require(pkgPath) as unknown;
@@ -540,7 +540,9 @@ export const MODE_CONFIG_OPTION_ID = 'mode';
  * `session/set_mode` maps 1:1 to the session's approval policy
  * (`vibe/acp/agent.py:1074-1083` → `session/approvalPolicy/update`; research
  * doc §"Approval policy vs agent"). These are the REQUESTED ids, pinned here
- * so a rename in a future Vibe version fails loudly (AGENTS.md §16) — but
+ * (AGENTS.md §16). A rename in a future Vibe version does not fail:
+ * {@link resolveEffectiveVibeModeId} falls back to a safe mode (or keeps the
+ * session's current one) and returns a note. Note that
  * `plan` is NOT a 3.1.4 policy: plan mode was removed in vibe-acp 3.0.0
  * (research doc "Vibe 3.1.4 re-check" / §a: 3.1.4 offers `ask`,
  * `accept-edits`, `smart-approve`, `auto-approve`), and an unknown mode id

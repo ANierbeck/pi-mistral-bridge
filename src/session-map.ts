@@ -8,8 +8,10 @@
  * in the provider call options (`options.sessionId`), which is the primary
  * key. Callers that omit it (direct `streamSimple` uses such as summaries or
  * subagents) are keyed by a content hash of the system prompt + the first
- * user message, so two different conversations never share an ACP session
- * and the same conversation start does.
+ * user message, so the same conversation start shares an ACP session and a
+ * different one does not. Exception: two sessionless conversations with an
+ * identical system prompt and first user message share the key, however they
+ * continue.
  *
  * Flow decision ({@link decideFlow}), given the recorded state and the
  * current Pi context:

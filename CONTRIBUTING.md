@@ -31,7 +31,9 @@ and PR text in English too.
 2. **Stay on the sanctioned path.** The bridge talks to Mistral only through the
    `vibe-acp` process and the Agent Client Protocol. A change must not read or
    copy Vibe's credentials, call Mistral's HTTP API, spoof a client identity,
-   patch Vibe, or write Pi's or Vibe's own configuration files.
+   patch Vibe, disable Vibe's telemetry or usage reporting, register, rename or
+   shadow a Pi provider the bridge does not own, or write Pi's or Vibe's own
+   configuration files.
 3. **No hardcoded Mistral models** in shipped source or defaults. The model list
    comes from what `vibe-acp` reports. Tests may use model names freely.
 4. **Vibe-specific protocol details live in `src/vibe-protocol.ts`.** Do not
@@ -75,21 +77,30 @@ Research notes and measurements go to `docs/research/`, not into the plan.
 - Coverage thresholds in `vitest.config.ts` are floors and are never lowered.
   If your change drops coverage, add tests.
 
-## Gates before you push
+## Gates before every commit
+
+After `npm ci`, run these before every commit:
 
 ```bash
-npm ci
 npm run typecheck
 npm run lint
 npm run format:check
 npx vitest run
+```
+
+Before you push, also run:
+
+```bash
 npm run test:coverage
 npm run build
 ```
 
 `npm install` wires the pre-push hook that scans every pushed commit for
-secrets. The repository is public, so every push is a publication. Do not bypass
-the hook (`--no-verify`); fix the offending commit instead.
+forbidden references (`scripts/forbidden-patterns.ts`, for example
+home-directory paths, private hosts and webhook URLs) and, when `gitleaks` is
+installed, for credentials. The repository is public, so every push is a
+publication. Do not bypass the hook (`--no-verify`); fix the offending commit
+instead.
 
 ## Commits and pull requests
 
