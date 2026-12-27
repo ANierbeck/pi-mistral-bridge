@@ -30,6 +30,9 @@ Semantic Versioning.
   abort watchdog fires because `session/cancel` hangs, or Vibe exits or fails
   the prompt (the error keeps its classification). Without streamed text the
   result no longer mentions a partial answer.
+- The doctor report's `debug log` line now says `only bearer tokens redacted`
+  instead of `redacted`: the debug logs hold prompts, tool input and output and
+  any other secret in them as they are.
 
 ## 0.6.0 - 2026-12-26
 

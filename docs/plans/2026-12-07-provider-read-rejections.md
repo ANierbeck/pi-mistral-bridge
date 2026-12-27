@@ -2,10 +2,11 @@
 
 ## Status
 
-in progress — 2026-12-07; updated 2026-12-22. Guidance step 1 and Vibe
+in progress — 2026-12-07; updated 2026-12-27. Guidance step 1 and Vibe
 research step 4 are done (PRs #44/#47/#77 and
-`docs/research/2026-12-12-vibe-builtin-tool-visibility.md`);
-README/temp-directory work and the two npm rejection explanations remain open.
+`docs/research/2026-12-12-vibe-builtin-tool-visibility.md`), and the README
+temp-directory paragraph of step 3 is done (2026-12-27, README
+"Troubleshooting"). The two npm rejection explanations remain open.
 Independent of `docs/plans/2026-12-07-provider-usage-per-step.md` (the
 compaction loop); either plan can land first.
 
@@ -146,7 +147,7 @@ new ADR will be created.
   under it is `allow_once`; `~/.pi/agent/git/../sessions/x` stays rejected),
   then the change.~~ Declined with the task.
 
-### Task 3 — README troubleshooting (solution step 3)
+### Task 3 — README troubleshooting (solution step 3) — **Done**
 
 ### Task 4 — `npm` rejections (solution step 5)
 

@@ -318,9 +318,10 @@ export function renderTranscript(
 
 /**
  * The next prompt for a DELTA turn (ADR-0003): only the newly appended
- * messages. Returns plain text when every new message is a text-only user
- * message, otherwise ACP content blocks (text and image blocks pass through
- * so Vibe sees images). Non-user messages (not produced by the delta flow in
+ * messages. Returns plain text when every new message is a user message with
+ * string content, otherwise ACP content blocks (any user message with array
+ * content, text-only included; text and image blocks pass through so Vibe
+ * sees images). Non-user messages (not produced by the delta flow in
  * src/session-map.ts) fall back to their transcript rendering as one text
  * block.
  */
@@ -400,8 +401,9 @@ function canonicalUserContent(content: UserContent): unknown {
 
 /**
  * Canonical form of one message for {@link digestMessages}: role + content
- * only. Timestamps, usage, ids (toolCall ids, response ids) and every other
- * field Pi may regenerate are dropped.
+ * only, plus `toolName` and `isError` of a toolResult. Timestamps, usage, ids
+ * (toolCall ids, response ids) and every other field Pi may regenerate are
+ * dropped.
  */
 function canonicalMessage(message: Message): unknown {
   switch (message.role) {
@@ -432,8 +434,9 @@ function canonicalMessage(message: Message): unknown {
 
 /**
  * Stable sha256 over the canonical serialization of role + content of every
- * message (ADR-0003): the same logical history digests identically no matter
- * which ids/timestamps/usage Pi attached, and any content change flips it.
+ * message, plus `toolName` and `isError` of a toolResult (ADR-0003): the same
+ * logical history digests identically no matter which ids/timestamps/usage Pi
+ * attached, and any content change flips it.
  */
 export function digestMessages(messages: readonly Message[]): string {
   return createHash('sha256')
