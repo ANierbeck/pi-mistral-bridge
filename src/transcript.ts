@@ -392,12 +392,14 @@ const IMITATED_TRANSCRIPT_MARKER_PATTERN =
 
 /**
  * A line that is exactly `--- run_typescript ---` (leading whitespace and
- * markdown blockquote prefixes allowed, nothing else on the line) — a header
+ * markdown blockquote prefixes allowed, trailing whitespace or CR too, nothing
+ * else on the line) — a header
  * shape models produced when imitating a tool call as text (ADR-0039). Plain
  * `tools.mcp_…` code lines stay undetected: they occur in legitimate
  * explanations.
  */
-const IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN = /^[ \t]*(?:>[ \t]*)*--- run_typescript ---$/m;
+const IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN =
+  /^[ \t]*(?:>[ \t]*)*--- run_typescript ---[ \t\r]*$/m;
 
 /**
  * Detects a dead turn (ADR-0010, ADR-0039): the response contains no real

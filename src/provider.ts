@@ -31,7 +31,7 @@
  *   message, the session goes dirty). After the corrective prompt the turn
  *   ends with an `error` event and a visible `mistral-bridge:` feedback text
  *   unless the corrective response issues a Pi tool call (the turn ends at
- *   the tool batch) or shows Vibe builtin tool activity; a response the
+ *   the tool batch) or calls the `read_file` builtin; a response the
  *   detector matches is still an error, and an abort keeps winning. The dead
  *   response's blocks are recorded in a `mistral-bridge.dead-turn` diagnostic
  *   (indices only, src/request-diagnostics.ts) and left out of rebuild
@@ -189,12 +189,12 @@ interface TurnStream {
   /** True once the dead-turn corrective prompt (ADR-0010) was sent. */
   correctiveSent: boolean;
   /**
-   * True once Vibe builtin tool activity (the `tool_activity` marker, e.g. the
-   * read_file builtin of ADR-0011) arrived AFTER the corrective prompt
-   * (ADR-0039): it counts as the required tool call. Activity of the dead
-   * response itself arrives before `correctiveSent` and does not count.
+   * True once a `read_file` builtin call (ADR-0011) arrived AFTER the
+   * corrective prompt: it counts as the required tool call (ADR-0039). A call
+   * of the dead response itself arrives before `correctiveSent` and does not
+   * count.
    */
-  correctiveToolActivity: boolean;
+  correctiveReadFileCall: boolean;
   /** Content length already checked for imitated tool-call text (ADR-0010). */
   checkedContentLength: number;
   /** The context window of the call's Pi model; 0 when it names none (ADR-0035). */
@@ -416,8 +416,8 @@ const DEAD_TURN_FAILURE_TEXT =
 
 /**
  * Fixed failure feedback when no tool call followed the corrective prompt
- * (ADR-0039): the corrective response neither issued a Pi tool call nor showed
- * Vibe builtin tool activity and the detector did not match it. Verbatim by
+ * (ADR-0039): the corrective response neither issued a Pi tool call nor called
+ * `read_file` and the detector did not match it. Verbatim by
  * contract — stable, machine-matchable, carries no session content.
  */
 const DEAD_TURN_NO_TOOL_CALL_TEXT =
@@ -1238,7 +1238,7 @@ export class MistralProvider {
       openThinkingSynthetic: false,
       ended: false,
       correctiveSent: false,
-      correctiveToolActivity: false,
+      correctiveReadFileCall: false,
       checkedContentLength: 0,
       modelWindow: isPositiveNumber(model.contextWindow) ? model.contextWindow : 0,
     };
@@ -1377,11 +1377,11 @@ export class MistralProvider {
         return;
       }
       case 'tool_activity': {
-        // Vibe builtin tool activity (e.g. the read_file builtin of ADR-0011):
-        // it never becomes a Pi toolCall. After the corrective prompt
-        // (ADR-0039) it counts as the required tool call; activity of the dead
-        // response itself arrived before correctiveSent and does not count.
-        if (turn.correctiveSent) turn.correctiveToolActivity = true;
+        // Vibe builtin tool activity never becomes a Pi toolCall. Only a
+        // read_file call after the corrective prompt counts as the required
+        // tool call (ADR-0039): discovery and compaction are no work on the
+        // task.
+        if (turn.correctiveSent && event.providerRead) turn.correctiveReadFileCall = true;
         return;
       }
       default:
@@ -1786,10 +1786,9 @@ export class MistralProvider {
       }
       // ADR-0039: after the corrective prompt the turn ends as an error unless
       // the corrective response issued a Pi tool call (that ends the turn at
-      // the batch, so this point is not reached then) or showed Vibe builtin
-      // tool activity. The detector match above still wins, and so does an
-      // abort.
-      if (turn.correctiveSent && !turn.correctiveToolActivity) {
+      // the batch, so this point is not reached then) or called read_file. The
+      // detector match above still wins, and so does an abort.
+      if (turn.correctiveSent && !turn.correctiveReadFileCall) {
         if (live.aborted) {
           this.endAborted(turn.stream, state, turn.message, 'aborted before the prompt completed');
           turn.ended = true;
@@ -1798,6 +1797,8 @@ export class MistralProvider {
         // the failed corrective response is dead by the ADR-0039 contract:
         // record its blocks too, so a rebuild never replays them
         recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
+        const { rawStopReason } = mapStopReason(result.stopReason);
+        if (rawStopReason !== undefined) turn.message.rawStopReason = rawStopReason;
         return this.handleNoToolCallAfterCorrection(live);
       }
       if (live.aborted) {
@@ -1843,11 +1844,11 @@ export class MistralProvider {
   }
 
   /**
-   * ADR-0039: the corrective response issued no Pi tool call and showed no
-   * Vibe builtin tool activity (and the detector did not match it) — the turn
-   * ends as an explicit error with the ADR-0039 failure text. The session was
-   * already marked dirty when the corrective prompt was sent; no further
-   * prompt follows (exactly one corrective prompt ever).
+   * ADR-0039: the corrective response issued no Pi tool call and no read_file
+   * call (and the detector did not match it) — the turn ends as an explicit
+   * error with the ADR-0039 failure text. The session was already marked dirty
+   * when the corrective prompt was sent; no further prompt follows (one
+   * corrective prompt per Pi message).
    */
   private handleNoToolCallAfterCorrection(live: LiveTurn): boolean {
     return this.endDeadTurnError(live, DEAD_TURN_NO_TOOL_CALL_TEXT);

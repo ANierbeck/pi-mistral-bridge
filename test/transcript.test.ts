@@ -488,6 +488,15 @@ describe('findImitatedToolCallText: run_typescript header (dead-turn detection, 
     );
   });
 
+  it('flags a header with trailing whitespace or a CRLF line end', () => {
+    expect(findImitatedToolCallText([{ type: 'text', text: '--- run_typescript --- \t' }])).toBe(
+      true
+    );
+    expect(
+      findImitatedToolCallText([{ type: 'text', text: '--- run_typescript ---\r\ncode\r\n' }])
+    ).toBe(true);
+  });
+
   it('does not flag the same words mid-line or with other content on the line', () => {
     expect(
       findImitatedToolCallText([{ type: 'text', text: 'see --- run_typescript --- above' }])

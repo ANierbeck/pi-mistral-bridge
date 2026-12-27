@@ -21,9 +21,10 @@ Semantic Versioning.
 
 - A dead turn no longer ends silently after its corrective prompt (ADR-0039):
   the turn ends as an error unless the corrective response issues a Pi tool
-  call or shows Vibe builtin tool activity (the `read_file` builtin runs inside
-  Vibe and never becomes a Pi tool call); a response the detector matches is
-  still an error, and an abort keeps winning. The detector additionally treats
+  call or calls the `read_file` builtin (it runs inside Vibe and never becomes
+  a Pi tool call); other Vibe activity such as tool discovery or a compaction
+  does not count. A response the detector matches is still an error, and an
+  abort keeps winning. The detector additionally treats
   a `--- run_typescript ---` header line as imitation evidence. The dead
   response's content blocks are recorded in a content-free
   `mistral-bridge.dead-turn` diagnostic (indices only) and left out of rebuild

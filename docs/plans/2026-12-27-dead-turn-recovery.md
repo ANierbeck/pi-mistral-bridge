@@ -11,6 +11,7 @@ The dead text is replayed at the next rebuild.
 require a tool call after the corrective prompt, detect the
 `--- run_typescript ---` header, and leave recorded dead answers out of rebuild
 transcripts.
+Measurement: [dead-turn shapes](../research/2026-12-27-dead-turn-shapes.md).
 
 **Open decisions:** acceptance of ADR-0039 (before merge).
 
@@ -27,7 +28,8 @@ transcripts.
    `test/provider.test.ts`):
    - plain-text corrective response → `error` event with the new failure text,
      exactly one corrective prompt;
-   - corrective response with builtin tool activity and text → normal `stop`;
+   - corrective response with a `read_file` call and text → normal `stop`;
+     other builtin activity (discovery, compaction) → error;
    - activity from the *dead* response does not count;
    - detected-again keeps the ADR-0010 text; abort still wins;
    - the two existing tests that expect a healthy plain-text corrective

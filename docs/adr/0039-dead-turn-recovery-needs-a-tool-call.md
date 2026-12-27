@@ -11,13 +11,10 @@ as an error only when the corrective response is *detected* as dead again.
 ADR-0012 defines what is detected. A response in any other imitation shape is
 delivered as a normal `stop` turn: the task silently stops.
 
-Measured in the bridge's debug logs of one machine (metadata only, 2026-12-27,
-correction turns of every model): of 7 correction responses for
-`mistral-large-4-0` that ran to `end_turn` without being cancelled, 1 made a
-tool call, 2 were plain text and 4 contained no tool call but an imitation
-shape ADR-0012 does not detect (3 with a `--- run_typescript ---` header, 1
-with a `tools.mcp_…` code line). Turns the bridge cancelled are not counted.
-The sample is small.
+Measured 2026-12-27
+([research](../research/2026-12-27-dead-turn-shapes.md), small sample): of 7
+corrective responses that were not cancelled, 1 made a tool call, 2 were plain
+text and 4 used an imitation shape ADR-0012 does not detect.
 
 The dead text also stays in Pi's history, so a later rebuild (ADR-0003)
 replays it to the model as an example of the assistant's own behaviour.
@@ -43,9 +40,10 @@ replays it to the model as an example of the assistant's own behaviour.
 Option 2, plus one added shape and no replay of dead answers.
 
 1. After the corrective prompt, the turn ends as an error unless the
-   corrective response issues a Pi tool call or shows Vibe builtin tool
-   activity (the `read_file` builtin of ADR-0011 runs inside Vibe and never
-   becomes a Pi `toolCall`). A response the detector matches is still an error,
+   corrective response issues a Pi tool call or calls the `read_file` builtin
+   (ADR-0011; it runs inside Vibe and never becomes a Pi `toolCall`). No other
+   Vibe activity counts: tool discovery and a compaction are no work on the
+   task. A response the detector matches is still an error,
    as before. An abort keeps winning over both.
 2. When the detector matches, the error text is the one of ADR-0010. When it
    does not match, it is
@@ -67,9 +65,10 @@ Option 2, plus one added shape and no replay of dead answers.
 - A healthy answer that quotes a marker line and needs no tool ends as an
   error after the corrective prompt, where it was delivered before. The text
   stays visible in Pi; a later rebuild does not replay it.
-- Builtin activity includes calls Vibe's gate refused. A corrective response
-  with a refused builtin call and undetected imitation is still delivered as a
-  normal turn.
+- A refused `read_file` call counts too: a corrective response with such a
+  call and undetected imitation is still delivered as a normal turn.
+- A corrective response that only ran other Vibe builtins and answered in text
+  ends as an error.
 - Dead answers written before this change, and dead answers the detector does
   not recognise in the first place, are still replayed.
 - The trigger of the imitation is not addressed here.
