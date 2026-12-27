@@ -481,6 +481,13 @@ export const PERMISSION_OPTION_REJECT_ONCE = 'reject_once';
 export const UNIFIED_HARNESS_DISCOVERY_TOOL = 'search_tool_functions';
 
 /**
+ * Unified-harness code tool: MCP tools are programmatic functions that the
+ * model reaches only from code it runs with it (vibe-acp 3.2.0,
+ * docs/research/2026-12-02-pi-tool-path-on-vibe-3-2.md). Not a Pi tool.
+ */
+export const UNIFIED_HARNESS_CODE_TOOL = 'run_typescript';
+
+/**
  * The `session/new` `configOptions` entry id that carries the model list
  * (`{id:"model", category:"model", type:"select", options:[{value: alias,
  * name, description: apiModelId}]}`). ADR-0005/ADR-0007: the model list for

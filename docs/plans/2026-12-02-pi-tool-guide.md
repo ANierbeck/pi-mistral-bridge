@@ -22,7 +22,7 @@ tokens for one command.
 1. `src/tool-guide.ts` renders a section from the tool schemas the bridge
    serves: one `tools.mcp_<server>.pi__<name>({ … })` signature per tool, an
    example, and a sentence that the builtins are denied and no search is
-   needed.
+   needed. The latter holds when every served tool is listed.
 2. The rebuild prompt carries it between the system prompt and the history
    preamble. A delta turn does not repeat it.
 3. `HISTORY_PREAMBLE` points at that section instead of "the normal
