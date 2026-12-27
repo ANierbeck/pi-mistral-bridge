@@ -513,7 +513,7 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
     const h = makeProvider({ promptScript: textTurnScript });
     try {
       // a history that already contains a tool call and its result, so the
-      // transcript has the past tool-call / tool-result records that the
+      // transcript has a bridge record of the call that the
       // model must not imitate as text (ADR-0010)
       const messages: Message[] = [
         user('hi'),
@@ -549,14 +549,11 @@ describe('MistralProvider.streamSimple: text turn + delta reuse (ADR-0003)', () 
         text1.indexOf(HISTORY_PREAMBLE)
       );
       expect(text1.indexOf(HISTORY_PREAMBLE)).toBeLessThan(text1.indexOf('[user]\n'));
-      // the transcript itself carries the delimited past-tool records — and
+      // the transcript itself carries the bridge record (ADR-0040) — and
       // never the old `[tool pi__…]` shape the model imitated as text in a
       // real run (ADR-0010)
       expect(text1).toContain(
-        '--- past tool call pi__echo ---\n{"text":"ping"}\n--- end past tool call ---'
-      );
-      expect(text1).toContain(
-        '--- past tool result pi__echo (call-1) ---\nping\n--- end past tool result ---'
+        '[bridge record]\nThe bridge ran pi__echo for the assistant (call call-1).\nArguments: {"text":"ping"}\nOutput:\n> ping'
       );
       expect(text1).not.toContain('[tool pi__');
 
@@ -6168,10 +6165,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       // ADR-0039: the dead response's recorded text is not replayed
       expect(rebuildPrompt).not.toContain(DEAD_TEXT);
       expect(rebuildPrompt).toContain(
-        '--- past tool call pi__echo ---\n{"text":"hi"}\n--- end past tool call ---'
-      );
-      expect(rebuildPrompt).toContain(
-        `--- past tool result pi__echo (${call.id}) ---\nechoed hi\n--- end past tool result ---`
+        `[bridge record]\nThe bridge ran pi__echo for the assistant (call ${call.id}).\nArguments: {"text":"hi"}\nOutput:\n> echoed hi`
       );
       // the parked corrective call was released with an error, not left pending
       await waitFor(() => parked.current !== null, 'parked call released');
@@ -6347,7 +6341,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       expect(rendered).not.toContain(DEAD_TEXT);
       expect(rendered).toContain('corrective thinking');
       expect(rendered).toContain('recovered');
-      expect(rendered).toContain('--- past tool call pi__echo ---');
+      expect(rendered).toContain('The assistant requested pi__echo');
     } finally {
       await h.provider.dispose();
     }

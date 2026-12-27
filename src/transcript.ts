@@ -10,11 +10,11 @@
  * - {@link renderTranscript} renders a Pi message list as one compact
  *   plain-text prompt body for a REBUILD. The system prompt is NOT included
  *   here (the provider prepends it and {@link HISTORY_PREAMBLE} separately);
- *   user/assistant text is kept in full; tool calls and tool results
- *   render as delimited past-tool records (`--- past tool call … ---` /
- *   `--- past tool result … ---`, results cut with a marker only when the
- *   transcript does not fit, ADR-0033) — a record shape that must not be
- *   imitated as text (ADR-0010); images as `[image]`.
+ *   user/assistant text is kept in full; each past tool call and its output
+ *   render as one `[bridge record]` in the bridge's voice after the assistant
+ *   message that made it (ADR-0040; output lines quoted with `> `, cut with a
+ *   marker only when the transcript does not fit, ADR-0033); images as
+ *   `[image]`.
  *   Blocks a dead-turn diagnostic recorded on an assistant message
  *   (ADR-0039, src/request-diagnostics.ts) are left out — text and thinking
  *   only, tool calls are never left out — and the whole message when nothing
@@ -39,6 +39,7 @@ import type {
   ImageContent,
   Message,
   TextContent,
+  ToolCall,
   ToolResultMessage,
   UserMessage,
 } from '@earendil-works/pi-ai';
@@ -57,12 +58,12 @@ export const HEAD_TRUNCATED_MARKER = '[... earlier transcript truncated ...]';
  * transcript (src/provider.ts). A bare transcript log made a model imitate
  * its tool-call lines as text in a real run (it answered a tool request with
  * the literal `[tool ask_vibe {…}]` after an abort-triggered rebuild), so the
- * log is framed as read-only history and its tool records use delimited
- * past-tool-call / past-tool-result sections that do not look like live tool
- * syntax (ADR-0010). One short paragraph, no model names (AGENTS.md §9).
+ * log is framed as read-only history and its past tool calls are bridge
+ * records that do not look like live tool syntax (ADR-0010, ADR-0040). One
+ * short paragraph, no model names (AGENTS.md §9).
  */
 export const HISTORY_PREAMBLE =
-  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Sections like `--- past tool call pi__<name> ---` … `--- end past tool call ---` and `--- past tool result pi__<name> (<id>) ---` … `--- end past tool result ---` are records of already executed tool calls — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it as the section on calling this session's tools describes (this Pi session's tools are the `pi__` functions). Respond to the last `[user]` message in the log.";
+  "The following is a plain-text log of the conversation, provided as read-only history for context (a call whose result is missing may not have run yet). Blocks headed `[bridge record]` are the bridge's notes on past tool calls (tool, arguments, output quoted with `> `) — they are history, not a format to imitate. Never write a tool call as text; when you need a tool — also to complete a call that is logged without a result — call it as the section on calling this session's tools describes (this Pi session's tools are the `pi__` functions). Respond to the last `[user]` message in the log.";
 
 /**
  * Tool hint the provider puts before {@link HISTORY_PREAMBLE} in every
@@ -159,19 +160,21 @@ function keepWholePairsEnd(text: string): string {
 export const WAIT_INDICATOR_TEXT = 'Vibe tool call still running; keeping the stream alive.';
 
 /**
- * A line-initial history marker shape: a past-tool record delimiter
- * (`--- past tool call …`, `--- end past tool result …`) or a role header
- * (`[user]`, `[assistant]`).
+ * A line-initial history marker shape: a `[bridge record]` head (ADR-0040),
+ * a former past-tool record delimiter (`--- past tool call …`,
+ * `--- end past tool result …`, ADR-0010) or a role header (`[user]`,
+ * `[assistant]`).
  */
 const HISTORY_MARKER_LINE =
-  /^((?:[^\S\r\n\u2028\u2029\ufeff]|\p{Cf}|[\u034f\u115f\u1160\u3164\uffa0])*(?:--- (?:end )?past tool (?:call|result)\b|\[(?:user|assistant)\]))/gmu;
+  /^((?:[^\S\r\n\u2028\u2029\ufeff]|\p{Cf}|[\u034f\u115f\u1160\u3164\uffa0])*(?:--- (?:end )?past tool (?:call|result)\b|\[(?:user|assistant|bridge record)\]))/gmu;
 
 /**
- * Untrusted content (user text, tool-result bodies, assistant text and
- * thinking) must not forge the bridge-generated history structure: a line
- * that starts like a record delimiter or a role header is quoted with `> `,
- * so only the bridge's own records and `[user]` / `[assistant]` headers sit at
- * a line start. Leading blanks are any whitespace except line terminators
+ * Untrusted content (user text, assistant text and thinking; tool output is
+ * quoted as a whole, {@link quoteLines}) must not forge the bridge-generated
+ * history structure: a line that starts like a record head, a former record
+ * delimiter or a role header is quoted with `> `, so only the bridge's own
+ * records and `[user]` / `[assistant]` headers sit at a line start. Leading
+ * blanks are any whitespace except line terminators
  * (NBSP, vertical tab, form feed, Unicode spaces), every Unicode format
  * character (`Cf`: zero-width characters, BOM, bidi marks and isolates, soft
  * hyphen, invisible operators) and the invisible fillers that are not `Cf`
@@ -187,18 +190,30 @@ function neutralizeHistoryMarkers(text: string): string {
 /**
  * A record identifier (tool name, tool call id) as one line: any whitespace
  * run, newlines included, collapses to a single space, so the identifier
- * cannot break the record head or start a line of its own.
+ * cannot break the record's sentence or start a line of its own.
  */
 function singleLine(identifier: string): string {
   return identifier.replace(/\s+/g, ' ');
 }
 
-/** User/tool-result content as text: text blocks neutralized ({@link neutralizeHistoryMarkers}: forged record delimiters and role headers quoted), images as `[image]`. */
-function renderContent(content: string | (TextContent | ImageContent)[]): string {
-  if (typeof content === 'string') return neutralizeHistoryMarkers(content);
+/** User/tool-result content as text: each text block through `textOf`, images as `[image]`. */
+function renderContent(
+  content: string | (TextContent | ImageContent)[],
+  textOf: (text: string) => string
+): string {
+  if (typeof content === 'string') return textOf(content);
   return content
-    .map((block) => (block.type === 'text' ? neutralizeHistoryMarkers(block.text) : '[image]'))
+    .map((block) => (block.type === 'text' ? textOf(block.text) : '[image]'))
     .join('\n');
+}
+
+/**
+ * Prefixes every line with `> `, after every break that starts a line for the
+ * history-marker regex (CR, LF, U+2028, U+2029), so tool output cannot put
+ * anything at a line start.
+ */
+function quoteLines(text: string): string {
+  return `> ${text.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}`;
 }
 
 /**
@@ -212,47 +227,97 @@ function escapeLineSeparators(json: string): string {
 }
 
 /**
- * One assistant message as transcript text. ADR-0039: the blocks a dead-turn
- * diagnostic recorded on the message are left out — text and thinking blocks
- * only, tool calls are never left out. Returns null when the diagnostic
- * leaves nothing at all: the whole message is then left out of the
- * transcript. A message without the diagnostic renders exactly as before.
+ * The text and thinking of one assistant message as transcript text; its tool
+ * calls render separately ({@link renderBridgeRecord}). ADR-0039: the blocks a
+ * dead-turn diagnostic recorded on the message are left out — text and
+ * thinking only, tool calls are never left out. Returns null when the message
+ * gets no `[assistant]` part: nothing is left and it either made tool calls
+ * (ADR-0040) or carries the diagnostic.
  */
 function renderAssistant(message: AssistantMessage): string | null {
   const recorded = deadTurnBlocks(message);
   const recordedSet = recorded === null ? null : new Set(recorded);
-  const kept = message.content
-    .map((block, index) => ({ block, index }))
+  const kept = message.content.flatMap((block, index) => {
+    if (block.type === 'toolCall' || recordedSet?.has(index) === true) return [];
+    if (block.type === 'text') return [neutralizeHistoryMarkers(block.text)];
     // the heartbeat's keep-alive indicator (ADR-0031) is bridge-generated, not
     // the model's own thinking: it must never enter a later prompt as prior
     // assistant content, where it could confuse the model
-    .filter(({ block }) => !(block.type === 'thinking' && block.thinking === WAIT_INDICATOR_TEXT))
-    .filter(
-      ({ block, index }) =>
-        recordedSet === null || block.type === 'toolCall' || !recordedSet.has(index)
-    );
-  if (kept.length === 0 && recordedSet !== null) return null;
-  return kept
-    .map(({ block }) => {
-      if (block.type === 'text') return neutralizeHistoryMarkers(block.text);
-      if (block.type === 'thinking') return neutralizeHistoryMarkers(block.thinking);
-      // tool call: a delimited record of a call that already ran (the Pi
-      // tool name as the bridge publishes it to Vibe); the old `[tool …]`
-      // line shape was imitated as text by the model in a real run (ADR-0010)
-      return [
-        `--- past tool call ${PI_TOOL_PREFIX}${singleLine(block.name)} ---`,
-        escapeLineSeparators(canonicalJson(block.arguments)),
-        '--- end past tool call ---',
-      ].join('\n');
-    })
-    .join('\n');
+    if (block.thinking === WAIT_INDICATOR_TEXT) return [];
+    return [neutralizeHistoryMarkers(block.thinking)];
+  });
+  const madeCalls = message.content.some((block) => block.type === 'toolCall');
+  if (kept.length === 0 && (madeCalls || recordedSet !== null)) return null;
+  return kept.join('\n');
 }
 
-function renderToolResult(message: ToolResultMessage, maxToolResultChars: number): string {
-  // a delimited record, mirroring the past-tool-call sections (ADR-0010):
-  // the head names the tool and call id, the body the (truncated) result
-  const head = `--- past tool result ${PI_TOOL_PREFIX}${singleLine(message.toolName)} (${singleLine(message.toolCallId)}) ---`;
-  return `${head}\n${truncate(renderContent(message.content), maxToolResultChars)}\n--- end past tool result ---`;
+/** One past tool call of a rebuild transcript; a part the history lacks is null. */
+interface PastToolCall {
+  name: string;
+  id: string;
+  argumentsJson: string | null;
+  result: ToolResultMessage | null;
+}
+
+/**
+ * A past tool call and its output as one record in the bridge's voice
+ * (ADR-0040): the former call-shaped sections in the assistant's turn were
+ * imitated as text. The output is cut to `maxToolResultChars`, then quoted.
+ */
+function renderBridgeRecord(call: PastToolCall, maxToolResultChars: number): string {
+  const tool = `${PI_TOOL_PREFIX}${singleLine(call.name)}`;
+  const id = singleLine(call.id);
+  const lines = [
+    '[bridge record]',
+    // without a result the call is not known to have run
+    call.result === null
+      ? `The assistant requested ${tool} (call ${id}).`
+      : `The bridge ran ${tool} for the assistant (call ${id}).`,
+  ];
+  if (call.argumentsJson !== null) lines.push(`Arguments: ${call.argumentsJson}`);
+  if (call.result === null) {
+    lines.push('Output: none recorded (the call may not have run).');
+  } else {
+    const output = renderContent(call.result.content, (text) => text);
+    lines.push('Output:', quoteLines(truncate(output, maxToolResultChars)));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Pairs tool calls with later results of the same id, in call order. A call id
+ * may repeat in a later turn, so a result closes its call, and a newer
+ * assistant message using the id supersedes unanswered older calls.
+ */
+function pairToolResults(
+  messages: readonly Message[]
+): Map<ToolCall | ToolResultMessage, ToolResultMessage> {
+  const pairs = new Map<ToolCall | ToolResultMessage, ToolResultMessage>();
+  const open = new Map<string, ToolCall[]>();
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      const made = new Map<string, ToolCall[]>();
+      for (const block of message.content) {
+        if (block.type !== 'toolCall') continue;
+        const queue = made.get(block.id);
+        if (queue === undefined) made.set(block.id, [block]);
+        else queue.push(block);
+      }
+      for (const [id, queue] of made) open.set(id, queue);
+    } else if (message.role === 'toolResult') {
+      const call = open.get(message.toolCallId)?.shift();
+      if (call === undefined) continue;
+      pairs.set(call, message);
+      pairs.set(message, message);
+    }
+  }
+  return pairs;
+}
+
+/** Where the line holding `index` starts, for every break {@link quoteLines} quotes after. */
+function lineStartBefore(text: string, index: number): number {
+  const breaks = ['\n', '\r', '\u2028', '\u2029'];
+  return Math.max(...breaks.map((lineBreak) => text.lastIndexOf(lineBreak, index - 1))) + 1;
 }
 
 /**
@@ -271,7 +336,9 @@ function keepTail(text: string, maxChars: number): string {
   // a cut inside a quoted forged header (`> [user]` -> `[user]`) must not
   // restore it. The bridge's own later headers are left untouched. Quoting
   // adds two characters at most: leading characters are dropped until the
-  // result fits maxChars again.
+  // result fits maxChars again. A cut inside a quoted line (`> `, tool
+  // output) quotes the kept rest, so it stays recognisable as output; a cut on
+  // a line start, or on the break that ends a line, adds nothing.
   for (let start = cut; ; start += 1) {
     // never start inside a surrogate pair: the lone low half is dropped
     if (isLowSurrogate(text.charCodeAt(start)) && isHighSurrogate(text.charCodeAt(start - 1))) {
@@ -280,7 +347,14 @@ function keepTail(text: string, maxChars: number): string {
     if (start >= text.length || text[start - 1] === '\n') return marker + text.slice(start);
     const lineEnd = text.indexOf('\n', start);
     const fragmentEnd = lineEnd === -1 ? text.length : lineEnd;
-    const kept = neutralizeHistoryMarkers(text.slice(start, fragmentEnd)) + text.slice(fragmentEnd);
+    const fragment = text.slice(start, fragmentEnd);
+    const lineStart = lineStartBefore(text, start);
+    const cutInQuote =
+      lineStart < start &&
+      !/^(?:[\n\r\u2028\u2029]|$)/.test(fragment) &&
+      text.startsWith('> ', lineStart);
+    const kept =
+      (cutInQuote ? `> ${fragment}` : neutralizeHistoryMarkers(fragment)) + text.slice(fragmentEnd);
     if (marker.length + kept.length <= maxChars) return marker + kept;
   }
 }
@@ -300,27 +374,41 @@ export function renderTranscript(
   const maxChars = limitOrDefault(options.maxChars, Number.POSITIVE_INFINITY);
   const maxToolResultChars = limitOrDefault(options.maxToolResultChars, Number.POSITIVE_INFINITY);
   const parts: string[] = [];
-  const toolResults: { index: number; message: ToolResultMessage }[] = [];
+  const outputRecords: { index: number; call: PastToolCall }[] = [];
+  const addRecord = (call: PastToolCall): void => {
+    if (call.result !== null) outputRecords.push({ index: parts.length, call });
+    parts.push(renderBridgeRecord(call, maxToolResultChars));
+  };
+  // a paired result (its own key) renders with its call, not at its position
+  const pairs = pairToolResults(messages);
   for (const message of messages) {
     if (message.role === 'system') continue;
-    if (message.role === 'user') parts.push(`[user]\n${renderContent(message.content)}`);
-    else if (message.role === 'assistant') {
+    if (message.role === 'user') {
+      parts.push(`[user]\n${renderContent(message.content, neutralizeHistoryMarkers)}`);
+    } else if (message.role === 'assistant') {
       const rendered = renderAssistant(message);
-      // ADR-0039: a dead-turn message with nothing left but recorded blocks
-      // is left out of the rebuild transcript entirely
       if (rendered !== null) parts.push(`[assistant]\n${rendered}`);
-    } else {
-      toolResults.push({ index: parts.length, message });
-      parts.push(renderToolResult(message, maxToolResultChars));
+      for (const block of message.content) {
+        if (block.type !== 'toolCall') continue;
+        addRecord({
+          name: block.name,
+          id: block.id,
+          argumentsJson: escapeLineSeparators(canonicalJson(block.arguments)),
+          result: pairs.get(block) ?? null,
+        });
+      }
+    } else if (!pairs.has(message)) {
+      const { toolName: name, toolCallId: id } = message;
+      addRecord({ name, id, argumentsJson: null, result: message });
     }
   }
   // a given cap (not missing, not NaN) already applied to every result above
   if (Number.isNaN(options.maxToolResultChars ?? Number.NaN)) {
     let length = parts.join('\n\n').length;
-    for (const { index, message } of toolResults) {
+    for (const { index, call } of outputRecords) {
       if (length <= maxChars) break;
       const full = parts[index] ?? '';
-      const shortened = renderToolResult(message, DEFAULT_MAX_TOOL_RESULT_CHARS);
+      const shortened = renderBridgeRecord(call, DEFAULT_MAX_TOOL_RESULT_CHARS);
       // just above the cap the marker is longer than what the cut removes
       if (shortened.length >= full.length) continue;
       length += shortened.length - full.length;
@@ -345,16 +433,23 @@ export function renderTranscript(
  * string content, otherwise ACP content blocks (any user message with array
  * content, text-only included; text and image blocks pass through so Vibe
  * sees images). Non-user messages (not produced by the delta flow in
- * src/session-map.ts) fall back to their transcript rendering as one text
- * block.
+ * src/session-map.ts) fall back to their transcript rendering, one text block
+ * per consecutive run so a call stays with its result.
  */
 export function renderDelta(newMessages: readonly Message[]): string | acp.ContentBlock[] {
   if (newMessages.length === 0) return '';
   const blocks: acp.ContentBlock[] = [];
   const texts: string[] = [];
   let allPlainUserText = true;
+  let run: Message[] = [];
+  const flushRun = (): void => {
+    if (run.length === 0) return;
+    blocks.push({ type: 'text', text: renderTranscript(run) });
+    run = [];
+  };
   for (const message of newMessages) {
     if (message.role === 'user') {
+      flushRun();
       if (typeof message.content === 'string') {
         texts.push(message.content);
         blocks.push({ type: 'text', text: message.content });
@@ -370,9 +465,10 @@ export function renderDelta(newMessages: readonly Message[]): string | acp.Conte
       }
     } else {
       allPlainUserText = false;
-      blocks.push({ type: 'text', text: renderTranscript([message]) });
+      run.push(message);
     }
   }
+  flushRun();
   return allPlainUserText ? texts.join('\n\n') : blocks;
 }
 
@@ -382,10 +478,10 @@ export function renderDelta(newMessages: readonly Message[]): string | acp.Conte
 const IMITATED_TOOL_CALL_TEXT_PATTERN = /^[ \t]*\[tool [A-Za-z0-9_.-]+ \{/m;
 
 /**
- * Line-initial bridge transcript marker ("--- past tool call/result pi__<name>"),
+ * Line-initial former transcript marker ("--- past tool call/result pi__<name>"),
  * optionally markdown-blockquoted — after a post-compaction rebuild some models
- * fabricate whole transcript turns (call and result) as plain text in the
- * bridge's own rendered marker format instead of calling tools.
+ * fabricated whole transcript turns (call and result) as plain text in the
+ * bridge's then rendered marker format instead of calling tools.
  */
 const IMITATED_TRANSCRIPT_MARKER_PATTERN =
   /^[ \t]*(?:>[ \t]*)*--- past tool (?:call|result) pi__[A-Za-z0-9_.-]+/m;
@@ -401,12 +497,16 @@ const IMITATED_TRANSCRIPT_MARKER_PATTERN =
 const IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN =
   /^[ \t]*(?:>[ \t]*)*--- run_typescript ---[ \t\r]*$/m;
 
+/** A line-initial `[bridge record]` head (ADR-0040), optionally markdown-blockquoted. */
+const IMITATED_BRIDGE_RECORD_PATTERN = /^[ \t]*(?:>[ \t]*)*\[bridge record\]/m;
+
 /**
  * Detects a dead turn (ADR-0010, ADR-0039): the response contains no real
  * `toolCall` block, but its text starts a line with tool-call-shaped text
- * (`[tool <name> {…}]`), with one of the bridge's own transcript markers
- * (`--- past tool call/result pi__<name>`, optionally blockquoted), or with
- * a `--- run_typescript ---` header line (ADR-0039) — the model wrote a tool
+ * (`[tool <name> {…}]`), with a `[bridge record]` head (ADR-0040) or one of
+ * the former transcript markers (`--- past tool call/result pi__<name>`), both
+ * optionally blockquoted, or with a `--- run_typescript ---` header line
+ * (ADR-0039) — the model wrote a tool
  * call (or a whole past-tool record) as literal text instead of calling it.
  * A response with at least one real toolCall block is never dead: such text
  * can then be quoted text.
@@ -417,6 +517,7 @@ export function findImitatedToolCallText(content: AssistantMessage['content']): 
     (block) =>
       block.type === 'text' &&
       (IMITATED_TOOL_CALL_TEXT_PATTERN.test(block.text) ||
+        IMITATED_BRIDGE_RECORD_PATTERN.test(block.text) ||
         IMITATED_TRANSCRIPT_MARKER_PATTERN.test(block.text) ||
         IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN.test(block.text))
   );
