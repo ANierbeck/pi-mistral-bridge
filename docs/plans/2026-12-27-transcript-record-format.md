@@ -1,7 +1,7 @@
 # Plan: replayed tool calls must not invite imitation
 
-**Status:** in progress (approved 2026-12-27; tasks 1–5 done the same day; the
-comparison was inconclusive, acceptance of ADR-0040 is open).
+**Status:** done (2026-12-27, merged with PR #133; the comparison run was
+inconclusive).
 
 **Problem:** After a rebuild, models write the replayed
 `--- past tool call ---` sections back as text instead of calling tools.
@@ -10,9 +10,10 @@ comparison was inconclusive, acceptance of ADR-0040 is open).
 replay each call and its output as one `[bridge record]` in the bridge's voice.
 Measurement: [dead-turn shapes](../research/2026-12-27-dead-turn-shapes.md).
 
-**Open decisions:** acceptance of ADR-0040. The
+**Open decisions:** none. The
 [comparison run](../research/2026-12-27-transcript-format-comparison.md) did
-not reproduce imitation in either format.
+not reproduce imitation in either format, so the effect is still to be read
+from real session logs.
 
 **Verified against:** `1eb55d1`, pi 1.12.0, vibe-acp 3.2.3.
 
