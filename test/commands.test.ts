@@ -301,11 +301,11 @@ describe('formatDoctorReport', () => {
       models: [],
       aliasByApiId: new Map(),
       discovery: null,
-      notRegisteredReason: 'collides with a provider Pi already registers',
+      notRegisteredReason: 'collides with a Pi builtin provider name',
       nodeVersion: 'v22.19.0',
       now: NOW,
     });
-    expect(report).toContain('hint: collides with a provider Pi already registers');
+    expect(report).toContain('hint: collides with a Pi builtin provider name');
   });
 
   it('still hints at a failed refresh when older models remain registered', () => {
@@ -372,7 +372,7 @@ describe('doctor discovery line after a provider-name collision', () => {
       models: [],
       aliasByApiId: new Map(),
       discovery: null,
-      notRegisteredReason: 'collides with a provider Pi already registers',
+      notRegisteredReason: 'collides with a Pi builtin provider name',
       nodeVersion: 'v22.19.0',
       now: NOW,
     });
