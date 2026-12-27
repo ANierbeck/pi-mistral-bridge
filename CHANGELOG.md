@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 Semantic Versioning.
 
+## Unreleased
+
+### Changed
+
+- Documentation correction (ADR-0037): in print and JSON mode the output of
+  the bridge's commands arrives on stderr, because Pi redirects stdout in
+  non-interactive modes. TUI and RPC mode show it through `ui.notify`. This
+  corrects the documentation; the bridge's behaviour is unchanged.
+
 ## 0.6.0 - 2026-12-26
 
 ### Added

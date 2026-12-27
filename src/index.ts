@@ -129,7 +129,7 @@ export interface RegisterMistralProviderDeps {
   logDir?: string | undefined;
   /** Home directory for the doctor report's config paths; defaults to `os.homedir()`. */
   home?: string | undefined;
-  /** Headless sink for command output (print/json mode); defaults to stdout. */
+  /** Headless sink for command output (print/json mode); defaults to the process's standard output. */
   commandWrite?: ((text: string) => void) | undefined;
 }
 
