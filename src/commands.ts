@@ -90,7 +90,7 @@ export interface RegisterBridgeCommandsOptions {
   nodeVersion?: string | undefined;
 }
 
-/** "just now" / "12 s" / "3 min" / "2 h" from an age in milliseconds. */
+/** "just now" / "12 s ago" / "3 min ago" / "2 h ago" from an age in milliseconds. */
 export function formatAge(ageMs: number): string {
   const seconds = Math.max(0, Math.round(ageMs / 1000));
   if (seconds < 1) return 'just now';
@@ -182,7 +182,7 @@ export function formatDoctorReport(input: DoctorReportInput): string {
           })`
         : 'disabled'
     }`,
-    `debug log: ${config.debug ? `on (${bridgeLogDir(input.home, input.env)}, redacted)` : 'off'}`,
+    `debug log: ${config.debug ? `on (${bridgeLogDir(input.home, input.env)}, only bearer tokens redacted)` : 'off'}`,
     `timeouts: tool ${config.toolPreTimeoutMs} ms, abort ${config.abortWatchdogMs} ms, ` +
       `discovery ${config.discoveryTimeoutMs} ms, startup ${config.startupDiscoveryTimeoutMs} ms, ` +
       `idle ${config.processIdleTimeoutMs} ms, refresh ${config.modelRefreshIntervalMs} ms`,

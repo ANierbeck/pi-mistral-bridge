@@ -184,7 +184,10 @@ describe('formatDoctorReport', () => {
     });
     expect(report).toContain(`${join(moved, 'mistral-bridge.json')} (absent)`);
     expect(report).not.toContain(join(HOME, '.pi', 'agent', 'mistral-bridge.json'));
-    expect(report).toContain(`debug log: on (${join(moved, 'logs', 'mistral-bridge')}, redacted)`);
+    // AcpDebugLog redacts tokens only, so the line must not claim the log is redacted
+    expect(report).toContain(
+      `debug log: on (${join(moved, 'logs', 'mistral-bridge')}, only bearer tokens redacted)`
+    );
   });
 
   it('shows the model list source, its age, the vibe-acp version and the cache switch (ADR-0032)', () => {

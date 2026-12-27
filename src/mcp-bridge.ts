@@ -568,7 +568,6 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     log('released_all_parked', { scope: state.label, reason });
   }
 
-  /** Closes one scope's state: answers its parked calls, drops its queued batches, stops accepting its token. */
   /** Moves a closed scope's token into the bounded redaction retention (FIFO). */
   function retireToken(token: string): void {
     closedTokens.push(token);
@@ -577,6 +576,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
     }
   }
 
+  /** Closes one scope's state: answers its parked calls, drops its queued batches, stops accepting its token. */
   function closeScopeState(state: ScopeState): number {
     if (state.closed) return 0;
     state.closed = true;

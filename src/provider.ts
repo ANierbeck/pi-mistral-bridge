@@ -277,7 +277,8 @@ function zeroUsage(): Usage {
  * The reading Pi gets for an ACP session whose rebuild cut its history: Vibe
  * counts only what it was sent, so the omitted tokens are added to
  * `totalTokens` (ADR-0033). An all-zero usage means "unknown" and stays so.
- * Returns a copy: the ACP client reuses its usage objects.
+ * Returns the input itself when there is nothing to add, otherwise a copy (the
+ * ACP client reuses its usage objects).
  */
 function withOmitted(usage: Usage, omitted: number): Usage {
   if (omitted === 0 || usage.totalTokens === 0) return usage;
@@ -943,7 +944,7 @@ export class MistralProvider {
     }
   }
 
-  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + PROVIDER_TOOL_GUIDANCE + HISTORY_PREAMBLE + transcript. */
+  /** Rebuild flow: close the old ACP session, open a new one, prompt = system prompt + PROVIDER_TOOL_GUIDANCE + tool guide + HISTORY_PREAMBLE + transcript. */
   private async runRebuild(
     args: RebuildArgs,
     bridge: McpBridge,
@@ -1835,7 +1836,8 @@ export class MistralProvider {
    * Classifies a prompt failure and, while the current turn is still open,
    * reports a quota failure to Pi (see {@link reportRateLimit}) before the
    * terminal error event. A turn that already ended (parked / disposed) has no
-   * terminal event to precede, so nothing is reported. Returns the classified
+   * terminal event to precede, and an aborted turn is not reported either, so
+   * nothing is reported then. Returns the classified
    * error for finishTurn.
    */
   private async reportRateLimitBeforeEnd(
