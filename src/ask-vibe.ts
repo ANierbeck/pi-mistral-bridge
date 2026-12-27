@@ -451,12 +451,12 @@ export class AskVibeManager {
         // prompt + set_mode failures: quota prefix / auth hint / aborted / crashed (acp-client)
         const classified = classifyAcpError(error);
         details.error = classified.kind;
-        // 'aborted' here is the abort watchdog: session/cancel did not settle the
-        // prompt. After a user abort Vibe may also exit or fail the prompt instead.
-        const text =
-          classified.kind === 'aborted' || hooks.signal?.aborted
-            ? abortedText(classified.message, answer, details)
-            : classified.message;
+        // After a user abort Vibe may also exit or fail the prompt instead of
+        // settling it. The signal alone decides: 'aborted' (abort watchdog) is only
+        // raised by session.cancel(), which runs only from onAbort above.
+        const text = hooks.signal?.aborted
+          ? abortedText(classified.message, answer, details)
+          : classified.message;
         return { content: [{ type: 'text', text }], details, isError: true };
       } finally {
         hooks.signal?.removeEventListener('abort', onAbort);

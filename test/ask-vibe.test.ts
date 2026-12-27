@@ -641,12 +641,20 @@ describe('ask_vibe abort result', () => {
     }
   );
 
-  it('leaves an error without a user abort unchanged, even after streamed text', async () => {
+  it('leaves an error without a user abort unchanged, even after streamed text and a touched file', async () => {
     const h = makeHarness({
       promptScript: async (params, agent) => {
         await sendUpdate(agent, params.sessionId, {
           sessionUpdate: 'agent_message_chunk',
           content: { type: 'text', text: 'Half of the answer' },
+        });
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tc-touched',
+          title: 'write_file',
+          status: 'in_progress',
+          rawInput: { file_path: '/tmp/changed.ts', content: '...' },
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.write' },
         });
         throw new acp.RequestError(-32603, 'turn torn down');
       },
@@ -654,7 +662,9 @@ describe('ask_vibe abort result', () => {
     try {
       const result = await execAsk(h, { question: 'q' }, { signal: new AbortController().signal });
       expect(result.details).toMatchObject({ error: 'protocol', answerLength: 18 });
-      expect(result.content[0].text).not.toContain('Half of the answer');
+      expect(result.details.filesTouched).toEqual(['/tmp/changed.ts']);
+      expect(result.content).toEqual([{ type: 'text', text: 'turn torn down' }]);
+      expect(result.isError).toBe(true);
     } finally {
       await h.manager.dispose();
     }
