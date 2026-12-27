@@ -26,8 +26,8 @@ Acknowledgments).
   anything under `~/.vibe/`; authentication is Vibe's own business
   (`vibe-acp --setup`). In the ACP `initialize` handshake the bridge
   identifies itself honestly as `pi-mistral-bridge` with its real version.
-- **Not a patch of Vibe** — it uses only the documented ACP protocol and
-  `vibe-acp` CLI flags.
+- **Not a patch of Vibe** — it talks to `vibe-acp` over ACP and configures it
+  through `VIBE_*` environment variables; it passes no command-line arguments.
 - **Not a replacement for the Vibe CLI** — run `vibe` yourself as usual.
 
 **Why it works.** `vibe-acp` speaks ACP natively (verified against
@@ -121,8 +121,8 @@ Pi redirects that in these modes, so it appears on **stderr**.
 ### Provider mode
 
 The bridge registers a Pi provider (default name `mistral-bridge`) whose models
-are the ones `vibe-acp` reports. For each Pi session it starts one ACP session
-to a per-model `vibe-acp` process whose only MCP server is the bridge's own
+are the ones `vibe-acp` reports. For each Pi session it holds one ACP session
+at a time (a history rebuild closes it and opens a new one) to a per-model `vibe-acp` process whose only MCP server is the bridge's own
 loopback MCP server. Each ACP session gets its own listener on `127.0.0.1`
 only, on its own random port, requiring its own random bearer token, and
 exposing the Pi session's current tools under the `pi__` prefix. A closed
@@ -154,9 +154,10 @@ calls and it is not configurable. The bridge therefore times Pi tools out
 pre-emptively at 55 s (configurable, capped at 60 s) and answers with an
 error result whose text is exactly `Pi tool did not finish within <n> ms
 (Vibe enforces a 60 s per-turn budget)` (`<n>` = the configured
-`toolPreTimeoutMs`); repeated identical calls are de-duplicated by a
-deterministic request id, because Vibe may retry timed-out calls and the
-server-side handler keeps running after a cancel.
+`toolPreTimeoutMs`); repeated identical calls within one turn are
+de-duplicated by a deterministic request id (each new prompt and each delivery
+of tool results starts a new turn), because Vibe may retry timed-out calls and
+the server-side handler keeps running after a cancel.
 
 **Policy note (honest risk).** Mistral states that use of Mistral harnesses
 via ACP with third-party tools is accepted, but does not explicitly say whether
@@ -220,8 +221,12 @@ is the `question` verbatim. See
   dead turn, the turn fails with a `mistral-bridge:` error (ADR-0010).
 - **Pi thinking levels come from what Vibe reports.** The levels Pi offers for
   a `mistral-bridge` model are the ones Vibe reports on the model's config
-  option (`_meta.thinking_levels`, vibe-acp 3.2.0+); a model that reports none
-  offers no thinking-level choice (ADR-0024).
+  option (`_meta.thinking_levels`, vibe-acp 3.2.0+); a model whose list is
+  empty (or holds only `off`) offers no thinking-level choice. When the option
+  carries no list at all (older `vibe-acp`), whether the model counts as a
+  reasoning model comes from Pi's builtin registry entry with the same model id
+  (without one it does not). Pi may then show its standard levels, but the
+  bridge passes none of them to Vibe, which keeps its own default (ADR-0024).
 - **Thinking-level turns assume Vibe's default provider.** A turn that runs at
   a Pi-chosen thinking level starts its `vibe-acp` process with a
   `VIBE_MODELS` entry that names Vibe's built-in `mistral` provider
@@ -369,10 +374,12 @@ file reads), `askVibe.autoApprove` (answers Vibe permission requests
 headless) and `debug` (persists full prompts and tool inputs/outputs to the
 debug log under your home directory) are honoured **only from the global
 file**. `askVibe.defaultMode` may be set from the project file only to
-**tighten** it (e.g. `edit` → `ask`), never to loosen it (ADR-0022). Such a key in the project file is ignored and produces a warning
-record of the form `project config key "<key>" ignored (global-only,
-ADR-0020): <path>`, naming the key and the project file path, never the
-value. **The warning is written to the error log only
+**tighten** it (e.g. `edit` → `ask`), never to loosen it (ADR-0022). A key
+ignored in the project file produces a warning record of the form
+`project config key "<key>" ignored (<reason>): <path>`, naming the key and the
+project file path, never the value. `<reason>` is `global-only, ADR-0020` for
+the global-only keys and `project may only tighten, ADR-0022` for an
+`askVibe.defaultMode` that would loosen the mode. **The warning is written to the error log only
 (`~/.pi/agent/logs/mistral-bridge/errors-<pid>.jsonl`, category
 `config-project-key-ignored`); it is not shown in Pi's UI.** If a project
 setting seems to have no effect, look there. If you used `debug` per project,
@@ -531,6 +538,19 @@ to anything under Vibe's own directory.
   to its own backoff.
 - **Authentication errors** from the model: run `vibe-acp --setup` — the
   bridge never handles credentials itself.
+- **Vibe's `read_file` is refused for a file in a temp directory** (`/tmp`,
+  `/var/folders`; a `permission-anomaly` record): this is deliberate. In
+  provider mode reads inside the working directory normally need no permission;
+  for a read outside it Vibe asks, and the bridge allows it only under
+  `providerAllowedReadPaths` (default `~/.pi/agent/skills` and
+  `~/.pi/agent/npm`). Temp directories are not in the default because they can
+  hold other programs' data. The model can read such a file with Pi's
+  `pi__read` tool instead. To let Vibe's `read_file` read there, set
+  `providerAllowedReadPaths` in the **global** `mistral-bridge.json` (a project
+  file cannot, ADR-0020). The value replaces the default, so list the default
+  directories too; the fixed deny list still wins. Symlinks are not resolved,
+  and on macOS `/tmp` and `/var` are links into `/private`, so list both
+  spellings.
 - **Config errors** name the file and key, e.g.
   `mistral-bridge.json at …: "toolPreTimeoutMs" must not exceed 60000 ms …`.
   Unknown keys only warn, as a record in `errors-<pid>.jsonl`

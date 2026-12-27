@@ -90,7 +90,7 @@ export interface RegisterBridgeCommandsOptions {
   nodeVersion?: string | undefined;
 }
 
-/** "just now" / "12 s" / "3 min" / "2 h" from an age in milliseconds. */
+/** "just now" / "12 s ago" / "3 min ago" / "2 h ago" from an age in milliseconds. */
 export function formatAge(ageMs: number): string {
   const seconds = Math.max(0, Math.round(ageMs / 1000));
   if (seconds < 1) return 'just now';

@@ -7,7 +7,8 @@
  *
  * The two option fields have different stability (research doc, Decision 3;
  * ADR-0007): the alias (`value`) is VOLATILE (observed to change between two
- * runs one minute apart), the API model id (`description`) is stable. So:
+ * runs one minute apart), the API model id (`description`) is stable (an
+ * option without a description falls back to its alias as the API id). So:
  *
  * - the registered Pi model id is the **API id** — ADR-0007: "Pi model ids
  *   are built as `<providerName>/<api id>`", so the user-visible id does not
@@ -69,7 +70,7 @@ export const FALLBACK_MAX_TOKENS = 8_192;
 
 /** One discovered model: the stable API id, the volatile alias, the display name, option-carried capabilities. */
 export interface DiscoveredModel {
-  /** The stable upstream API model id (`description` of the `model` option; ADR-0005) — the cache key and the registered Pi model id. */
+  /** The stable upstream API model id (`description` of the `model` option, falling back to the alias; ADR-0005) — the cache key and the registered Pi model id. */
   apiId: string;
   /** The volatile Vibe alias (`value` of the `model` option) — the process-pool key (`VIBE_ACTIVE_MODEL`, ADR-0007). */
   alias: string;
@@ -286,7 +287,10 @@ export interface ModelCatalogOptions {
   spawnChild?: SpawnChildFn | undefined;
   /** Error sink (refresh failures etc., ADR-0013); defaults to the error log in `logDir`. */
   onAnomaly?: ErrorSink | undefined;
-  /** Debug log dir; defaults to `~/.pi/agent/logs/mistral-bridge/`. */
+  /**
+   * Dir of the error log (used when `onAnomaly` is unset) and of the discovery
+   * process's debug log; defaults to `~/.pi/agent/logs/mistral-bridge/`.
+   */
   logDir?: string | undefined;
   /**
    * Pi registry lookup for capability enrichment (default: Pi's builtin
@@ -440,7 +444,10 @@ export class ModelCatalog {
     this.onModels = options.onModels;
   }
 
-  /** The current model list (empty until the first successful discovery). */
+  /**
+   * The current model list: empty until the first successful discovery, unless
+   * Pi's stored snapshot was installed before it ({@link applyStored}).
+   */
   get currentModels(): readonly ProviderModelConfig[] {
     return this.modelsValue;
   }

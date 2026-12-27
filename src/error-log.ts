@@ -131,7 +131,8 @@ const MAX_ERROR_NAME_LENGTH = 40;
  * A bounded identifier for the class of an error, or the `typeof` of a
  * non-error — never its message. `error.name` is a free string (a custom
  * error may set anything), so only its leading identifier run
- * (`[A-Za-z0-9_$]`, at most 40 chars) is kept; `Error` when there is none.
+ * (`[A-Za-z_$][A-Za-z0-9_$]*`, so it cannot start with a digit; at most 40
+ * chars) is kept; `Error` when there is none.
  */
 export function errorNameOf(error: unknown): string {
   if (error instanceof Error) {
