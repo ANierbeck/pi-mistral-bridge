@@ -61,7 +61,8 @@ Option 2, plus one added shape and no replay of dead answers.
 
 ## Consequences
 
-- A model that keeps imitating now always ends in a visible error.
+- A model that keeps imitating after the corrective prompt now ends in a
+  visible error, except in the `read_file` case below.
 - A healthy answer that quotes a marker line and needs no tool ends as an
   error after the corrective prompt, where it was delivered before. The text
   stays visible in Pi; a later rebuild does not replay it.
