@@ -11,8 +11,9 @@
  * - `/mistral-bridge.models [refresh]` lists the registered models; `refresh`
  *   runs a fresh discovery first (the same code path the 30 min timer uses).
  *
- * Output channel: `ctx.ui.notify` when Pi has a UI, stdout otherwise — never
- * the raw terminal while the TUI renders (ADR-0013: no runtime stderr).
+ * Output channel: `ctx.ui.notify` when Pi has a UI, the process's standard
+ * output otherwise (which Pi delivers on stderr, ADR-0037) — never the raw
+ * terminal while the TUI renders (ADR-0013: no runtime stderr).
  */
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -84,7 +85,7 @@ export interface RegisterBridgeCommandsOptions {
   /** Null when the bridge registered nothing (provider-name collision). */
   catalog: CommandCatalog | null;
   notRegisteredReason?: string | undefined;
-  /** Headless sink; defaults to stdout. */
+  /** Headless sink; defaults to the process's standard output. */
   write?: ((text: string) => void) | undefined;
   nodeVersion?: string | undefined;
 }

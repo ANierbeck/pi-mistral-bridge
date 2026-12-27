@@ -112,8 +112,9 @@ one category are rate-limited to one notification per minute per category, and
 the notified message carries the running total (`(N occurrences)`); the error
 log records every event unsuffixed. Warning categories include
 `provider-tool-set-changed`, `provider-no-tools`, `usage-implausible` and
-`vibe-compaction`. In print/json mode (`hasUI: false`) command output goes to
-stdout; TUI and RPC modes show it through `ui.notify`.
+`vibe-compaction`. TUI and RPC modes show command output through `ui.notify`.
+In print/json mode (`hasUI: false`) the bridge writes it to standard output;
+Pi redirects that in these modes, so it appears on **stderr**.
 
 ## The two modes
 
