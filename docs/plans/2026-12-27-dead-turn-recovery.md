@@ -1,6 +1,7 @@
 # Plan: a dead turn must not end silently
 
-**Status:** in progress (2026-12-27; owner approved the proposal the same day).
+**Status:** done (2026-12-27; owner approved the proposal and accepted ADR-0039
+the same day; merged with PR #132).
 
 **Problem:** A model writes tool calls as text. The bridge detects only two
 shapes (ADR-0010, ADR-0012). After the corrective prompt a response in any
@@ -13,7 +14,7 @@ require a tool call after the corrective prompt, detect the
 transcripts.
 Measurement: [dead-turn shapes](../research/2026-12-27-dead-turn-shapes.md).
 
-**Open decisions:** acceptance of ADR-0039 (before merge).
+**Open decisions:** none.
 
 **Verified against:** `a01c0db`, pi 1.12.0, vibe-acp 3.2.3. No real
 `vibe-acp` run: unit tests against the fake ACP agent only.
