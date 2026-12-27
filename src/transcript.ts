@@ -401,8 +401,9 @@ function canonicalUserContent(content: UserContent): unknown {
 
 /**
  * Canonical form of one message for {@link digestMessages}: role + content
- * only, plus `toolName` and `isError` of a toolResult. Timestamps, usage, ids (toolCall ids, response ids) and every other
- * field Pi may regenerate are dropped.
+ * only, plus `toolName` and `isError` of a toolResult. Timestamps, usage, ids
+ * (toolCall ids, response ids) and every other field Pi may regenerate are
+ * dropped.
  */
 function canonicalMessage(message: Message): unknown {
   switch (message.role) {
@@ -433,8 +434,9 @@ function canonicalMessage(message: Message): unknown {
 
 /**
  * Stable sha256 over the canonical serialization of role + content of every
- * message, plus `toolName` and `isError` of a toolResult (ADR-0003): the same logical history digests identically no matter
- * which ids/timestamps/usage Pi attached, and any content change flips it.
+ * message, plus `toolName` and `isError` of a toolResult (ADR-0003): the same
+ * logical history digests identically no matter which ids/timestamps/usage Pi
+ * attached, and any content change flips it.
  */
 export function digestMessages(messages: readonly Message[]): string {
   return createHash('sha256')

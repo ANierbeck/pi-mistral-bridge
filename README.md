@@ -122,8 +122,9 @@ Pi redirects that in these modes, so it appears on **stderr**.
 
 The bridge registers a Pi provider (default name `mistral-bridge`) whose models
 are the ones `vibe-acp` reports. For each Pi session it holds one ACP session
-at a time (a history rebuild closes it and opens a new one) to a per-model `vibe-acp` process whose only MCP server is the bridge's own
-loopback MCP server. Each ACP session gets its own listener on `127.0.0.1`
+at a time to a per-model `vibe-acp` process whose only MCP server is the
+bridge's own loopback MCP server. A history rebuild closes the session and
+opens a new one. Each ACP session gets its own listener on `127.0.0.1`
 only, on its own random port, requiring its own random bearer token, and
 exposing the Pi session's current tools under the `pi__` prefix. A closed
 session's port refuses connections.
@@ -155,9 +156,9 @@ pre-emptively at 55 s (configurable, capped at 60 s) and answers with an
 error result whose text is exactly `Pi tool did not finish within <n> ms
 (Vibe enforces a 60 s per-turn budget)` (`<n>` = the configured
 `toolPreTimeoutMs`); repeated identical calls within one turn are
-de-duplicated by a deterministic request id (each new prompt and each delivery
-of tool results starts a new turn), because Vibe may retry timed-out calls and
-the server-side handler keeps running after a cancel.
+de-duplicated by a deterministic request id (each new request from Pi, a prompt
+or a delivery of tool results, starts a new turn), because Vibe may retry
+timed-out calls and the server-side handler keeps running after a cancel.
 
 **Policy note (honest risk).** Mistral states that use of Mistral harnesses
 via ACP with third-party tools is accepted, but does not explicitly say whether
@@ -394,7 +395,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
 | `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
-| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/` (authorization headers and tokens redacted). Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
+| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Redaction covers only tokens (see [Security notes](#security-notes)), so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
@@ -403,7 +404,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `startupDiscoveryTimeoutMs` | `10000`   | How long Pi's model setup waits for the first model discovery when no stored snapshot exists yet, before startup continues anyway (quiet warning; the discovery keeps running in the background, so the models still appear once it finishes). Not used while a snapshot is served. |
 | `modelCache`            | `true`        | ADR-0032: keep the discovered model list in Pi's own model store and serve it at startup without spawning `vibe-acp`. `false` ignores the stored snapshot, persists nothing and discovers on every start. |
 | `modelRefreshIntervalMs`| `1800000`     | Background refresh interval for the model list; when the list changes, the provider is registered again with the same configuration so Pi serves and stores the new list. |
-| `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"` from Vibe's `read_file` builtin only, ADR-0016; a missing or other tool name is rejected) may touch; all reported locations must be under an allowed prefix and none under a denied one. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. An empty global array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json`, `models.json`, all of `~/.vibe` and an inherited `VIBE_HOME`) always wins. Limitations (ADR-0015): locations must be absolute; comparison is normalized-lexical (`..` / `.` segments are resolved; symlinks and Unicode-normalization variants such as NFC/NFD are not); denied prefixes are compared case-insensitively (not NFC/NFD-folded), allowed prefixes case-sensitively (ADR-0017); a relative `VIBE_HOME` is not denied (the bridge cannot resolve it reliably; use an absolute or `~`-relative `VIBE_HOME`); the allowlist limits Vibe's own `read_file` only and is not a credential boundary against the model, because Pi's own tools stay unrestricted in provider mode (ADR-0002); widening the list is trusted owner input from the global file only (ADR-0020). |
+| `providerAllowedReadPaths` | `~/.pi/agent/skills`, `~/.pi/agent/npm` | ADR-0014: absolute or `~`-relative path prefixes that provider-mode read tool calls (`kind === "read"` from Vibe's `read_file` builtin only, ADR-0016; a missing or other tool name is rejected) may touch; all reported locations must be under an allowed prefix and none under a denied one. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. An empty global array disables the read exception. A fixed deny list (Pi's `logs`, `sessions`, `mcp.json`, `auth.json`, `settings.json`, `models.json`, all of `~/.vibe` and an inherited `VIBE_HOME`) always wins for every read Vibe asks the bridge about (reads that need no permission are never seen by the bridge). Limitations (ADR-0015): locations must be absolute; comparison is normalized-lexical (`..` / `.` segments are resolved; symlinks and Unicode-normalization variants such as NFC/NFD are not); denied prefixes are compared case-insensitively (not NFC/NFD-folded), allowed prefixes case-sensitively (ADR-0017); a relative `VIBE_HOME` is not denied (the bridge cannot resolve it reliably; use an absolute or `~`-relative `VIBE_HOME`); the allowlist limits Vibe's own `read_file` only and is not a credential boundary against the model, because Pi's own tools stay unrestricted in provider mode (ADR-0002); widening the list is trusted owner input from the global file only (ADR-0020). |
 
 Example:
 
@@ -442,9 +443,11 @@ to anything under Vibe's own directory.
   OAuth tokens, keychain entries, auth files). It identifies itself honestly in
   the ACP handshake as `pi-mistral-bridge` with its real version.
 - Debug logs are written only when `debug: true`, under
-  `~/.pi/agent/logs/mistral-bridge/`, with authorization headers and tokens
-  redacted. They hold full prompts and tool I/O, so the bridge creates its log
-  files owner-only (mode `0600`) and a log directory it creates `0700`. A
+  `~/.pi/agent/logs/mistral-bridge/`. Only the bridge's own MCP bearer tokens
+  and `Bearer <token>` values are redacted: a secret that appears in a prompt,
+  in tool input or output or in Vibe's stderr is logged as it is, so check a log
+  before sharing it. They hold full prompts and tool I/O, so the bridge creates
+  its log files owner-only (mode `0600`) and a log directory it creates `0700`. A
   log file that already exists (for example created with a wider mode by an
   older version under the same name) is tightened to `0600` the first time
   this process appends to it; an existing directory is left as it is.
@@ -548,9 +551,10 @@ to anything under Vibe's own directory.
   `pi__read` tool instead. To let Vibe's `read_file` read there, set
   `providerAllowedReadPaths` in the **global** `mistral-bridge.json` (a project
   file cannot, ADR-0020). The value replaces the default, so list the default
-  directories too; the fixed deny list still wins. Symlinks are not resolved,
-  and on macOS `/tmp` and `/var` are links into `/private`, so list both
-  spellings.
+  directories too; the fixed deny list still wins for every read Vibe asks the
+  bridge about (reads that need no permission are never seen by the bridge).
+  Symlinks are not resolved, and on macOS `/tmp` and `/var` are links into
+  `/private`, so list both spellings.
 - **Config errors** name the file and key, e.g.
   `mistral-bridge.json at …: "toolPreTimeoutMs" must not exceed 60000 ms …`.
   Unknown keys only warn, as a record in `errors-<pid>.jsonl`
@@ -559,8 +563,9 @@ to anything under Vibe's own directory.
   always written, one JSON line per error or warning
   (`t`, `severity`, `category`, `message`, optional `counters`, `notified`).
   It contains no content and is separate from the debug logs.
-- **Debugging**: set `"debug": true`, reproduce, then inspect the redacted
-  JSONL logs under `~/.pi/agent/logs/mistral-bridge/`. Every file name
+- **Debugging**: set `"debug": true`, reproduce, then inspect the JSONL logs
+  under `~/.pi/agent/logs/mistral-bridge/` (check them before sharing, see
+  [Security notes](#security-notes)). Every file name
   carries the id of the Pi process that wrote it, so concurrent Pi processes
   never share a file: `mcp-bridge-<pid>.jsonl` (MCP bridge events),
   `model-discovery-<pid>.jsonl` (model discovery) and

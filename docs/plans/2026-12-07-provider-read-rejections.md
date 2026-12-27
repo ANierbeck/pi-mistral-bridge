@@ -147,7 +147,7 @@ new ADR will be created.
   under it is `allow_once`; `~/.pi/agent/git/../sessions/x` stays rejected),
   then the change.~~ Declined with the task.
 
-### Task 3 — README troubleshooting (solution step 3)
+### Task 3 — README troubleshooting (solution step 3) — **Done**
 
 ### Task 4 — `npm` rejections (solution step 5)
 

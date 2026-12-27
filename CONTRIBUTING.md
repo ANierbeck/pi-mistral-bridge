@@ -98,8 +98,9 @@ npm run build
 `npm install` wires the pre-push hook that scans every pushed commit for
 forbidden references (`scripts/forbidden-patterns.ts`, for example
 home-directory paths, private hosts and webhook URLs) and, when `gitleaks` is
-installed, for credentials. The repository is public, so every push is a publication. Do not bypass
-the hook (`--no-verify`); fix the offending commit instead.
+installed, for credentials. The repository is public, so every push is a
+publication. Do not bypass the hook (`--no-verify`); fix the offending commit
+instead.
 
 ## Commits and pull requests
 
