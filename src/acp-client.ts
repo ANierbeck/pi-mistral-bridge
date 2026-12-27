@@ -47,6 +47,7 @@ import {
   buildProviderProcessEnv,
   NEVER_SET_ENV_KEYS,
   PROVIDER_ENABLED_BUILTIN_TOOLS,
+  RUST_RUNTIME_READ_FILE_TOOL,
   sanitizeInheritedEnv,
   type BridgeMcpServer,
   type ThinkingOverride,
@@ -263,8 +264,10 @@ export type AcpSessionEvent =
   // provider's heartbeat gate to re-check `hasActiveToolCalls()` — a builtin
   // (self.wait, the gated-in read_file) runs silently, and only this marker
   // tells the gate that the silence that follows is expected
-  // (docs/plans/2026-12-12-provider-stream-heartbeat.md)
-  | { type: 'tool_activity' };
+  // (docs/plans/2026-12-12-provider-stream-heartbeat.md).
+  // `providerRead` marks the read_file builtin, the only such activity that
+  // recovers a dead turn (ADR-0039)
+  | { type: 'tool_activity'; providerRead?: true };
 
 export interface PromptResult {
   stopReason: acp.StopReason;
@@ -592,6 +595,13 @@ function isUnderDeniedPathPrefix(path: string, prefix: string): boolean {
 /** ADR-0016: true only for the builtins in {@link PROVIDER_ENABLED_BUILTIN_TOOLS}. */
 function isProviderReadBuiltin(toolName: unknown): boolean {
   return PROVIDER_ENABLED_BUILTIN_TOOLS.some((builtin) => builtin === toolName);
+}
+
+/** The `tool_activity` marker of one non-bridge tool call in provider mode. */
+function toolActivity(toolName: unknown): AcpSessionEvent {
+  return isProviderReadBuiltin(toolName) || toolName === RUST_RUNTIME_READ_FILE_TOOL
+    ? { type: 'tool_activity', providerRead: true }
+    : { type: 'tool_activity' };
 }
 
 /**
@@ -1118,7 +1128,7 @@ export class AcpSession {
         // inside Vibe (ADR-0011), but it stays off the Pi stream: Pi would
         // try to execute an unknown tool (ADR-0002, ADR-0003). The tool
         // activity marker still reaches the provider (heartbeat gate).
-        if (!isBridgeToolName(toolName, this.mcpServerName)) return { type: 'tool_activity' };
+        if (!isBridgeToolName(toolName, this.mcpServerName)) return toolActivity(toolName);
         return {
           type: 'tool_call',
           toolCall: {
@@ -1135,7 +1145,7 @@ export class AcpSession {
         const info = this.toolCalls.get(update.toolCallId);
         if (!info) return null;
         if (!this.mapAllToolCalls && !isBridgeToolName(info.toolName, this.mcpServerName))
-          return { type: 'tool_activity' };
+          return toolActivity(info.toolName);
         const name = this.mapAllToolCalls
           ? typeof info.toolName === 'string'
             ? info.toolName

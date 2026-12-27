@@ -15,15 +15,19 @@
  *   `--- past tool result … ---`, results cut with a marker only when the
  *   transcript does not fit, ADR-0033) — a record shape that must not be
  *   imitated as text (ADR-0010); images as `[image]`.
+ *   Blocks a dead-turn diagnostic recorded on an assistant message
+ *   (ADR-0039, src/request-diagnostics.ts) are left out — text and thinking
+ *   only, tool calls are never left out — and the whole message when nothing
+ *   is left.
  * - {@link renderDelta} renders only the newly appended message(s) as the
  *   next prompt of a DELTA turn (text and image blocks, ADR-0003).
  * - {@link digestMessages} is a stable sha256 over a canonical serialization
  *   of role + content; timestamps, usage and ids that Pi may regenerate are
  *   ignored, so the same logical history always digests identically.
  *
- * - {@link findImitatedToolCallText} detects a dead turn (ADR-0010): a
- *   response whose text imitates a tool call while it contains no real
- *   toolCall block.
+ * - {@link findImitatedToolCallText} detects a dead turn (ADR-0010,
+ *   ADR-0039): a response whose text imitates a tool call while it contains
+ *   no real toolCall block.
  * - {@link canonicalJson} is the canonical JSON (sorted keys) shared with the
  *   MCP bridge's de-dup hashing (ADR-0006): identical values serialize
  *   identically regardless of key order.
@@ -38,6 +42,7 @@ import type {
   ToolResultMessage,
   UserMessage,
 } from '@earendil-works/pi-ai';
+import { deadTurnBlocks } from './request-diagnostics.ts';
 import { PI_TOOL_PREFIX } from './vibe-protocol.ts';
 
 /** Per-tool-result cap applied when a transcript does not fit its `maxChars`. */
@@ -206,27 +211,41 @@ function escapeLineSeparators(json: string): string {
   return json.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
-function renderAssistant(message: AssistantMessage): string {
-  return (
-    message.content
-      // the heartbeat's keep-alive indicator (ADR-0031) is bridge-generated, not
-      // the model's own thinking: it must never enter a later prompt as prior
-      // assistant content, where it could confuse the model
-      .filter((block) => !(block.type === 'thinking' && block.thinking === WAIT_INDICATOR_TEXT))
-      .map((block) => {
-        if (block.type === 'text') return neutralizeHistoryMarkers(block.text);
-        if (block.type === 'thinking') return neutralizeHistoryMarkers(block.thinking);
-        // tool call: a delimited record of a call that already ran (the Pi
-        // tool name as the bridge publishes it to Vibe); the old `[tool …]`
-        // line shape was imitated as text by the model in a real run (ADR-0010)
-        return [
-          `--- past tool call ${PI_TOOL_PREFIX}${singleLine(block.name)} ---`,
-          escapeLineSeparators(canonicalJson(block.arguments)),
-          '--- end past tool call ---',
-        ].join('\n');
-      })
-      .join('\n')
-  );
+/**
+ * One assistant message as transcript text. ADR-0039: the blocks a dead-turn
+ * diagnostic recorded on the message are left out — text and thinking blocks
+ * only, tool calls are never left out. Returns null when the diagnostic
+ * leaves nothing at all: the whole message is then left out of the
+ * transcript. A message without the diagnostic renders exactly as before.
+ */
+function renderAssistant(message: AssistantMessage): string | null {
+  const recorded = deadTurnBlocks(message);
+  const recordedSet = recorded === null ? null : new Set(recorded);
+  const kept = message.content
+    .map((block, index) => ({ block, index }))
+    // the heartbeat's keep-alive indicator (ADR-0031) is bridge-generated, not
+    // the model's own thinking: it must never enter a later prompt as prior
+    // assistant content, where it could confuse the model
+    .filter(({ block }) => !(block.type === 'thinking' && block.thinking === WAIT_INDICATOR_TEXT))
+    .filter(
+      ({ block, index }) =>
+        recordedSet === null || block.type === 'toolCall' || !recordedSet.has(index)
+    );
+  if (kept.length === 0 && recordedSet !== null) return null;
+  return kept
+    .map(({ block }) => {
+      if (block.type === 'text') return neutralizeHistoryMarkers(block.text);
+      if (block.type === 'thinking') return neutralizeHistoryMarkers(block.thinking);
+      // tool call: a delimited record of a call that already ran (the Pi
+      // tool name as the bridge publishes it to Vibe); the old `[tool …]`
+      // line shape was imitated as text by the model in a real run (ADR-0010)
+      return [
+        `--- past tool call ${PI_TOOL_PREFIX}${singleLine(block.name)} ---`,
+        escapeLineSeparators(canonicalJson(block.arguments)),
+        '--- end past tool call ---',
+      ].join('\n');
+    })
+    .join('\n');
 }
 
 function renderToolResult(message: ToolResultMessage, maxToolResultChars: number): string {
@@ -285,8 +304,12 @@ export function renderTranscript(
   for (const message of messages) {
     if (message.role === 'system') continue;
     if (message.role === 'user') parts.push(`[user]\n${renderContent(message.content)}`);
-    else if (message.role === 'assistant') parts.push(`[assistant]\n${renderAssistant(message)}`);
-    else {
+    else if (message.role === 'assistant') {
+      const rendered = renderAssistant(message);
+      // ADR-0039: a dead-turn message with nothing left but recorded blocks
+      // is left out of the rebuild transcript entirely
+      if (rendered !== null) parts.push(`[assistant]\n${rendered}`);
+    } else {
       toolResults.push({ index: parts.length, message });
       parts.push(renderToolResult(message, maxToolResultChars));
     }
@@ -368,13 +391,25 @@ const IMITATED_TRANSCRIPT_MARKER_PATTERN =
   /^[ \t]*(?:>[ \t]*)*--- past tool (?:call|result) pi__[A-Za-z0-9_.-]+/m;
 
 /**
- * Detects a dead turn (ADR-0010): the response contains no real `toolCall`
- * block, but its text starts a line with tool-call-shaped text
- * (`[tool <name> {…}]`) or with one of the bridge's own transcript markers
- * (`--- past tool call/result pi__<name>`, optionally blockquoted) — the
- * model wrote a tool call (or a whole past-tool record) as literal text
- * instead of calling it. A response with at least one real toolCall block
- * is never dead: such text can then be quoted text.
+ * A line that is exactly `--- run_typescript ---` (leading whitespace and
+ * markdown blockquote prefixes allowed, trailing whitespace or CR too, nothing
+ * else on the line) — a header
+ * shape models produced when imitating a tool call as text (ADR-0039). Plain
+ * `tools.mcp_…` code lines stay undetected: they occur in legitimate
+ * explanations.
+ */
+const IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN =
+  /^[ \t]*(?:>[ \t]*)*--- run_typescript ---[ \t\r]*$/m;
+
+/**
+ * Detects a dead turn (ADR-0010, ADR-0039): the response contains no real
+ * `toolCall` block, but its text starts a line with tool-call-shaped text
+ * (`[tool <name> {…}]`), with one of the bridge's own transcript markers
+ * (`--- past tool call/result pi__<name>`, optionally blockquoted), or with
+ * a `--- run_typescript ---` header line (ADR-0039) — the model wrote a tool
+ * call (or a whole past-tool record) as literal text instead of calling it.
+ * A response with at least one real toolCall block is never dead: such text
+ * can then be quoted text.
  */
 export function findImitatedToolCallText(content: AssistantMessage['content']): boolean {
   if (content.some((block) => block.type === 'toolCall')) return false;
@@ -382,7 +417,8 @@ export function findImitatedToolCallText(content: AssistantMessage['content']): 
     (block) =>
       block.type === 'text' &&
       (IMITATED_TOOL_CALL_TEXT_PATTERN.test(block.text) ||
-        IMITATED_TRANSCRIPT_MARKER_PATTERN.test(block.text))
+        IMITATED_TRANSCRIPT_MARKER_PATTERN.test(block.text) ||
+        IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN.test(block.text))
   );
 }
 

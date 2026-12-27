@@ -667,6 +667,8 @@ describe('prompt: streaming, event mapping, result', () => {
       );
       expect(toolEvents).toEqual([]);
       expect(parked).toEqual([]);
+      // both name forms, call and update, are marked as provider reads (ADR-0039)
+      expect(events).toEqual(Array(4).fill({ type: 'tool_activity', providerRead: true }));
     } finally {
       await h.pool.dispose();
     }

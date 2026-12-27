@@ -194,6 +194,13 @@ export function buildBridgeToolMetaPrefix(mcpServerName: string): string {
 export const PROVIDER_ENABLED_BUILTIN_TOOLS = ['read_file'] as const;
 
 /**
+ * The Rust runtime's name of the `read_file` builtin (ADR-0011 Context point 2).
+ * Only marks read activity (ADR-0039); the permission check of ADR-0016 matches
+ * {@link PROVIDER_ENABLED_BUILTIN_TOOLS} alone.
+ */
+export const RUST_RUNTIME_READ_FILE_TOOL = 'file_system.read_file';
+
+/**
  * The MCP server name of one ACP session: `<family>_<scope label>`
  * (ADR-0019). Vibe 3.1.4 keeps MCP auth state per process keyed by server
  * name (last binder wins), so every concurrent session on one `vibe-acp`

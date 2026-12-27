@@ -25,11 +25,17 @@
  * - Prompt end maps to `stop` (end_turn) / `length` (max_tokens) / `aborted`
  *   (cancelled); failures end with an `error` event carrying the classified
  *   message (quota prefix / `vibe-acp --setup` hint from acp-client, ADR-0002).
- * - Dead turn (ADR-0010): a response that imitates a tool call as plain text
- *   and calls nothing gets exactly one fixed corrective prompt in the same
- *   ACP session (the corrective response continues the same Pi message, the
- *   session goes dirty); a second dead response ends with an `error` event
- *   and a visible `mistral-bridge:` feedback text.
+ * - Dead turn (ADR-0010, ADR-0039): a response that imitates a tool call as
+ *   plain text and calls nothing gets exactly one fixed corrective prompt in
+ *   the same ACP session (the corrective response continues the same Pi
+ *   message, the session goes dirty). After the corrective prompt the turn
+ *   ends with an `error` event and a visible `mistral-bridge:` feedback text
+ *   unless the corrective response issues a Pi tool call (the turn ends at
+ *   the tool batch) or calls the `read_file` builtin; a response the
+ *   detector matches is still an error, and an abort keeps winning. The dead
+ *   response's blocks are recorded in a `mistral-bridge.dead-turn` diagnostic
+ *   (indices only, src/request-diagnostics.ts) and left out of rebuild
+ *   transcripts (src/transcript.ts).
  * - Abort (`options.signal`) → `session/cancel` (watchdog inside acp-client),
  *   session marked dirty, `stopReason: "aborted"` → next call rebuilds.
  * - Usage comes from the ACP side incl. cacheRead; cost is forced to 0
@@ -92,6 +98,7 @@ import {
   addSentChars,
   attachRequest,
   hasNoNewCounters,
+  recordDeadBlocks,
   sealCost,
   type RequestInfo,
 } from './request-diagnostics.ts';
@@ -181,6 +188,13 @@ interface TurnStream {
   ended: boolean;
   /** True once the dead-turn corrective prompt (ADR-0010) was sent. */
   correctiveSent: boolean;
+  /**
+   * True once a `read_file` builtin call (ADR-0011) arrived AFTER the
+   * corrective prompt: it counts as the required tool call (ADR-0039). A call
+   * of the dead response itself arrives before `correctiveSent` and does not
+   * count.
+   */
+  correctiveReadFileCall: boolean;
   /** Content length already checked for imitated tool-call text (ADR-0010). */
   checkedContentLength: number;
   /** The context window of the call's Pi model; 0 when it names none (ADR-0035). */
@@ -337,6 +351,20 @@ function toArguments(args: unknown): JsonObject {
   return isPlainObject(args) ? args : {};
 }
 
+/**
+ * Indices of the text/thinking blocks of `content` from `from` on — the
+ * blocks a dead response contributes to the message (ADR-0039). Tool calls
+ * are never recorded: a rebuild transcript never leaves them out.
+ */
+function textThinkingBlockIndices(content: AssistantMessage['content'], from: number): number[] {
+  const indices: number[] = [];
+  for (let index = from; index < content.length; index += 1) {
+    const block = content[index];
+    if (block.type === 'text' || block.type === 'thinking') indices.push(index);
+  }
+  return indices;
+}
+
 function toBridgeTool(tool: Tool): BridgeTool {
   return { name: tool.name, description: tool.description, parameters: tool.parameters };
 }
@@ -385,6 +413,15 @@ const DEAD_TURN_CORRECTION_PROMPT =
  */
 const DEAD_TURN_FAILURE_TEXT =
   'mistral-bridge: the model wrote tool calls as plain text again after one corrective prompt; this turn ends as an error.';
+
+/**
+ * Fixed failure feedback when no tool call followed the corrective prompt
+ * (ADR-0039): the corrective response neither issued a Pi tool call nor called
+ * `read_file` and the detector did not match it. Verbatim by
+ * contract — stable, machine-matchable, carries no session content.
+ */
+const DEAD_TURN_NO_TOOL_CALL_TEXT =
+  'mistral-bridge: no tool call followed the corrective prompt; this turn ends as an error.';
 
 /**
  * Anomaly when a provider turn arrives with an empty Pi tool list after a
@@ -1201,6 +1238,7 @@ export class MistralProvider {
       openThinkingSynthetic: false,
       ended: false,
       correctiveSent: false,
+      correctiveReadFileCall: false,
       checkedContentLength: 0,
       modelWindow: isPositiveNumber(model.contextWindow) ? model.contextWindow : 0,
     };
@@ -1336,6 +1374,14 @@ export class MistralProvider {
         if (event.contextSize !== undefined) {
           this.options.onUsageContextSize?.(this.modelApiIdFor(model), event.contextSize);
         }
+        return;
+      }
+      case 'tool_activity': {
+        // Vibe builtin tool activity never becomes a Pi toolCall. Only a
+        // read_file call after the corrective prompt counts as the required
+        // tool call (ADR-0039): discovery and compaction are no work on the
+        // task.
+        if (turn.correctiveSent && event.providerRead) turn.correctiveReadFileCall = true;
         return;
       }
       default:
@@ -1715,12 +1761,13 @@ export class MistralProvider {
       turn.message.usage = piUsage(result.usage, live);
       // the write above replaced what sealTurn zeroed
       dropRepeatedUsageParts(turn.message);
-      // Dead turn (ADR-0010): the response imitated a tool call as plain text
-      // and called nothing — recover once, then fail explicitly. Only blocks
-      // added since the last settle are checked: the first dead response's
-      // text stays in the message after the corrective retry, and a healthy
-      // corrective response must not read as a second dead one.
-      const fresh = turn.message.content.slice(turn.checkedContentLength);
+      // Dead turn (ADR-0010, ADR-0039): the response imitated a tool call as
+      // plain text and called nothing — recover once, then fail explicitly.
+      // Only blocks added since the last settle are checked: the first dead
+      // response's text stays in the message after the corrective retry, and
+      // a healthy corrective response must not read as a second dead one.
+      const freshStart = turn.checkedContentLength;
+      const fresh = turn.message.content.slice(freshStart);
       turn.checkedContentLength = turn.message.content.length;
       if (findImitatedToolCallText(fresh)) {
         // aborted meanwhile (before the first or during the corrective
@@ -1731,7 +1778,28 @@ export class MistralProvider {
           turn.ended = true;
           return false;
         }
+        // ADR-0039: record the dead response's blocks (indices only) so a
+        // rebuild transcript never replays them — also when the corrective
+        // response recovers with a tool call and the turn ends at the batch
+        recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
         return this.handleDeadTurn(live);
+      }
+      // ADR-0039: after the corrective prompt the turn ends as an error unless
+      // the corrective response issued a Pi tool call (that ends the turn at
+      // the batch, so this point is not reached then) or called read_file. The
+      // detector match above still wins, and so does an abort.
+      if (turn.correctiveSent && !turn.correctiveReadFileCall) {
+        if (live.aborted) {
+          this.endAborted(turn.stream, state, turn.message, 'aborted before the prompt completed');
+          turn.ended = true;
+          return false;
+        }
+        // the failed corrective response is dead by the ADR-0039 contract:
+        // record its blocks too, so a rebuild never replays them
+        recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
+        const { rawStopReason } = mapStopReason(result.stopReason);
+        if (rawStopReason !== undefined) turn.message.rawStopReason = rawStopReason;
+        return this.handleNoToolCallAfterCorrection(live);
       }
       if (live.aborted) {
         // the abort landed while the prompt was settling normally: Pi's abort
@@ -1751,14 +1819,16 @@ export class MistralProvider {
   }
 
   /**
-   * A dead turn (ADR-0010): the response imitated a tool call as plain text
-   * and called nothing. The first dead response sends exactly one corrective
-   * prompt into the same ACP session — its response continues the same Pi
-   * stream — and marks the session dirty: the ACP side saw an exchange Pi's
-   * history does not represent, so the next turn rebuilds (ADR-0003). A
-   * second dead response gets no further prompt: the turn ends as an
-   * explicit error with visible feedback, mirroring finishTurn's failure
-   * path. Returns true when consumeLoop must send the corrective prompt.
+   * A dead turn (ADR-0010, ADR-0039): the response imitated a tool call as
+   * plain text and called nothing. The first dead response sends exactly one
+   * corrective prompt into the same ACP session — its response continues the
+   * same Pi stream — and marks the session dirty: the ACP side saw an
+   * exchange Pi's history does not represent, so the next turn rebuilds
+   * (ADR-0003). A second dead response gets no further prompt: the turn ends
+   * as an explicit error with visible feedback, mirroring finishTurn's
+   * failure path. finishTurn records the dead response's blocks before
+   * calling this (ADR-0039). Returns true when consumeLoop must send the
+   * corrective prompt.
    */
   private handleDeadTurn(live: LiveTurn): boolean {
     const turn = live.current;
@@ -1766,33 +1836,58 @@ export class MistralProvider {
     markDirty(state, 'dead-turn');
     live.session.markDirty();
     if (turn.correctiveSent) {
-      // explicit failure feedback (ADR-0010): visible text block + error event
-      turn.message.content.push({ type: 'text', text: '' });
-      turn.openText = turn.message.content.length - 1;
-      this.emit(live, {
-        type: 'text_start',
-        contentIndex: turn.openText,
-        partial: turn.message,
-      });
-      const block = turn.message.content[turn.openText];
-      if (block?.type === 'text') block.text += DEAD_TURN_FAILURE_TEXT;
-      this.emit(live, {
-        type: 'text_delta',
-        contentIndex: turn.openText,
-        delta: DEAD_TURN_FAILURE_TEXT,
-        partial: turn.message,
-      });
-      this.closeText(live);
-      turn.message.stopReason = 'error';
-      turn.message.errorMessage = DEAD_TURN_FAILURE_TEXT;
-      turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
-      turn.stream.end();
-      turn.ended = true;
-      recordSentPrefix(state, [...live.contextMessages, turn.message]);
-      return false;
+      // dead again after the one corrective prompt (ADR-0010): explicit error
+      return this.endDeadTurnError(live, DEAD_TURN_FAILURE_TEXT);
     }
     turn.correctiveSent = true;
     return true;
+  }
+
+  /**
+   * ADR-0039: the corrective response issued no Pi tool call and no read_file
+   * call (and the detector did not match it) — the turn ends as an explicit
+   * error with the ADR-0039 failure text. The session was already marked dirty
+   * when the corrective prompt was sent; no further prompt follows (one
+   * corrective prompt per Pi message).
+   */
+  private handleNoToolCallAfterCorrection(live: LiveTurn): boolean {
+    return this.endDeadTurnError(live, DEAD_TURN_NO_TOOL_CALL_TEXT);
+  }
+
+  /**
+   * Ends the turn as an explicit dead-turn error (ADR-0010, ADR-0039): the
+   * fixed failure text as a visible text block plus the terminal error event,
+   * mirroring finishTurn's failure path. The failure text block is recorded
+   * in the dead-turn diagnostic too, so a rebuild transcript never replays
+   * it.
+   */
+  private endDeadTurnError(live: LiveTurn, failureText: string): false {
+    const turn = live.current;
+    const state = live.state;
+    turn.message.content.push({ type: 'text', text: '' });
+    turn.openText = turn.message.content.length - 1;
+    recordDeadBlocks(turn.message, [turn.openText]);
+    this.emit(live, {
+      type: 'text_start',
+      contentIndex: turn.openText,
+      partial: turn.message,
+    });
+    const block = turn.message.content[turn.openText];
+    if (block?.type === 'text') block.text += failureText;
+    this.emit(live, {
+      type: 'text_delta',
+      contentIndex: turn.openText,
+      delta: failureText,
+      partial: turn.message,
+    });
+    this.closeText(live);
+    turn.message.stopReason = 'error';
+    turn.message.errorMessage = failureText;
+    turn.stream.push({ type: 'error', reason: 'error', error: turn.message });
+    turn.stream.end();
+    turn.ended = true;
+    recordSentPrefix(state, [...live.contextMessages, turn.message]);
+    return false;
   }
 
   /**

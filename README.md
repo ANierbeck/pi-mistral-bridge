@@ -218,8 +218,11 @@ is the `question` verbatim. See
   back to `ask` (likewise `edit` falls back `accept-edits` → `ask`).
 - **A dead turn gets one corrective prompt, then fails.** A response that
   imitates a tool call as plain text and calls nothing gets exactly one fixed
-  corrective prompt in the same ACP session; if the next response is still a
-  dead turn, the turn fails with a `mistral-bridge:` error (ADR-0010).
+  corrective prompt in the same ACP session; after it the turn fails with a
+  `mistral-bridge:` error unless the corrective response issues a Pi tool call
+  or calls the `read_file` builtin (ADR-0010, ADR-0039). The dead response's
+  blocks are recorded in a content-free `mistral-bridge.dead-turn` diagnostic
+  and left out of rebuild transcripts.
 - **Pi thinking levels come from what Vibe reports.** The levels Pi offers for
   a `mistral-bridge` model are the ones Vibe reports on the model's config
   option (`_meta.thinking_levels`, vibe-acp 3.2.0+); a model whose list is
