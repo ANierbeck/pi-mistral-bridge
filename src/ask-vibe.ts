@@ -48,14 +48,16 @@
  * - the session is closed after the answer completes (ephemeral); the
  *   process is reused via the pool and reaped by its idle timer (ADR-0007).
  * - abort (`signal`) → `session/cancel` (watchdog inside acp-client) →
- *   error result, session still closed.
+ *   error result carrying the partial answer streamed so far (same format and
+ *   cap as a complete one), session still closed.
  * - errors map exactly like provider mode: quota →
  *   `Mistral Vibe quota exceeded…` prefix, auth → `vibe-acp --setup` hint
  *   (src/acp-client.ts `classifyAcpError`).
  *
  * Permissions (ADR-0004): with a UI, `session/request_permission` is shown
- * via `ctx.ui.select` with Vibe's option labels verbatim plus title and a
- * command/diff preview; without a UI (print mode, subagents) it is rejected,
+ * via `ctx.ui.select` with Vibe's option labels (persisting options get the
+ * suffix ` (this Pi session)`, ADR-0028) plus title and a command/diff
+ * preview; without a UI (print mode, subagents) it is rejected,
  * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
  * answers `allow_once`. Dismissing the dialog answers `cancelled`; a dialog
  * dismissed by the call's abort answers `reject_once` — the call's
@@ -213,6 +215,18 @@ function formatAnswer(
   return { text, truncated };
 }
 
+/**
+ * The text of an aborted run: `notice`, followed by the answer streamed before
+ * the abort (formatted and capped like a complete one, recorded in
+ * `details.truncated`). Without streamed text it is the notice alone.
+ */
+function abortedText(notice: string, answer: string, details: AskVibeDetails): string {
+  if (answer.length === 0) return notice;
+  const formatted = formatAnswer(answer, details.filesTouched);
+  details.truncated = formatted.truncated;
+  return `${notice}\n\nPartial answer:\n\n${formatted.text}`;
+}
+
 /** The preview text sent in `onUpdate` partials (same cap as the final result). */
 function previewText(answer: string): string {
   return answer.length > ANSWER_TRUNCATE_AT ? answer.slice(0, ANSWER_TRUNCATE_AT) : answer;
@@ -347,6 +361,8 @@ export class AskVibeManager {
       const onAbort = (): void => {
         void session?.cancel().catch(() => {});
       };
+      // outside the try: an abort that surfaces as a thrown error keeps it too
+      let answer = '';
       try {
         // Validate the requested mode against what the session actually
         // advertises (modes field, else the mode config option) and never
@@ -389,7 +405,6 @@ export class AskVibeManager {
         // wired AFTER the prompt starts so an already-aborted signal still cancels it
         if (hooks.signal?.aborted) onAbort();
         else hooks.signal?.addEventListener('abort', onAbort, { once: true });
-        let answer = '';
         for await (const event of prompt) {
           if (event.type === 'text_delta') {
             answer += event.delta;
@@ -416,16 +431,12 @@ export class AskVibeManager {
         details.stopReason = result.stopReason;
         if (result.stopReason === 'cancelled') {
           details.error = 'aborted';
-          return {
-            content: [
-              {
-                type: 'text',
-                text: 'ask_vibe aborted — session/cancel was sent to vibe-acp; partial answer follows if any.',
-              },
-            ],
-            details: { ...details },
-            isError: true,
-          };
+          const text = abortedText(
+            'ask_vibe aborted — session/cancel was sent to vibe-acp.',
+            answer,
+            details
+          );
+          return { content: [{ type: 'text', text }], details: { ...details }, isError: true };
         }
         const formatted = formatAnswer(answer, details.filesTouched);
         details.answerLength = answer.length;
@@ -435,7 +446,12 @@ export class AskVibeManager {
         // prompt + set_mode failures: quota prefix / auth hint / aborted / crashed (acp-client)
         const classified = classifyAcpError(error);
         details.error = classified.kind;
-        return { content: [{ type: 'text', text: classified.message }], details, isError: true };
+        // 'aborted' here is the abort watchdog: session/cancel did not settle the prompt
+        const text =
+          classified.kind === 'aborted'
+            ? abortedText(classified.message, answer, details)
+            : classified.message;
+        return { content: [{ type: 'text', text }], details, isError: true };
       } finally {
         hooks.signal?.removeEventListener('abort', onAbort);
         // the AskVibe session is ephemeral: always close it after the answer
@@ -454,8 +470,9 @@ export class AskVibeManager {
 
   /**
    * ADR-0004 permission bridge (installed as the process `permissionHandler`):
-   * with a UI the request is shown via `ctx.ui.select` (Vibe's labels
-   * verbatim + title/preview); headless it is rejected unless
+   * with a UI the request is shown via `ctx.ui.select` (Vibe's labels, with
+   * the suffix ` (this Pi session)` on persisting options, + title/preview);
+   * headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
    * `allow_once`. Persisting options (`allow_always*`) are never answered to
    * Vibe (src/vibe-protocol.ts); a user's explicit pick is remembered by the

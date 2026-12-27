@@ -483,6 +483,98 @@ describe('ask_vibe error mapping (same as provider mode)', () => {
   });
 });
 
+describe('ask_vibe abort result', () => {
+  const NOTICE = 'ask_vibe aborted — session/cancel was sent to vibe-acp.';
+
+  /** Starts an ask whose turn streams `streamed` (if any) and then hangs, and aborts it. */
+  async function abortAfter(
+    streamed: string,
+    { cancelSettles = true, config = CONFIG } = {}
+  ): Promise<any> {
+    let resolvePrompt!: (r: acp.PromptResponse) => void;
+    const script: PromptScript = async (params, agent) => {
+      const response = new Promise<acp.PromptResponse>((resolve) => {
+        resolvePrompt = resolve;
+      });
+      if (streamed) {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: streamed },
+        });
+      }
+      return response;
+    };
+    const h = makeHarness(
+      {
+        promptScript: script,
+        onCancel: () => {
+          if (cancelSettles) resolvePrompt({ stopReason: 'cancelled' });
+        },
+      },
+      config
+    );
+    try {
+      const controller = new AbortController();
+      const updates: unknown[] = [];
+      const promise = execAsk(
+        h,
+        { question: 'work on it' },
+        { signal: controller.signal, onUpdate: (p) => updates.push(p) }
+      );
+      await waitFor(
+        () => recorded(h, 'session/prompt').length === 1 && (!streamed || updates.length > 0),
+        'prompt sent and text received'
+      );
+      controller.abort();
+      return await promise;
+    } finally {
+      await h.manager.dispose();
+    }
+  }
+
+  it('returns the partial answer streamed before the cancel', async () => {
+    const result = await abortAfter('Half of the answer');
+    expect(result.content).toEqual([
+      { type: 'text', text: `${NOTICE}\n\nPartial answer:\n\nHalf of the answer` },
+    ]);
+    expect(result.isError).toBe(true);
+    expect(result.details).toMatchObject({
+      error: 'aborted',
+      stopReason: 'cancelled',
+      answerLength: 18,
+      truncated: false,
+    });
+  });
+
+  it('does not promise a partial answer when nothing was streamed', async () => {
+    const result = await abortAfter('');
+    expect(result.content).toEqual([{ type: 'text', text: NOTICE }]);
+    expect(result.isError).toBe(true);
+    expect(result.details).toMatchObject({ error: 'aborted', answerLength: 0, truncated: false });
+  });
+
+  it('truncates a long partial answer like a complete one', async () => {
+    const long = 'x'.repeat(ANSWER_TRUNCATE_AT + 5_000);
+    const result = await abortAfter(long);
+    const text = result.content[0].text;
+    expect(text).toContain(`… [ask_vibe: answer truncated at ${ANSWER_TRUNCATE_AT} chars`);
+    expect(text).not.toContain('x'.repeat(ANSWER_TRUNCATE_AT + 1));
+    expect(result.details).toMatchObject({ truncated: true, answerLength: long.length });
+  });
+
+  it('returns the partial answer when the cancel hangs and the abort watchdog fails the prompt', async () => {
+    const result = await abortAfter('Half of the answer', {
+      cancelSettles: false,
+      config: { ...CONFIG, abortWatchdogMs: 50 },
+    });
+    const text = result.content[0].text;
+    expect(text).toMatch(/^session\/cancel did not resolve within 50 ms/);
+    expect(text.endsWith('\n\nPartial answer:\n\nHalf of the answer')).toBe(true);
+    expect(result.isError).toBe(true);
+    expect(result.details).toMatchObject({ error: 'aborted', truncated: false });
+  });
+});
+
 describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, autoApprove opt-in)', () => {
   const permissionScript: PromptScript = async (params, agent, fake) => {
     await sendUpdate(agent, params.sessionId, {
@@ -506,7 +598,7 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
       });
       const result = await execAsk(h, { question: 'do it' }, { ctx: ui.ctx });
       expect(result.isError).toBeUndefined();
-      // the dialog showed Vibe's option labels verbatim plus title/preview
+      // the dialog showed Vibe's option labels (persisting ones suffixed) plus title/preview
       expect(ui.selectCalls).toHaveLength(1);
       expect(ui.selectCalls[0].options).toEqual([
         'Allow once',
