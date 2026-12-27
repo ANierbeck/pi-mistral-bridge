@@ -510,7 +510,9 @@ to anything under Vibe's own directory.
     `vibe-acp`, which left exactly one `vibe-child-error` record and one
     notification; no process was left after shutting Pi down. The killed
     message's `usage` repeated the previous one, so Pi's session totals counted
-    that call twice (`billed` was 0).
+    that call twice (`billed` was 0) — since fixed by ADR-0038: such a message
+    is now delivered with `usage.input`/`output`/`cacheRead` = 0 (verified
+    against the fake ACP agent, not re-run on real `vibe-acp`).
   - Not exercised by either run: a real Vibe compaction (so ADR-0035's raised
     reading and ADR-0036 are tested against the fake agent only) and a rebuild
     that has to cut the history. Also not covered: Pi tools and the
