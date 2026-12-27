@@ -32,6 +32,7 @@ import {
   MODE_CONFIG_OPTION_ID,
   MODEL_CONFIG_OPTION_ID,
   PROMPT_RESPONSE_USAGE,
+  UNIFIED_HARNESS_CODE_TOOL,
   UNIFIED_HARNESS_DISCOVERY_TOOL,
   modeStateFromConfigOptions,
   resolveEffectiveVibeModeId,
@@ -227,8 +228,9 @@ describe('Vibe-specific ACP _meta / extension surfaces (pinned literals)', () =>
     expect(VIBE_RATE_LIMIT_ERROR_CODE).toBe(-31001);
   });
 
-  it('pins the unified-harness discovery pseudo-tool that is not a Pi tool', () => {
+  it('pins the unified-harness pseudo-tools that are not Pi tools', () => {
     expect(UNIFIED_HARNESS_DISCOVERY_TOOL).toBe('search_tool_functions');
+    expect(UNIFIED_HARNESS_CODE_TOOL).toBe('run_typescript');
   });
 
   it('pins the session config option id that carries the model list (T7 reads it)', () => {

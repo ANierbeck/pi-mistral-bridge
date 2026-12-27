@@ -23,6 +23,7 @@ import { canonicalJson } from './transcript.ts';
 import {
   buildMcpDisplayNamePrefix,
   PI_TOOL_PREFIX,
+  UNIFIED_HARNESS_CODE_TOOL,
   UNIFIED_HARNESS_DISCOVERY_TOOL,
 } from './vibe-protocol.ts';
 
@@ -221,7 +222,7 @@ export function renderToolGuide(tools: readonly Tool[], mcpServerName: string): 
       '',
       ...note,
       '',
-      `Find ${them} with \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` and call ${them} only from \`run_typescript\`.`,
+      `Find ${them} with \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` and call ${them} only from \`${UNIFIED_HARNESS_CODE_TOOL}\`.`,
     ].join('\n');
   }
   const first = listed.find((tool) => tool.name === 'bash') ?? listed[0];
@@ -232,12 +233,12 @@ export function renderToolGuide(tools: readonly Tool[], mcpServerName: string): 
   const lookup =
     unlisted === 0
       ? `These signatures are complete, so \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` is not needed for them. `
-      : `The listed signatures are complete; use \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` for any tool not listed here. `;
+      : `The listed signatures are complete; use \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` for the served tools not listed here. `;
   return [
     NO_TOOLS_HEADER,
     '',
     'The tools this conversation describes run in Pi and reach you through Mistral Vibe. ' +
-      'Call them only from `run_typescript`, at these paths:',
+      `Call them only from \`${UNIFIED_HARNESS_CODE_TOOL}\`, at these paths:`,
     '',
     ...listed.map((tool) => `- \`${toolSignature(tool, mcpServerName)}\``),
     ...(note.length > 0 ? ['', ...note] : []),

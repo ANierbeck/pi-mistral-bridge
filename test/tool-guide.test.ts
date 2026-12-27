@@ -117,7 +117,7 @@ describe('tool guide renders only what it can write as a call', () => {
       'pi'
     );
     expect(guide).toContain(
-      'The listed signatures are complete; use `search_tool_functions` for any tool not listed here. '
+      'The listed signatures are complete; use `search_tool_functions` for the served tools not listed here. '
     );
     expect(guide).not.toContain('is not needed');
   });
