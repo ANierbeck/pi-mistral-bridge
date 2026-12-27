@@ -15,6 +15,11 @@ Semantic Versioning.
 
 ### Fixed
 
+- When the tool guide of a rebuild cannot list some served tools (their name or
+  a property name does not fit a code span), it now tells the model to look
+  them up with `search_tool_functions`; before, it said the listed signatures
+  made that search unnecessary and, with no tool listed, gave no way to reach
+  them. The guide for a fully listed tool set is unchanged.
 - Pi's session totals no longer count a model call twice when a message brings
   no new token counters (Vibe repeated them, the message was delivered before
   its counters arrived, or the prompt streamed none): such a message now reports

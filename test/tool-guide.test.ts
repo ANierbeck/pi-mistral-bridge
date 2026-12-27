@@ -76,6 +76,14 @@ describe('renderToolGuide', () => {
     expect(guide).toMatch(/`bash`.*denied/s);
   });
 
+  it('says no search is needed when every served tool is listed', () => {
+    expect(renderToolGuide([BASH], 'pi')).toContain(
+      '\n\nThese signatures are complete, so `search_tool_functions` is not needed for them. ' +
+        "Vibe's own `bash`, `write_file` and `edit` are switched off in this session: " +
+        'every call to them is denied.'
+    );
+  });
+
   it('says the session serves no Pi tools when it has none (keeps the history pointer valid)', () => {
     const guide = renderToolGuide([], 'pi');
     expect(guide).toContain("## Calling this session's tools");
@@ -101,6 +109,38 @@ describe('tool guide renders only what it can write as a call', () => {
     expect(guide).not.toContain('bad`name');
     expect(guide).toContain('tools.mcp_pi.pi__bash(');
     expect(guide).toMatch(/1 served tool is not listed/);
+  });
+
+  it('sends the model to search_tool_functions for the tools it does not list', () => {
+    const guide = renderToolGuide(
+      [BASH, tool('bad`name', { type: 'object', properties: {} })],
+      'pi'
+    );
+    expect(guide).toContain(
+      'The listed signatures are complete; use `search_tool_functions` for any tool not listed here. '
+    );
+    expect(guide).not.toContain('is not needed');
+  });
+
+  it('sends the model to search_tool_functions when it can list no tool at all', () => {
+    const guide = renderToolGuide([tool('bad`name', { type: 'object', properties: {} })], 'pi');
+    expect(guide).toMatch(/1 served tool is not listed/);
+    expect(guide).toContain(
+      'Find it with `search_tool_functions` and call it only from `run_typescript`.'
+    );
+  });
+
+  it('uses the plural when several tools cannot be listed', () => {
+    const guide = renderToolGuide(
+      [
+        tool('bad`name', { type: 'object', properties: {} }),
+        tool('worse`name', { type: 'object', properties: {} }),
+      ],
+      'pi'
+    );
+    expect(guide).toContain(
+      'Find them with `search_tool_functions` and call them only from `run_typescript`.'
+    );
   });
 
   it('quotes a property key that is not an identifier', () => {

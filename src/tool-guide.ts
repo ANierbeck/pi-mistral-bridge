@@ -15,12 +15,16 @@
  * bridge already serves, so it never names a tool the session lacks. Names
  * and keys come from extensions and servers, not from this repo: anything the
  * guide cannot write safely inside a code span is not listed (the guide says
- * how many were left out).
+ * how many were left out and sends the model to Vibe's discovery tool for them).
  */
 import { createHash } from 'node:crypto';
 import type { Tool } from '@earendil-works/pi-ai';
 import { canonicalJson } from './transcript.ts';
-import { buildMcpDisplayNamePrefix, PI_TOOL_PREFIX } from './vibe-protocol.ts';
+import {
+  buildMcpDisplayNamePrefix,
+  PI_TOOL_PREFIX,
+  UNIFIED_HARNESS_DISCOVERY_TOOL,
+} from './vibe-protocol.ts';
 
 type Schema = Record<string, unknown>;
 
@@ -90,7 +94,11 @@ function typeOf(schema: unknown): string {
   }
 }
 
-/** `{ a: string, b?: number }` for an object schema; `{}` without properties. */
+/**
+ * `{ a: string, b?: number }` for an object schema. An `additionalProperties`
+ * schema adds `[key: string]: T`; `true` adds `[key: string]: unknown` when
+ * there are no properties. `{}` when neither gives a field.
+ */
 function objectType(schema: Schema): string {
   const properties = isSchema(schema.properties) ? schema.properties : {};
   const required = new Set(
@@ -206,12 +214,25 @@ export function renderToolGuide(tools: readonly Tool[], mcpServerName: string): 
           `${unlisted} served tool${unlisted === 1 ? ' is' : 's are'} not listed here: ` +
             `${unlisted === 1 ? 'its' : 'their'} name or a property name cannot be written as a code span.`,
         ];
-  if (listed.length === 0) return [NO_TOOLS_HEADER, '', ...note].join('\n');
+  if (listed.length === 0) {
+    const them = unlisted === 1 ? 'it' : 'them';
+    return [
+      NO_TOOLS_HEADER,
+      '',
+      ...note,
+      '',
+      `Find ${them} with \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` and call ${them} only from \`run_typescript\`.`,
+    ].join('\n');
+  }
   const first = listed.find((tool) => tool.name === 'bash') ?? listed[0];
   const example =
     first.name === 'bash'
       ? `return await ${toolPath('bash', mcpServerName)}({ command: "ls -la" });`
       : `return await ${toolPath(first.name, mcpServerName)}(${exampleArguments(first)});`;
+  const lookup =
+    unlisted === 0
+      ? `These signatures are complete, so \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` is not needed for them. `
+      : `The listed signatures are complete; use \`${UNIFIED_HARNESS_DISCOVERY_TOOL}\` for any tool not listed here. `;
   return [
     NO_TOOLS_HEADER,
     '',
@@ -223,7 +244,7 @@ export function renderToolGuide(tools: readonly Tool[], mcpServerName: string): 
     '',
     `Example: \`${example}\``,
     '',
-    'These signatures are complete, so `search_tool_functions` is not needed for them. ' +
+    lookup +
       "Vibe's own `bash`, `write_file` and `edit` are switched off in this session: " +
       'every call to them is denied.',
   ].join('\n');
