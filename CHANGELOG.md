@@ -25,9 +25,11 @@ Semantic Versioning.
   bridge checks; they no longer suggest that names from `models.json` or other
   extensions are detected.
 - An aborted `ask_vibe` run now returns the answer streamed before the abort,
-  capped like a complete answer, instead of only announcing it. This also
-  applies when `session/cancel` hangs and the abort watchdog ends the run.
-  Without streamed text the result no longer mentions a partial answer.
+  capped like a complete answer, and the files Vibe touched, instead of only
+  announcing it. This applies however the aborted run ends: Vibe cancels, the
+  abort watchdog fires because `session/cancel` hangs, or Vibe exits or fails
+  the prompt (the error keeps its classification). Without streamed text the
+  result no longer mentions a partial answer.
 
 ## 0.6.0 - 2026-12-26
 

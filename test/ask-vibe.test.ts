@@ -356,6 +356,7 @@ describe('ask_vibe answer formatting', () => {
       expect(text.length).toBeLessThan(long.length);
       expect(text).toContain('truncated');
       expect(text).toContain(String(ANSWER_TRUNCATE_AT));
+      expect(text).toContain(`— full answer was ${long.length} chars]`);
       expect(text.startsWith('x'.repeat(1_000))).toBe(true);
       expect(result.details.truncated).toBe(true);
       expect(result.details.answerLength).toBe(long.length);
@@ -485,17 +486,43 @@ describe('ask_vibe error mapping (same as provider mode)', () => {
 
 describe('ask_vibe abort result', () => {
   const NOTICE = 'ask_vibe aborted — session/cancel was sent to vibe-acp.';
+  const FILES = 'Files touched by Vibe:\n- /tmp/changed.ts';
 
-  /** Starts an ask whose turn streams `streamed` (if any) and then hangs, and aborts it. */
+  /**
+   * How the fake ends the turn after `session/cancel`: answers `cancelled`,
+   * never answers, exits, or fails `session/prompt` with an error.
+   */
+  type CancelOutcome = 'cancelled' | 'hang' | 'exit' | 'error';
+
+  /**
+   * Starts an ask whose turn writes `touched` and streams `streamed` (each if
+   * any) and then hangs, and aborts it.
+   */
   async function abortAfter(
     streamed: string,
-    { cancelSettles = true, config = CONFIG } = {}
+    {
+      touched = '',
+      onCancel = 'cancelled' as CancelOutcome,
+      config = CONFIG,
+    }: { touched?: string; onCancel?: CancelOutcome; config?: BridgeConfig } = {}
   ): Promise<any> {
     let resolvePrompt!: (r: acp.PromptResponse) => void;
+    let rejectPrompt!: (error: Error) => void;
     const script: PromptScript = async (params, agent) => {
-      const response = new Promise<acp.PromptResponse>((resolve) => {
+      const response = new Promise<acp.PromptResponse>((resolve, reject) => {
         resolvePrompt = resolve;
+        rejectPrompt = reject;
       });
+      if (touched) {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 't1',
+          title: 'write_file',
+          status: 'in_progress',
+          rawInput: { file_path: touched, content: '...' },
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.write' },
+        });
+      }
       if (streamed) {
         await sendUpdate(agent, params.sessionId, {
           sessionUpdate: 'agent_message_chunk',
@@ -504,11 +531,13 @@ describe('ask_vibe abort result', () => {
       }
       return response;
     };
-    const h = makeHarness(
+    const h: Harness = makeHarness(
       {
         promptScript: script,
         onCancel: () => {
-          if (cancelSettles) resolvePrompt({ stopReason: 'cancelled' });
+          if (onCancel === 'cancelled') resolvePrompt({ stopReason: 'cancelled' });
+          if (onCancel === 'exit') h.fake.children[0].crash();
+          if (onCancel === 'error') rejectPrompt(new acp.RequestError(-32603, 'turn torn down'));
         },
       },
       config
@@ -521,9 +550,10 @@ describe('ask_vibe abort result', () => {
         { question: 'work on it' },
         { signal: controller.signal, onUpdate: (p) => updates.push(p) }
       );
+      const expectedUpdates = [touched, streamed].filter(Boolean).length;
       await waitFor(
-        () => recorded(h, 'session/prompt').length === 1 && (!streamed || updates.length > 0),
-        'prompt sent and text received'
+        () => recorded(h, 'session/prompt').length === 1 && updates.length >= expectedUpdates,
+        'prompt sent and updates received'
       );
       controller.abort();
       return await promise;
@@ -553,18 +583,37 @@ describe('ask_vibe abort result', () => {
     expect(result.details).toMatchObject({ error: 'aborted', answerLength: 0, truncated: false });
   });
 
+  it('lists the touched files after the partial answer', async () => {
+    const result = await abortAfter('Half of the answer', { touched: '/tmp/changed.ts' });
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: `${NOTICE}\n\nPartial answer:\n\nHalf of the answer\n\n${FILES}`,
+      },
+    ]);
+    expect(result.details.filesTouched).toEqual(['/tmp/changed.ts']);
+  });
+
+  it('lists the touched files without a partial-answer heading when nothing was streamed', async () => {
+    const result = await abortAfter('', { touched: '/tmp/changed.ts' });
+    expect(result.content).toEqual([{ type: 'text', text: `${NOTICE}\n\n${FILES}` }]);
+    expect(result.details).toMatchObject({ error: 'aborted', answerLength: 0, truncated: false });
+  });
+
   it('truncates a long partial answer like a complete one', async () => {
     const long = 'x'.repeat(ANSWER_TRUNCATE_AT + 5_000);
     const result = await abortAfter(long);
     const text = result.content[0].text;
-    expect(text).toContain(`… [ask_vibe: answer truncated at ${ANSWER_TRUNCATE_AT} chars`);
+    expect(text).toContain(
+      `… [ask_vibe: answer truncated at ${ANSWER_TRUNCATE_AT} chars — partial answer was ${long.length} chars]`
+    );
     expect(text).not.toContain('x'.repeat(ANSWER_TRUNCATE_AT + 1));
     expect(result.details).toMatchObject({ truncated: true, answerLength: long.length });
   });
 
   it('returns the partial answer when the cancel hangs and the abort watchdog fails the prompt', async () => {
     const result = await abortAfter('Half of the answer', {
-      cancelSettles: false,
+      onCancel: 'hang',
       config: { ...CONFIG, abortWatchdogMs: 50 },
     });
     const text = result.content[0].text;
@@ -572,6 +621,43 @@ describe('ask_vibe abort result', () => {
     expect(text.endsWith('\n\nPartial answer:\n\nHalf of the answer')).toBe(true);
     expect(result.isError).toBe(true);
     expect(result.details).toMatchObject({ error: 'aborted', truncated: false });
+  });
+
+  it.each([
+    { onCancel: 'exit' as const, kind: 'crashed', notice: /^vibe-acp .*exited/ },
+    { onCancel: 'error' as const, kind: 'protocol', notice: /^turn torn down/ },
+  ])(
+    'keeps the partial answer when Vibe ends an aborted turn with a $kind error',
+    async ({ onCancel, kind, notice }) => {
+      const result = await abortAfter('Half of the answer', {
+        touched: '/tmp/changed.ts',
+        onCancel,
+      });
+      const text = result.content[0].text;
+      expect(text).toMatch(notice);
+      expect(text.endsWith(`\n\nPartial answer:\n\nHalf of the answer\n\n${FILES}`)).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.details).toMatchObject({ error: kind });
+    }
+  );
+
+  it('leaves an error without a user abort unchanged, even after streamed text', async () => {
+    const h = makeHarness({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Half of the answer' },
+        });
+        throw new acp.RequestError(-32603, 'turn torn down');
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' }, { signal: new AbortController().signal });
+      expect(result.details).toMatchObject({ error: 'protocol', answerLength: 18 });
+      expect(result.content[0].text).not.toContain('Half of the answer');
+    } finally {
+      await h.manager.dispose();
+    }
   });
 });
 

@@ -49,7 +49,9 @@
  *   process is reused via the pool and reaped by its idle timer (ADR-0007).
  * - abort (`signal`) → `session/cancel` (watchdog inside acp-client) →
  *   error result carrying the partial answer streamed so far (same format and
- *   cap as a complete one), session still closed.
+ *   cap as a complete one) and the touched files, session still closed. This
+ *   holds for every way a user abort ends: `cancelled`, the watchdog, or Vibe
+ *   exiting or failing the prompt (`details.error` keeps that classification).
  * - errors map exactly like provider mode: quota →
  *   `Mistral Vibe quota exceeded…` prefix, auth → `vibe-acp --setup` hint
  *   (src/acp-client.ts `classifyAcpError`).
@@ -198,14 +200,15 @@ function collectFilePath(rawInput: unknown, files: string[]): void {
   }
 }
 
-/** Formats the final answer: truncation marker beyond the cap + touched-files list. */
+/** Formats an answer: truncation marker beyond the cap + touched-files list. */
 function formatAnswer(
   answer: string,
-  files: readonly string[]
+  files: readonly string[],
+  completeness: 'full' | 'partial'
 ): { text: string; truncated: boolean } {
   const truncated = answer.length > ANSWER_TRUNCATE_AT;
   let text = truncated
-    ? `${answer.slice(0, ANSWER_TRUNCATE_AT)}\n… [ask_vibe: answer truncated at ${ANSWER_TRUNCATE_AT} chars — full answer was ${answer.length} chars]`
+    ? `${answer.slice(0, ANSWER_TRUNCATE_AT)}\n… [ask_vibe: answer truncated at ${ANSWER_TRUNCATE_AT} chars — ${completeness} answer was ${answer.length} chars]`
     : answer;
   if (files.length > 0) {
     if (text.length > 0 && !text.endsWith('\n')) text += '\n';
@@ -218,13 +221,15 @@ function formatAnswer(
 /**
  * The text of an aborted run: `notice`, followed by the answer streamed before
  * the abort (formatted and capped like a complete one, recorded in
- * `details.truncated`). Without streamed text it is the notice alone.
+ * `details.truncated`) and the touched files. Without streamed text there is no
+ * partial-answer heading; without touched files either it is the notice alone.
  */
 function abortedText(notice: string, answer: string, details: AskVibeDetails): string {
-  if (answer.length === 0) return notice;
-  const formatted = formatAnswer(answer, details.filesTouched);
+  if (answer.length === 0 && details.filesTouched.length === 0) return notice;
+  const formatted = formatAnswer(answer, details.filesTouched, 'partial');
   details.truncated = formatted.truncated;
-  return `${notice}\n\nPartial answer:\n\n${formatted.text}`;
+  const separator = answer.length > 0 ? '\n\nPartial answer:\n\n' : '\n';
+  return `${notice}${separator}${formatted.text}`;
 }
 
 /** The preview text sent in `onUpdate` partials (same cap as the final result). */
@@ -438,7 +443,7 @@ export class AskVibeManager {
           );
           return { content: [{ type: 'text', text }], details: { ...details }, isError: true };
         }
-        const formatted = formatAnswer(answer, details.filesTouched);
+        const formatted = formatAnswer(answer, details.filesTouched, 'full');
         details.answerLength = answer.length;
         details.truncated = formatted.truncated;
         return { content: [{ type: 'text', text: formatted.text }], details };
@@ -446,9 +451,10 @@ export class AskVibeManager {
         // prompt + set_mode failures: quota prefix / auth hint / aborted / crashed (acp-client)
         const classified = classifyAcpError(error);
         details.error = classified.kind;
-        // 'aborted' here is the abort watchdog: session/cancel did not settle the prompt
+        // 'aborted' here is the abort watchdog: session/cancel did not settle the
+        // prompt. After a user abort Vibe may also exit or fail the prompt instead.
         const text =
-          classified.kind === 'aborted'
+          classified.kind === 'aborted' || hooks.signal?.aborted
             ? abortedText(classified.message, answer, details)
             : classified.message;
         return { content: [{ type: 'text', text }], details, isError: true };
