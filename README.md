@@ -319,11 +319,13 @@ an abort, a crash or a dead turn) also hides a model, tool-set or thinking
 switch made at the same time.
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
-change that alters the meaning of a field raises `v`. A `usage` with a
-non-zero `totalTokens` next to an all-zero `billed` is either a repeated step
-(Vibe repeated its counters) or a prompt that streamed no counters and whose
-response added nothing to `billed` (only the response of a session's first
-prompt can). Summing `billed` over the messages of one ACP session never
+change that alters the meaning of a field raises `v`. A message whose `billed`
+is all zero brought no new counters: Vibe repeated them, or the prompt streamed
+none and its response added nothing to `billed` (only the response of a
+session's first prompt can). Its `usage.input`, `usage.output` and
+`usage.cacheRead` are `0`, so that Pi's session totals do not count an earlier
+model call again, while `usage.totalTokens` keeps the context reading
+(ADR-0038). Summing `billed` over the messages of one ACP session never
 double-counts.
 
 `billed` is not complete in every case. Counters that arrive while a turn is
@@ -334,10 +336,11 @@ steering.
 
 Known limitation: `message.usage` (not `billed`) can be too high after a prompt
 that streamed no counters. vibe-acp 3.2.3 answers a 2nd+ prompt of a session
-with that prompt's delta, the bridge compares it as a cumulative counter, and
-the next message then counts part of the earlier usage again (`input` and
-`cacheRead` stay capped at the context reading, `output` does not). No such
-prompt occurred in the checked sample.
+with that prompt's delta and the bridge compares it as a cumulative counter.
+That prompt's own message reports no `input`, `output` or `cacheRead` (see
+above), but the next message then counts part of the earlier usage again
+(`input` and `cacheRead` stay capped at the context reading, `output` does
+not). No such prompt occurred in the checked sample.
 
 ## Configuration
 

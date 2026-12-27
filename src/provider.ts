@@ -88,7 +88,13 @@ import {
   type McpBridge,
   type ParkedCall,
 } from './mcp-bridge.ts';
-import { addSentChars, attachRequest, sealCost, type RequestInfo } from './request-diagnostics.ts';
+import {
+  addSentChars,
+  attachRequest,
+  hasNoNewCounters,
+  sealCost,
+  type RequestInfo,
+} from './request-diagnostics.ts';
 import {
   SessionMap,
   decideFlow,
@@ -296,6 +302,16 @@ function withVibeCompaction(usage: Usage, live: LiveTurn): Usage {
 /** The `message.usage` for what the ACP session reported (ADR-0033, ADR-0035). */
 function piUsage(usage: Usage, live: LiveTurn): Usage {
   return withVibeCompaction(withOmitted(usage, live.state.omittedTokens), live);
+}
+
+/**
+ * Zeroes the usage parts Pi sums on a message without new counters (ADR-0038);
+ * `totalTokens` stays. Assigns a copy: the ACP client reuses its usage objects,
+ * which delivered messages may still hold.
+ */
+function dropRepeatedUsageParts(message: AssistantMessage): void {
+  if (!hasNoNewCounters(message)) return;
+  message.usage = { ...message.usage, input: 0, output: 0, cacheRead: 0 };
 }
 
 function newAssistantMessage(model: Model<Api>): AssistantMessage {
@@ -1610,8 +1626,9 @@ export class MistralProvider {
 
   /**
    * Completes the current message before its delivery: the cost data (ADR-0034)
-   * goes into its request diagnostic, and a compaction that arrived after the
-   * last usage still raises its reading (ADR-0035). A delivered (ended)
+   * goes into its request diagnostic, a compaction that arrived after the last
+   * usage still raises its reading (ADR-0035), and a message without new
+   * counters loses its usage parts (ADR-0038). A delivered (ended)
    * message is never mutated; counters that arrive afterwards count for the
    * next message of the ACP session.
    */
@@ -1625,6 +1642,7 @@ export class MistralProvider {
       omittedTokens: live.state.omittedTokens,
       vibeCompacted: live.session.compacted,
     });
+    dropRepeatedUsageParts(turn.message);
   }
 
   // ------------------------------------------------------------ turn end
@@ -1694,6 +1712,8 @@ export class MistralProvider {
       // token accounting of the most recent ACP result: a corrective response
       // overwrites the dead one, a second dead response leaves its own.
       turn.message.usage = piUsage(result.usage, live);
+      // the write above replaced what sealTurn zeroed
+      dropRepeatedUsageParts(turn.message);
       // Dead turn (ADR-0010): the response imitated a tool call as plain text
       // and called nothing — recover once, then fail explicitly. Only blocks
       // added since the last settle are checked: the first dead response's

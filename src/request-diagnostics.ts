@@ -85,3 +85,15 @@ export function sealCost(message: AssistantMessage, cost: RequestCost): void {
   details['omittedTokens'] = cost.omittedTokens;
   if (cost.vibeCompacted) details['vibeCompacted'] = true;
 }
+
+/**
+ * True for a message with a request diagnostic whose `billed` is all zero: no
+ * new counters, so its `usage.input`, `output` and `cacheRead` would report an
+ * earlier model call again (ADR-0038). False without a diagnostic.
+ */
+export function hasNoNewCounters(message: AssistantMessage): boolean {
+  const details = message.diagnostics?.find((d) => d.type === REQUEST_DIAGNOSTIC)?.details;
+  const billed = details?.['billed'] as RequestCost['billed'] | undefined;
+  if (billed === undefined) return false;
+  return billed.input === 0 && billed.output === 0 && billed.cacheRead === 0;
+}

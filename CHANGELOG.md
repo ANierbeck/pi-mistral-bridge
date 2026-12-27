@@ -13,6 +13,13 @@ Semantic Versioning.
   non-interactive modes. TUI and RPC mode show it through `ui.notify`. This
   corrects the documentation; the bridge's behaviour is unchanged.
 
+### Fixed
+
+- Pi's session totals no longer count a model call twice when a message brings
+  no new token counters (Vibe repeated them, or the prompt streamed none):
+  such a message now reports `usage.input`, `usage.output` and
+  `usage.cacheRead` as `0` and keeps `usage.totalTokens` (ADR-0038).
+
 ## 0.6.0 - 2026-12-26
 
 ### Added
