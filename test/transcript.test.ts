@@ -12,6 +12,7 @@ import type {
   ToolResultMessage,
   UserMessage,
 } from '@earendil-works/pi-ai';
+import { DEAD_TURN_DIAGNOSTIC } from '../src/request-diagnostics.ts';
 import {
   DEFAULT_MAX_TOOL_RESULT_CHARS,
   HEAD_TRUNCATED_MARKER,
@@ -465,6 +466,119 @@ describe('findImitatedToolCallText: fabricated transcript markers (dead-turn det
         { type: 'text', text: 'as shown in --- past tool call pi__bash --- above' },
       ])
     ).toBe(false);
+  });
+});
+
+describe('findImitatedToolCallText: run_typescript header (dead-turn detection, ADR-0039)', () => {
+  it('flags a line-initial --- run_typescript --- header', () => {
+    expect(findImitatedToolCallText([{ type: 'text', text: '--- run_typescript ---\ncode' }])).toBe(
+      true
+    );
+  });
+
+  it('flags an indented and a blockquoted header', () => {
+    expect(findImitatedToolCallText([{ type: 'text', text: '   --- run_typescript ---' }])).toBe(
+      true
+    );
+    expect(findImitatedToolCallText([{ type: 'text', text: '> --- run_typescript ---' }])).toBe(
+      true
+    );
+    expect(findImitatedToolCallText([{ type: 'text', text: '> > --- run_typescript ---' }])).toBe(
+      true
+    );
+  });
+
+  it('does not flag the same words mid-line or with other content on the line', () => {
+    expect(
+      findImitatedToolCallText([{ type: 'text', text: 'see --- run_typescript --- above' }])
+    ).toBe(false);
+    expect(findImitatedToolCallText([{ type: 'text', text: '--- run_typescript --- extra' }])).toBe(
+      false
+    );
+  });
+
+  it('does not flag a tools.mcp_… code line (they occur in legitimate explanations)', () => {
+    expect(
+      findImitatedToolCallText([
+        {
+          type: 'text',
+          text: 'call it like this:\ntools.mcp_pi_27.pi__bash({ command: "ls" })',
+        },
+      ])
+    ).toBe(false);
+  });
+
+  it('never flags the header alongside a real tool call', () => {
+    expect(
+      findImitatedToolCallText([
+        { type: 'text', text: '--- run_typescript ---' },
+        { type: 'toolCall', id: 'c', name: 'bash', arguments: {} },
+      ])
+    ).toBe(false);
+  });
+});
+
+describe('renderTranscript: dead-turn diagnostic (ADR-0039)', () => {
+  /** A message override carrying the dead-turn diagnostic (ADR-0039). */
+  const deadTurn = (blocks: number[]): Partial<AssistantMessage> => ({
+    diagnostics: [{ type: DEAD_TURN_DIAGNOSTIC, timestamp: ts, details: { v: 1, blocks } }],
+  });
+
+  it('leaves out the recorded text and thinking blocks, keeps tool calls and unrecorded blocks', () => {
+    const rendered = renderTranscript([
+      user('hi'),
+      assistant(
+        [
+          { type: 'text', text: 'dead text' },
+          { type: 'thinking', thinking: 'dead thinking' },
+          { type: 'text', text: 'kept answer' },
+          { type: 'toolCall', id: 'c1', name: 'read', arguments: { path: '/tmp/x' } },
+        ],
+        deadTurn([0, 1])
+      ),
+    ]);
+    expect(rendered).not.toContain('dead text');
+    expect(rendered).not.toContain('dead thinking');
+    expect(rendered).toContain('kept answer');
+    expect(rendered).toContain('--- past tool call pi__read ---');
+  });
+
+  it('keeps a tool call even when its index is recorded', () => {
+    const rendered = renderTranscript([
+      assistant([{ type: 'toolCall', id: 'c1', name: 'read', arguments: {} }], deadTurn([0])),
+    ]);
+    expect(rendered).toContain('--- past tool call pi__read ---');
+  });
+
+  it('drops the whole message when nothing is left', () => {
+    const rendered = renderTranscript([
+      user('hi'),
+      assistant([{ type: 'text', text: 'dead text' }], deadTurn([0])),
+      user('next'),
+    ]);
+    expect(rendered).toBe('[user]\nhi\n\n[user]\nnext');
+  });
+
+  it('renders a message without the diagnostic byte-identically', () => {
+    const rendered = renderTranscript([
+      user('hi'),
+      assistant([
+        { type: 'thinking', thinking: 'hmm' },
+        { type: 'text', text: 'answer' },
+        { type: 'toolCall', id: 'c1', name: 'read', arguments: { path: '/tmp/x' } },
+      ]),
+      user('next'),
+    ]);
+    expect(rendered).toBe(
+      '[user]\nhi\n\n' +
+        '[assistant]\n' +
+        'hmm\n' +
+        'answer\n' +
+        '--- past tool call pi__read ---\n' +
+        '{"path":"/tmp/x"}\n' +
+        '--- end past tool call ---\n\n' +
+        '[user]\nnext'
+    );
   });
 });
 

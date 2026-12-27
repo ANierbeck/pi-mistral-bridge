@@ -41,7 +41,7 @@ import {
   type McpBridge,
 } from '../src/mcp-bridge.ts';
 import { MistralProvider, type MistralProviderOptions } from '../src/provider.ts';
-import { REQUEST_DIAGNOSTIC } from '../src/request-diagnostics.ts';
+import { DEAD_TURN_DIAGNOSTIC, REQUEST_DIAGNOSTIC } from '../src/request-diagnostics.ts';
 import { HISTORY_PREAMBLE, PROVIDER_TOOL_GUIDANCE, renderTranscript } from '../src/transcript.ts';
 import { renderToolGuide, toolPath } from '../src/tool-guide.ts';
 import {
@@ -5440,13 +5440,42 @@ describe('MistralProvider.streamSimple: tool-list collapse mid-session (issue #4
   });
 });
 
-describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', () => {
+describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, ADR-0039)', () => {
   /** Line-initial imitated tool call — the dead-turn shape (ADR-0010). */
   const DEAD_TEXT = '[tool pi__echo {"text":"hi"}]';
 
   /** The fixed corrective prompt, verbatim (ADR-0010 feedback contract). */
   const CORRECTIVE_PROMPT =
     'Your last reply contained tool calls written as plain text instead of real tool calls. Re-issue them now as real tool calls through the tool-calling interface.';
+
+  /** The ADR-0039 failure text when no tool call followed the corrective prompt. */
+  const NO_TOOL_CALL_FAILURE_TEXT =
+    'mistral-bridge: no tool call followed the corrective prompt; this turn ends as an error.';
+
+  /** The ADR-0010 failure text when the corrective response is detected dead again. */
+  const DEAD_AGAIN_FAILURE_TEXT =
+    'mistral-bridge: the model wrote tool calls as plain text again after one corrective prompt; this turn ends as an error.';
+
+  /** The dead-turn diagnostic details of a message (ADR-0039), undefined while absent. */
+  function deadTurnDetails(message: AssistantMessage): unknown {
+    return message.diagnostics?.find((d) => d.type === DEAD_TURN_DIAGNOSTIC)?.details;
+  }
+
+  /** A Vibe builtin tool call (non-bridge name) — maps to a tool_activity marker (ADR-0011). */
+  async function sendBuiltinToolCall(
+    agent: acp.AgentContext,
+    sessionId: string,
+    toolCallId: string
+  ): Promise<void> {
+    await sendUpdate(agent, sessionId, {
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      title: 'read_file',
+      status: 'completed',
+      rawInput: { path: '/tmp/x' },
+      _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file', effect_kind: 'tool' },
+    });
+  }
 
   /** A prompt response that imitates a tool call as plain text and ends. */
   const deadTurnScript: PromptScript = async (params, agent) => {
@@ -5739,7 +5768,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
     }
   });
 
-  it('dead response, then a healthy corrective response: turn ends stop; the dirty session rebuilds on the next call (ADR-0010 + ADR-0003)', async () => {
+  it('dead response, then a plain-text corrective response: the turn ends as an error (ADR-0039); the dirty session rebuilds without replaying the recorded blocks', async () => {
     const h = makeProvider({
       promptScript: async (params, agent, fake) => {
         if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
@@ -5750,10 +5779,13 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       const first = await collectStream(
         h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
       );
-      expect(first.message.stopReason).toBe('stop');
+      // ADR-0039: no tool call followed the corrective prompt — error, not stop
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
       expect(first.message.content).toEqual([
         { type: 'text', text: DEAD_TEXT },
         { type: 'text', text: 'recovered answer' },
+        { type: 'text', text: NO_TOOL_CALL_FAILURE_TEXT },
       ]);
       expect(h.prompts()).toHaveLength(2);
       expect(h.prompts()[1].params.prompt[0].text).toBe(CORRECTIVE_PROMPT);
@@ -5771,6 +5803,12 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       const rebuildPrompt = h.prompts()[2].params.prompt[0].text;
       expect(rebuildPrompt).toContain(HISTORY_PREAMBLE);
       expect(rebuildPrompt).toContain('[user]\nnext');
+      // ADR-0039: the recorded blocks (dead text, failed corrective text,
+      // failure text) are left out of the rebuild transcript; the emptied
+      // assistant message is dropped entirely
+      expect(rebuildPrompt).not.toContain(DEAD_TEXT);
+      expect(rebuildPrompt).not.toContain('recovered answer');
+      expect(rebuildPrompt).not.toContain(NO_TOOL_CALL_FAILURE_TEXT);
     } finally {
       await h.provider.dispose();
     }
@@ -6091,6 +6129,8 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       expect(h.prompts()).toHaveLength(3);
       const rebuildPrompt = h.prompts()[2].params.prompt[0].text as string;
       expect(rebuildPrompt).toContain(HISTORY_PREAMBLE);
+      // ADR-0039: the dead response's recorded text is not replayed
+      expect(rebuildPrompt).not.toContain(DEAD_TEXT);
       expect(rebuildPrompt).toContain(
         '--- past tool call pi__echo ---\n{"text":"hi"}\n--- end past tool call ---'
       );
@@ -6100,6 +6140,149 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010)', 
       // the parked corrective call was released with an error, not left pending
       await waitFor(() => parked.current !== null, 'parked call released');
       expect(parked.current?.isError).toBe(true);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('plain-text corrective response: error with the ADR-0039 failure text after exactly one corrective prompt', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) =>
+        fake.promptCount === 1
+          ? deadTurnScript(params, agent, fake)
+          : healthyTurnScript(params, agent, fake),
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
+      expect(first.types.at(-1)).toBe('error');
+      // the failure text is a visible text block (ADR-0039)
+      expect(first.message.content.at(-1)).toEqual({
+        type: 'text',
+        text: NO_TOOL_CALL_FAILURE_TEXT,
+      });
+      // exactly one corrective prompt, on the same ACP session
+      expect(h.prompts()).toHaveLength(2);
+      expect(h.prompts()[1].params.prompt[0].text).toBe(CORRECTIVE_PROMPT);
+      expect(h.sessionNews()).toBe(1);
+      // ADR-0039 diagnostic: the dead response's block, the corrective text
+      // and the failure text block are recorded — indices only
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0, 1, 2] });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('corrective response with Vibe builtin tool activity and text ends as a normal stop turn (ADR-0039)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        await sendBuiltinToolCall(agent, params.sessionId, 'builtin-1');
+        return healthyTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('stop');
+      expect(first.types.at(-1)).toBe('done');
+      expect(h.prompts()).toHaveLength(2);
+      // only the dead response's block is recorded; the healthy corrective
+      // text is not (ADR-0039)
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0] });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('builtin tool activity of the dead response itself does not count for the corrective response (ADR-0039)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) {
+          // the dead response shows builtin activity — it arrives BEFORE the
+          // corrective prompt and must not count
+          await sendBuiltinToolCall(agent, params.sessionId, 'builtin-0');
+          return deadTurnScript(params, agent, fake);
+        }
+        return healthyTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
+      expect(h.prompts()).toHaveLength(2);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('detected-dead corrective response keeps the ADR-0010 failure text and records both dead responses (ADR-0039)', async () => {
+    const h = makeProvider({ promptScript: deadTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(DEAD_AGAIN_FAILURE_TEXT);
+      // exactly one corrective prompt
+      expect(h.prompts()).toHaveLength(2);
+      // both dead responses' text blocks and the failure text block
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0, 1, 2] });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('corrective response with a real tool call: the dead blocks are recorded, the corrective thinking/text/toolCall blocks are not (ADR-0039)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        const sessionId = params.sessionId;
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_thought_chunk',
+          content: { type: 'text', text: 'corrective thinking' },
+        });
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'recovered' },
+        });
+        await sendToolCallUpdate(agent, sessionId, 'effect-1', { text: 'hi' });
+        const client = await h.mcpClient();
+        // parks until Pi delivers the toolResult; the rejection only fires on
+        // teardown (bridge close), after the assertions below
+        await client
+          .callTool({ name: 'pi__echo', arguments: { text: 'hi' } })
+          .catch(() => undefined);
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // the turn ends at the tool batch, not in finishTurn
+      expect(first.message.stopReason).toBe('toolUse');
+      expect(first.message.content.map((b) => b.type)).toEqual([
+        'text',
+        'thinking',
+        'text',
+        'toolCall',
+      ]);
+      // only the dead response's block (index 0) is recorded (ADR-0039)
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0] });
+      // a rebuild transcript leaves the dead text out and keeps the rest
+      const rendered = renderTranscript([first.message]);
+      expect(rendered).not.toContain(DEAD_TEXT);
+      expect(rendered).toContain('corrective thinking');
+      expect(rendered).toContain('recovered');
+      expect(rendered).toContain('--- past tool call pi__echo ---');
     } finally {
       await h.provider.dispose();
     }

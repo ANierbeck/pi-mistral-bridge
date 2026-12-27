@@ -1,8 +1,12 @@
 /**
- * Request diagnostics on the assistant message (ADR-0034): one content-free
- * `mistral-bridge.request` entry per assistant message of a started prompt —
- * numbers and fixed categories only, never prompts, tool arguments, tool
- * results or error texts (AGENTS.md §8, §15).
+ * Diagnostics on the assistant message, content-free in both kinds (AGENTS.md
+ * §8, §15) — numbers, indices and fixed categories only, never prompts, tool
+ * arguments, tool results or error texts:
+ *
+ * - `mistral-bridge.request` (ADR-0034): one entry per assistant message of a
+ *   started prompt — what the bridge sent and what it cost.
+ * - `mistral-bridge.dead-turn` (ADR-0039): the content-block indices of a dead
+ *   response, so a rebuild transcript can leave them out (src/transcript.ts).
  */
 import type { AssistantMessage, JsonObject } from '@earendil-works/pi-ai';
 
@@ -96,4 +100,42 @@ export function hasNoNewCounters(message: AssistantMessage): boolean {
   const billed = details?.['billed'] as RequestCost['billed'] | undefined;
   if (billed === undefined) return false;
   return billed.input === 0 && billed.output === 0 && billed.cacheRead === 0;
+}
+
+/** Diagnostic type recording a dead response's content blocks (ADR-0039). */
+export const DEAD_TURN_DIAGNOSTIC = 'mistral-bridge.dead-turn';
+
+/**
+ * Records content-block indices of a dead response on the assistant message
+ * (ADR-0039): content-free — indices only, never the blocks' text, so a
+ * rebuild transcript can leave the recorded blocks out without the
+ * diagnostic itself carrying any content (AGENTS.md §8, §15). Repeated
+ * recordings merge into the one diagnostic's `blocks` list.
+ */
+export function recordDeadBlocks(message: AssistantMessage, indices: readonly number[]): void {
+  if (indices.length === 0) return;
+  const existing = message.diagnostics?.find((d) => d.type === DEAD_TURN_DIAGNOSTIC);
+  if (existing) {
+    const details = (existing.details ??= {});
+    const blocks = details['blocks'];
+    const prior = Array.isArray(blocks) ? (blocks as number[]) : [];
+    details['blocks'] = [...prior, ...indices];
+    return;
+  }
+  (message.diagnostics ??= []).push({
+    type: DEAD_TURN_DIAGNOSTIC,
+    timestamp: Date.now(),
+    details: { v: 1, blocks: [...indices] },
+  });
+}
+
+/**
+ * The recorded dead-turn block indices of a message (ADR-0039), or null when
+ * it carries no dead-turn diagnostic (or an empty one).
+ */
+export function deadTurnBlocks(message: AssistantMessage): readonly number[] | null {
+  const details = message.diagnostics?.find((d) => d.type === DEAD_TURN_DIAGNOSTIC)?.details;
+  const blocks = details?.['blocks'];
+  if (!Array.isArray(blocks) || blocks.length === 0) return null;
+  return blocks as number[];
 }
