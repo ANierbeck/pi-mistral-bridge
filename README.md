@@ -320,12 +320,16 @@ switch made at the same time.
 
 Consumers must ignore unknown fields and unknown `rebuildReason` values; a
 change that alters the meaning of a field raises `v`. A message whose `billed`
-is all zero brought no new counters: Vibe repeated them, or the prompt streamed
-none and its response added nothing to `billed` (only the response of a
-session's first prompt can). Its `usage.input`, `usage.output` and
-`usage.cacheRead` are `0`, so that Pi's session totals do not count an earlier
-model call again, while `usage.totalTokens` keeps the context reading
-(ADR-0038). Summing `billed` over the messages of one ACP session never
+is all zero saw no counter growth: Vibe repeated its counters, the message
+(typically a `toolUse` one) was delivered before its counters arrived (they
+then count for the next message), or the prompt streamed none and its response
+added nothing to `billed` (only the response of a session's first prompt can).
+Its `usage.input`, `usage.output` and `usage.cacheRead` are `0`, so that Pi's
+session totals do not count an earlier model call again. `usage.totalTokens` is
+left as it is: the context reading, or `0` if none reached the message
+(ADR-0038). Pi's footer takes its cache-hit figure (`CH%`) from the latest
+assistant message, so it is not shown while that message is such a one (read in
+pi 1.12.0). Summing `billed` over the messages of one ACP session never
 double-counts.
 
 `billed` is not complete in every case. Counters that arrive while a turn is

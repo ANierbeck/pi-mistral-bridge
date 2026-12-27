@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved (2026-12-27): the owner accepted ADR-0038 and this plan.
+Done (2026-12-27). The owner accepted ADR-0038 and this plan; the tasks below are
+implemented.
 
 ## Problem
 
@@ -40,31 +41,31 @@ One `worker` subagent, red-first (AGENTS.md §4, §13). Files:
 In `test/provider.test.ts`, using the existing `makeProvider`, `collectStream`,
 `sendUpdate`, `textTurnScript` and `details` helpers:
 
-- [ ] Repeated counters: extend the test "reports an all-zero billed next to a
+- [x] Repeated counters: extend the test "reports an all-zero billed next to a
       non-zero usage when the counters repeat (ADR-0034)": the second message has
       `input`, `output`, `cacheRead` equal to `0` and `totalTokens` above `0`.
       Rename it to match.
-- [ ] Tool batch: a message delivered as `toolUse` that only saw repeated
+- [x] Tool batch: a message delivered as `toolUse` that only saw repeated
       counters has zero parts.
-- [ ] Failure: a message that saw only repeated counters and then ends in
+- [x] Failure: a message that saw only repeated counters and then ends in
       `error` has zero parts.
-- [ ] 2nd prompt without any `usage_update`, with usage in the response: zero
+- [x] 2nd prompt without any `usage_update`, with usage in the response: zero
       parts (pins the ADR-0038 consequence).
 
 ### 2. Implementation
 
-- [ ] `src/request-diagnostics.ts`: export a predicate that is true only when the
+- [x] `src/request-diagnostics.ts`: export a predicate that is true only when the
       message has a request diagnostic and its `billed` is all zero.
-- [ ] `src/provider.ts`: one helper that zeroes the three fields when the
+- [x] `src/provider.ts`: one helper that zeroes the three fields when the
       predicate holds. Call it in `sealTurn` after `sealCost`, and in
       `finishTurn` after `turn.message.usage = piUsage(result.usage, live)`,
       which overwrites the sealed value.
 
 ### 3. Verification tests (expected to pass at once)
 
-- [ ] Dead turn: new counters in the dead response, only repeats in the
+- [x] Dead turn: new counters in the dead response, only repeats in the
       corrective one: the parts are kept.
-- [ ] First prompt of a session without `usage_update`: the response-derived
+- [x] First prompt of a session without `usage_update`: the response-derived
       parts are kept.
 
 Existing tests that now fail are reported with their assertion, not rewritten to
@@ -72,10 +73,10 @@ pass without a reason.
 
 ### 4. Documentation
 
-- [ ] `README.md`, Diagnostics: the paragraph about a non-zero `totalTokens` next
+- [x] `README.md`, Diagnostics: the paragraph about a non-zero `totalTokens` next
       to an all-zero `billed` says that `input`, `output` and `cacheRead` are `0`
       there.
-- [ ] `CHANGELOG.md`: `## Unreleased`, `### Fixed`.
+- [x] `CHANGELOG.md`: `## Unreleased`, `### Fixed`.
 
 ### 5. Gates
 
