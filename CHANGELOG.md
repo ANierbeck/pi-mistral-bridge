@@ -13,7 +13,8 @@ Semantic Versioning.
   made it, instead of the `--- past tool call/result ---` sections that models
   wrote back as text (ADR-0040). The dead-turn detector also matches a
   `[bridge record]` line, and keeps matching the old shapes. Whether this
-  lowers imitation has not been measured yet.
+  lowers imitation is unknown: a 20-prompt comparison did not reproduce
+  imitation with either format.
 - Documentation correction (ADR-0037): in print and JSON mode the output of
   the bridge's commands arrives on stderr, because Pi redirects stdout in
   non-interactive modes. TUI and RPC mode show it through `ui.notify`. This

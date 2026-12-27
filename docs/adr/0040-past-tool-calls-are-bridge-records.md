@@ -63,8 +63,10 @@ user messages are not affected.
 
 ## Consequences
 
-- The effect on imitation is unproven until measured with the real
-  `vibe-acp`; the comparison and its numbers go to `docs/research/`.
+- The effect on imitation is unproven. A
+  [comparison run](../research/2026-12-27-transcript-format-comparison.md)
+  of 10 prompts per format saw a real tool call and no imitation in all 20, so
+  it could not tell the formats apart.
 - A model may copy the new record as text; ADR-0039 and point 3 catch that.
 - An answer that quotes a `[bridge record]` line without calling a tool is
   treated as a dead response.
