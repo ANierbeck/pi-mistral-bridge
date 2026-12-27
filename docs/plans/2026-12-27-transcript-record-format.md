@@ -1,6 +1,7 @@
 # Plan: replayed tool calls must not invite imitation
 
-**Status:** approved (2026-12-27; the owner chose the record format and a
+**Status:** in progress (approved 2026-12-27, tasks 1–4 done the same day, task 5
+open; the owner chose the record format and a
 budget of at most 20 prompts).
 
 **Problem:** After a rebuild, models write the replayed

@@ -1082,9 +1082,9 @@ export class MistralProvider {
           : renderTranscript(context.messages, { maxChars });
       state.omittedTokens = Math.ceil(Math.max(0, fullTranscript.length - transcript.length) / 4);
       // Frame the rebuilt history as a read-only log (HISTORY_PREAMBLE) so the
-      // model does not imitate the past-tool-call records as text (real-run
+      // model does not imitate the bridge records as text (real-run
       // finding after an abort-triggered rebuild, ADR-0003; record shape and
-      // detection per ADR-0010).
+      // detection per ADR-0010 and ADR-0040).
       // PROVIDER_TOOL_GUIDANCE comes first: Vibe's gated builtins (bash, edit,
       // write_file, ...) stay visible to the model and always fail (ADR-0006/0011).
       // ADR-0023: the tool guide names the programmatic path of every Pi tool
