@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time, so a manual start cannot race the nightly for the
+# incremental state. The running one is never cancelled.
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
 jobs:
   mutation:
     runs-on: ubuntu-latest
@@ -34,19 +40,34 @@ jobs:
         run: npm ci
 
       # Incremental mode reuses the results of unchanged mutants. Cache keys are
-      # immutable, so every run saves under its own run_id and restores the
-      # newest earlier state through the prefix. The path must equal
-      # incrementalFile in stryker.config.json.
+      # immutable, so every run and re-run saves under its own key and restores
+      # the newest earlier state through the prefix. The prefix changes with the
+      # dependencies and the Stryker and vitest configuration, so results from
+      # another setup are not reused. The path must equal incrementalFile in
+      # stryker.config.json.
       - name: Restore incremental state
-        uses: actions/cache@v6
+        id: incremental-cache
+        uses: actions/cache/restore@v6
         with:
           path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.run_id }}
-          restore-keys: |
-            stryker-incremental-
+          key: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts') }}-
 
+      # SIGINT well before the job limit makes Stryker write the results it has
+      # to the incremental file; a job killed at the limit saves nothing.
+      # --foreground signals Stryker alone: a signal to the process group can
+      # reach it twice, and it exits without writing on the second one. The
+      # binary is called directly, so no npx wrapper receives the signal.
       - name: Run Stryker mutation testing
-        run: npx stryker run
+        run: timeout --foreground --signal=INT --kill-after=5m 330m node_modules/.bin/stryker run
+
+      # Not the combined actions/cache, which saves only after a successful job.
+      - name: Save incremental state
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: reports/stryker-incremental.json
+          key: ${{ steps.incremental-cache.outputs.cache-primary-key }}
 
       - name: Summarize score
         if: always()

@@ -2,7 +2,9 @@
 // decision 2026-12-28, docs/plans/2026-12-28-stryker-nightly.md). It pins the
 // properties that would otherwise break silently: what is mutated, that no
 // score can fail the run, that the job never runs on a pull request or push,
-// and that the incremental cache and the report artifact stay usable.
+// that a slow or failed run keeps its partial result, that the incremental
+// cache and the report artifact stay usable, and that the audit fixes for
+// Stryker's dependencies stay in package.json.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,6 +45,24 @@ function topLevelBlock(workflow: string, key: string): string[] {
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((line) => /^\S/.test(line));
   return rest.slice(0, end === -1 ? rest.length : end).filter((line) => line.trim() !== '');
+}
+
+/** The workflow step whose text contains `marker`. */
+function workflowStep(marker: string): string {
+  const step = readWorkflow()
+    .split(/\n(?= {6}- )/)
+    .find((block) => block.includes(marker));
+  expect(step, `a workflow step containing "${marker}"`).toBeDefined();
+  return step!;
+}
+
+/** The versions package-lock.json resolves for `name` wherever Stryker core can load it. */
+function lockedUnderStrykerCore(name: string): string {
+  const packages: Record<string, { version: string }> = JSON.parse(
+    readText('package-lock.json')
+  ).packages;
+  const nested = packages[`node_modules/@stryker-mutator/core/node_modules/${name}`];
+  return (nested ?? packages[`node_modules/${name}`]).version;
 }
 
 describe('nightly mutation testing', () => {
@@ -93,12 +113,77 @@ describe('nightly mutation testing', () => {
   it('caches exactly the incremental file Stryker writes, under a new key every run', () => {
     const config = readStrykerConfig();
     expect(config.incremental).toBe(true);
+    const restore = workflowStep('actions/cache/restore@');
+    expect(restore).toContain(`path: ${config.incrementalFile}`);
+    // actions/cache keys are immutable: a fixed key freezes the first result,
+    // and a re-run of the same run needs its own key to save its progress.
+    expect(restore).toMatch(/ key: .*github\.run_id.*github\.run_attempt/);
+    expect(restore).toMatch(/restore-keys:/);
+  });
+
+  it('saves the incremental file even when the Stryker step failed or timed out', () => {
     const workflow = readWorkflow();
-    const cacheStep = workflow.slice(workflow.indexOf('actions/cache'));
-    expect(cacheStep).toContain(`path: ${config.incrementalFile}`);
-    // actions/cache keys are immutable: a fixed key freezes the first result.
-    expect(cacheStep).toMatch(/key: .*github\.run_id/);
-    expect(cacheStep).toMatch(/restore-keys:/);
+    // The combined action saves only after a successful job.
+    expect(workflow).not.toMatch(/actions\/cache@/);
+    const save = workflowStep('actions/cache/save@');
+    expect(save).toMatch(/if: always\(\)/);
+    expect(save).toContain(`path: ${readStrykerConfig().incrementalFile}`);
+    const restoreId = workflowStep('actions/cache/restore@').match(/id: (\S+)/)?.[1];
+    expect(save).toContain(`key: \${{ steps.${restoreId}.outputs.cache-primary-key }}`);
+    expect(workflow.indexOf('actions/cache/save@')).toBeGreaterThan(
+      workflow.indexOf('stryker run')
+    );
+  });
+
+  it('drops cached results when dependencies or the test configuration change', () => {
+    const restore = workflowStep('actions/cache/restore@');
+    const inputs = "hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts')";
+    const prefix = `stryker-incremental-\${{ ${inputs} }}-`;
+    expect(restore).toContain(` key: ${prefix}`);
+    // A shorter restore prefix would bring the stale results back.
+    expect(restore.split('\n').map((line) => line.trim())).toContain(`restore-keys: ${prefix}`);
+  });
+
+  it('stops Stryker before the job limit so that it can write a partial result', () => {
+    const run = workflowStep('stryker run').match(
+      /run: timeout (.+) (\d+)m node_modules\/\.bin\/stryker run$/m
+    );
+    expect(run, 'the Stryker binary under timeout, without npx in between').not.toBeNull();
+    // Without --foreground, timeout signals the child and then its whole process
+    // group. Stryker can then see SIGINT twice, and on the second one it exits
+    // at once without writing.
+    expect(run![1].split(' ')).toEqual(['--foreground', '--signal=INT', '--kill-after=5m']);
+    const jobLimit = Number(readWorkflow().match(/timeout-minutes: (\d+)/)?.[1]);
+    expect(jobLimit).toBeLessThanOrEqual(360);
+    // Room for setup, the kill-after grace and saving the cache and artifact.
+    expect(jobLimit - Number(run![2])).toBeGreaterThanOrEqual(20);
+  });
+
+  it('writes the summary and uploads the reports after a failed or timed-out run', () => {
+    expect(workflowStep('scripts/mutation-summary.ts')).toMatch(/if: always\(\)/);
+    expect(workflowStep('actions/upload-artifact@')).toMatch(/if: always\(\)/);
+  });
+
+  it('runs one nightly at a time without cancelling the one in progress', () => {
+    expect(topLevelBlock(readWorkflow(), 'concurrency')).toEqual([
+      '  group: mutation-nightly',
+      '  cancel-in-progress: false',
+    ]);
+  });
+
+  it('keeps Stryker off the minimatch versions with open advisories', () => {
+    const overrides = JSON.parse(readText('package.json')).overrides;
+    expect(overrides?.['@stryker-mutator/core']?.minimatch).toBeDefined();
+    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 affect 7.0.0 - 11.0.7.
+    const [major, minor, patch] = lockedUnderStrykerCore('minimatch').split('.').map(Number);
+    expect(major > 11 || (major === 11 && (minor > 0 || patch >= 8))).toBe(true);
+  });
+
+  it('holds typed-rest-client at 2.3.0 in package.json, not only in the lock file', () => {
+    // 2.3.1 is inside core's ~2.3.0 range and pins a qs with open advisories.
+    const overrides = JSON.parse(readText('package.json')).overrides;
+    expect(overrides?.['@stryker-mutator/core']?.['typed-rest-client']).toBe('2.3.0');
+    expect(lockedUnderStrykerCore('typed-rest-client')).toBe('2.3.0');
   });
 
   it('writes the job summary from the JSON report Stryker is configured to emit', () => {
