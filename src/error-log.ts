@@ -11,6 +11,7 @@
 
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { safeDiagnosticText } from './diagnostic-text.ts';
 import { bridgeLogDir } from './pi-paths.ts';
 
@@ -148,16 +149,16 @@ export function errorNameOf(error: unknown): string {
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
- * Redacts credentials and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. Each
- * control character becomes a space first: removing it would join the words
- * around it (`Bearer<TAB>token`), which hides a credential from the redaction.
+ * Redacts credentials and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. ANSI
+ * sequences are removed first, then each remaining control character becomes a
+ * space. Either step done otherwise hides a credential from the redaction: a
+ * space left by a sequence inside `token=…` cuts the value and leaves its tail,
+ * and removing a tab or newline joins the words around it (`Bearer<TAB>token`).
  */
 export function sanitiseMessage(message: string): string {
   // redact before truncating, so a cut cannot leave the start of a credential
-  return safeDiagnosticText(message.replace(CONTROL_CHARS_RE, ' ')).slice(
-    0,
-    MAX_ERROR_MESSAGE_LENGTH
-  );
+  const text = stripVTControlCharacters(message).replace(CONTROL_CHARS_RE, ' ');
+  return safeDiagnosticText(text).slice(0, MAX_ERROR_MESSAGE_LENGTH);
 }
 
 /**

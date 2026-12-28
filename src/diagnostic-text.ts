@@ -18,9 +18,12 @@ const AUTHORIZATION_PAIR_TEXT_RE =
 /**
  * `authorization`, optionally closed by a quote behind any number of
  * backslashes, then `:` or `=`: group 1. Everything from there to the end of
- * the line is the value, whatever its quoting (Digest parameters included).
+ * the line is the value, whatever its quoting (Digest parameters included). A
+ * line of the value that ends in `Bearer` takes the next non-blank line with it:
+ * the token is there, and no later pattern can find it without the scheme.
  */
-const AUTHORIZATION_TEXT_RE = /(authorization(?:\\*["'])?\s*[:=]\s*)[^\r\n]+/gi;
+const AUTHORIZATION_TEXT_RE =
+  /(authorization(?:\\*["'])?\s*[:=]\s*)[^\r\n]+(?:(?<=Bearer[^\S\r\n]*)\s+[^\r\n]+)*/gi;
 /** An authorization value that is one `Bearer` token and nothing else. */
 const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i;
 
@@ -29,8 +32,9 @@ const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i
  * discovery errors are untrusted input: escape sequences would be interpreted by
  * a headless terminal, and an error message may echo a credential. It also
  * sanitises the error records (ADR-0013). After an `…authorization:` or `=` the
- * rest of the line is redacted, and a text holding a name/value authorization
- * header pair is redacted as a whole.
+ * rest of the line is redacted (and the next one behind a trailing `Bearer`),
+ * and a text holding a name/value authorization header pair is redacted as a
+ * whole.
  */
 export function safeDiagnosticText(text: string): string {
   // stripVTControlCharacters removes ANSI sequences; leftover C0/C1 control

@@ -230,6 +230,10 @@ describe('debug record redaction of large adversarial input (no catastrophic bac
     ['unquoted pair prefixes repeated', "name:'".repeat(size / 10)],
     ['unquoted pair properties repeated', 'name'.repeat(size / 10)],
     ['spaces after Bearer', 'Bearer' + ' '.repeat(size)],
+    ['spaces after an authorization Bearer', 'authorization: Bearer' + ' '.repeat(size)],
+    ['newlines after an authorization Bearer', 'authorization: Bearer' + '\n'.repeat(size)],
+    ['authorization Bearer lines repeated', 'authorization: ' + 'Bearer\n'.repeat(size / 10)],
+    ['Bearer repeated on an authorization line', 'authorization: ' + 'Bearer '.repeat(size / 10)],
   ])('handles %s', (_shape, text) => {
     const started = performance.now();
 
@@ -272,6 +276,27 @@ describe('safeDiagnosticText redaction of the whole Authorization value', () => 
 
       for (const clean of [safeDiagnosticText(text), sanitiseMessage(text)]) {
         expect(clean).toBe('<redacted>');
+      }
+    }
+  );
+
+  it.each([
+    ['a newline', `Authorization: Bearer\n${CREDENTIAL}`],
+    ['a CRLF and a space', `Authorization: Bearer\r\n ${CREDENTIAL}`],
+    ['a blank line', `Authorization: Bearer \n\n${CREDENTIAL}`],
+    ['a newline inside quotes', `Authorization: "Bearer\n${CREDENTIAL}"`],
+    ['a newline after a lower-case scheme', `authorization: bearer\n${CREDENTIAL}`],
+    ['a newline after other value text', `Authorization: scheme Bearer\n${CREDENTIAL}`],
+  ])(
+    'leaves no credential of a Bearer token behind %s, on screen or in a record',
+    (_shape, text) => {
+      for (const clean of [
+        safeDiagnosticText(text),
+        sanitiseMessage(text),
+        redactedLine({ text }),
+      ]) {
+        expect(clean).not.toContain(CREDENTIAL);
+        expect(clean).toContain('<redacted>');
       }
     }
   );
