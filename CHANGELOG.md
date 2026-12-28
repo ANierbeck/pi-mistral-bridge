@@ -66,8 +66,10 @@ Semantic Versioning.
   or `ApiKey` credential stayed in clear text in the 0600 log file. Records are
   redacted before they are serialised: properties and name/value header pairs
   named `…authorization`, and in logged text the rest of a line after
-  `…authorization:` or `=`. This is best effort and errs towards redacting too
-  much; check a log before sharing it.
+  `…authorization:` or `=`. A logged string containing a textual name/value
+  Authorization pair is redacted as a whole. Property names that redact to the
+  same text are numbered, so none is dropped. This is best effort and errs
+  towards redacting too much; check a log before sharing it.
 - Error records and diagnostic output redact the whole Authorization value.
   Previously only its first word was redacted, so `Authorization: Basic …` kept
   the credential in the error log, which is written even with `debug` off. The

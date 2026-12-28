@@ -449,10 +449,12 @@ to anything under Vibe's own directory.
   `~/.pi/agent/logs/mistral-bridge/`. Redaction is best effort: the bridge
   redacts its own MCP bearer tokens, `Bearer <token>` values, the value of a
   property or name/value header pair named `…authorization`, and the rest of a
-  line after `…authorization:` or `…authorization=` in logged text. Other
-  spellings of a credential, and any other secret in a prompt, in tool input or
-  output or in Vibe's stderr, are logged as they are, so check a log before
-  sharing it. It can also redact more than the credential. They hold full prompts and tool I/O, so the bridge creates
+  line after `…authorization:` or `…authorization=` in logged text. A logged
+  string containing a textual name/value Authorization pair is redacted as a
+  whole. Other spellings of a credential, and any other secret in a prompt, in
+  tool input or output or in Vibe's stderr, are logged as they are, so check a
+  log before sharing it. It can also redact more than the credential. They hold
+  full prompts and tool I/O, so the bridge creates
   its log files owner-only (mode `0600`) and a log directory it creates `0700`. A
   log file that already exists (for example created with a wider mode by an
   older version under the same name) is tightened to `0600` the first time

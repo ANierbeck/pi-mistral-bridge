@@ -134,6 +134,46 @@ describe('debug record redaction of registered secrets and Bearer values', () =>
   });
 });
 
+describe('debug record redaction of property names that redact to the same text', () => {
+  it('keeps every property and numbers the collisions', () => {
+    expect(
+      redacted({
+        'Bearer tok1': 'first',
+        'Bearer tok2': 'second',
+        'Bearer <redacted> (2)': 'already numbered',
+        'Bearer tok3': 'third',
+      })
+    ).toEqual({
+      'Bearer <redacted>': 'first',
+      'Bearer <redacted> (2)': 'second',
+      'Bearer <redacted> (2) (2)': 'already numbered',
+      'Bearer <redacted> (3)': 'third',
+    });
+  });
+
+  it('still redacts the value of a numbered authorization name', () => {
+    const secrets = new Set(['synthetic-secret-1', 'synthetic-secret-2']);
+    const line = redactedLine(
+      {
+        'synthetic-secret-1-authorization': 'Basic x1y2',
+        'synthetic-secret-2-authorization': `Basic ${CREDENTIAL}`,
+      },
+      secrets
+    );
+
+    expect(JSON.parse(line)).toEqual({
+      '<redacted>-authorization': '<redacted>',
+      '<redacted>-authorization (2)': '<redacted>',
+    });
+  });
+
+  it('redacts an authorization value whose name loses that ending when redacted', () => {
+    expect(redacted({ 'Bearer authorization': `Basic ${CREDENTIAL}` })).toEqual({
+      'Bearer <redacted>': '<redacted>',
+    });
+  });
+});
+
 describe('debug record redaction leaves the rest of a record as JSON.stringify writes it', () => {
   it('keeps the shape of errors, toJSON values, omitted properties and plain text', () => {
     const record = {

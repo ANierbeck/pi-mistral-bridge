@@ -95,8 +95,9 @@ function isAuthorizationPairValue(holder: object, key: string): boolean {
  * `JSON.stringify` of a debug-log record with credentials redacted on a best
  * effort basis (AGENTS.md §15): registered `secrets`, `Bearer` values, the
  * value of every property or header pair named `…authorization`, and in any
- * string the rest of a line after an `…authorization:` or `=`. It works on the
- * record, not on the serialised line, where escaping hides these forms. It
+ * string the rest of a line after an `…authorization:` or `=`. A string holding
+ * a textual name/value authorization pair is redacted as a whole. It works on
+ * the record, not on the serialised line, where escaping hides these forms. It
  * prefers redacting too much; the record itself is not changed.
  */
 export function stringifyRedactedRecord(record: object, secrets: ReadonlySet<string>): string {
@@ -109,6 +110,29 @@ export function stringifyRedactedRecord(record: object, secrets: ReadonlySet<str
     // a replacer cannot rename a property: copy the object if a name holds a credential
     const entries = Object.entries(value);
     if (entries.every(([name]) => redactText(name, secrets) === name)) return value;
-    return Object.fromEntries(entries.map(([name, entry]) => [redactText(name, secrets), entry]));
+    return withRedactedNames(entries, secrets);
   });
+}
+
+/**
+ * A copy of the object with redacted property names. Names that redact to the
+ * same text are numbered, so that no property is dropped. Authorization values
+ * are redacted here, by their original name: the redacted or numbered name may
+ * no longer end in `authorization`.
+ */
+function withRedactedNames(
+  entries: [string, unknown][],
+  secrets: ReadonlySet<string>
+): Record<string, unknown> {
+  const taken = new Set<string>();
+  return Object.fromEntries(
+    entries.map(([name, entry]) => {
+      const redactedName = redactText(name, secrets);
+      let unique = redactedName;
+      for (let count = 2; taken.has(unique); count++) unique = `${redactedName} (${count})`;
+      taken.add(unique);
+      const hidden = entry !== undefined && AUTHORIZATION_KEY_RE.test(name);
+      return [unique, hidden ? REDACTED : entry];
+    })
+  );
 }
