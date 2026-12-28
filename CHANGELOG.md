@@ -82,12 +82,13 @@ Semantic Versioning.
   whole value. A message holding a textual name/value pair with a quoted
   `'…authorization'` header name is redacted as a whole, whether or not the
   property names are quoted (`name: 'Authorization'` was missed). In an error
-  record, ANSI sequences are now removed and other control characters become
-  spaces before redaction; all were removed first, so `Bearer<TAB>token` was
-  recorded as `Bearertoken` with the token in clear. Not covered, among others:
-  an unquoted header name (`name: Authorization`), a control character inside a
-  secret (what follows it can stay in clear) and an ANSI sequence as the only
-  separator between `Bearer` and its token.
+  record, ANSI sequences are now removed before redaction, control characters
+  directly behind `Bearer` become a space, and all other control characters are
+  removed as before; before, those behind `Bearer` were removed too, so
+  `Bearer<TAB>token` was recorded as `Bearertoken` with the token in clear.
+  Not covered, among others: an unquoted header name (`name: Authorization`), an
+  `sk-` key separated from the word before it only by a control character, and
+  an ANSI sequence as the only separator between `Bearer` and its token.
 
 ## 0.6.0 - 2026-12-26
 

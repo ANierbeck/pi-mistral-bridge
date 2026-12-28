@@ -269,7 +269,7 @@ describe('createFileErrorSink', () => {
     expect(readRecords(dir)[0].notified).toBe(false);
   });
 
-  it('replaces control characters with a space and truncates the message to 200 characters', () => {
+  it('strips control characters and truncates the message to 200 characters', () => {
     const dir = tmpDir('error-sanitise');
     const notify = vi.fn();
     const sink = createFileErrorSink({ dir, pid: PID, notify });
@@ -280,8 +280,8 @@ describe('createFileErrorSink', () => {
     });
     sink({ severity: 'warning', category: 'stream-ended', message: 'x'.repeat(500) });
     const records = readRecords(dir);
-    expect(records[0].message).toBe('a b cd ');
-    expect(notify).toHaveBeenCalledWith('a b cd ', 'error');
+    expect(records[0].message).toBe('abcd');
+    expect(notify).toHaveBeenCalledWith('abcd', 'error');
     expect(records[1].message).toBe('x'.repeat(200));
   });
 
@@ -438,6 +438,31 @@ describe('release review: stored error messages are redacted (ADR-0013, ADR-0025
 
     expect(stored).not.toContain('abc123');
     expect(stored).toBe('got Bearer <redacted>');
+  });
+
+  it.each([
+    ['lower-case bearer and a tab', 'got bearer\tabc123'],
+    ['upper-case BEARER and a NUL', 'got BEARER\u0000abc123'],
+    ['Bearer, a space and a NUL', 'got Bearer \u0000abc123'],
+    ['Bearer, a CRLF and a space', 'got Bearer\r\n abc123'],
+    ['token= and a tab', 'got token=\tabc123'],
+  ])('redacts a value behind %s', (_shape, message) => {
+    const stored = sanitiseMessage(message);
+
+    expect(stored).not.toContain('abc123');
+    expect(stored).toContain('<redacted>');
+  });
+
+  it.each([
+    ['a tab', '\t'],
+    ['a newline', '\n'],
+    ['a CRLF', '\r\n'],
+    ['a NUL', '\u0000'],
+    ['a C1 next-line', '\u0085'],
+  ])('leaves no part of a secret split by %s', (_separator, control) => {
+    expect(sanitiseMessage(`got token=abc${control}def123`)).toBe('got token=<redacted>');
+    expect(sanitiseMessage(`got Bearer abc${control}def123`)).toBe('got Bearer <redacted>');
+    expect(sanitiseMessage(`got Bearer\tabc${control}def123`)).toBe('got Bearer <redacted>');
   });
 
   it.each([
