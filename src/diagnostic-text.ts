@@ -35,13 +35,21 @@ export function safeDiagnosticText(text: string): string {
 
 const REDACTED = '<redacted>';
 /**
- * The JSON form of an authorization key: `"authorization": "..."` — any
- * letter case, spaces around the colon allowed, the quotes optionally
- * backslash-escaped (a JSON document logged as a string). Group 1 keeps the
- * key, separator and opening quote, group 2 the closing quote, so the line
- * keeps its shape.
+ * The JSON form of an authorization key: `"authorization": "..."`, also
+ * prefixed (`proxy-authorization`), in any letter case, spaces around the colon
+ * allowed. Group 1 keeps the key, separator and opening quote, group 2 the
+ * closing quote, so the line keeps its shape. The value consumes whole escape
+ * pairs, so an escaped quote does not end it. It is an unrolled loop: each
+ * character has one way to match, which rules out catastrophic backtracking.
  */
-const AUTH_HEADER_JSON_RE = /(\\?"authorization\\?"\s*:\s*\\?")[^"\\]*(\\?")/gi;
+const AUTH_HEADER_JSON_RE = /("[\w-]*authorization"\s*:\s*")[^"\\]*(?:\\.[^"\\]*)*(")/gi;
+/**
+ * The same form one level down, in a JSON document logged as a string: the
+ * delimiting quotes are `\"`, and every backslash of the inner value is doubled
+ * (an inner `\"` reads `\\\"`, an inner `\\` reads `\\\\`).
+ */
+const AUTH_HEADER_STRINGIFIED_JSON_RE =
+  /(\\"[\w-]*authorization\\"\s*:\s*\\")[^"\\]*(?:\\\\(?:\\"|\\\\|[^"\\])[^"\\]*)*(\\")/gi;
 /**
  * The plain header form `Authorization: VALUE`: the value starts with a
  * non-quote character and runs to the next quote, backslash or line end.
@@ -50,16 +58,14 @@ const AUTH_HEADER_PLAIN_RE = /(\bauthorization\s*:\s*)[^"\\\s][^"\\]*/gi;
 
 /**
  * Redacts the VALUE of any Authorization header in a debug-log line
- * (AGENTS.md §15): the JSON form (`"authorization":"Basic ..."`) and the
- * plain header form (`Authorization: ApiKey ...`), in any letter case. Only
- * the value is replaced; key, separator and quotes stay, so a JSONL line
- * keeps its shape.
+ * (AGENTS.md §15): the JSON form (`"authorization":"Basic ..."`), also
+ * stringified once inside another string, and the plain header form
+ * (`Authorization: ApiKey ...`), in any letter case. Only the value is
+ * replaced; key, separator and quotes stay, so a JSONL line keeps its shape.
  */
 export function redactAuthorizationHeaderValues(line: string): string {
   return line
-    .replace(
-      AUTH_HEADER_JSON_RE,
-      (_match, open: string, close: string) => `${open}${REDACTED}${close}`
-    )
-    .replace(AUTH_HEADER_PLAIN_RE, (_match, key: string) => `${key}${REDACTED}`);
+    .replace(AUTH_HEADER_JSON_RE, `$1${REDACTED}$2`)
+    .replace(AUTH_HEADER_STRINGIFIED_JSON_RE, `$1${REDACTED}$2`)
+    .replace(AUTH_HEADER_PLAIN_RE, `$1${REDACTED}`);
 }
