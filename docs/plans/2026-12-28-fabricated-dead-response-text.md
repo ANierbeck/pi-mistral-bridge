@@ -1,6 +1,6 @@
 # Fabricated text of a dead response stays in the session
 
-- **Status:** proposed (2026-12-28). No code before the owner picks a solution.
+- **Status:** approved (2026-12-28): D now, then A. Step 1 (spike) is next.
 - **Problem:** When a response is detected as dead, the bridge recovers, but
   the dead text stays in the delivered assistant message. On 2026-12-28 that
   text was 15 fabricated `[bridge record]` blocks with invented tool results.
@@ -9,7 +9,7 @@
   Readers of the session can take them for real work.
 - **Solution (recommended):** Deliver a short bridge notice in place of the
   dead text blocks, so that Pi stores the notice and not the fabrication.
-- **Open decisions:** see below.
+- **Open decisions:** acceptance of ADR-0041; see Decisions.
 - **Verified against:** `b6a67b9`; Pi 1.12.0; `vibe-acp` 3.2.3.
 
 ## Scope
@@ -28,16 +28,17 @@ detector coverage of further shapes, records written next to a real tool call.
 | C | Replay less imitable history in a rebuild | Acts on the likely trigger | Trigger only correlated; the comparison run was inconclusive; the model loses history. |
 | D | No code: do not use the affected model for long controller or worker sessions, and check every report against the repository | Effective today | Relies on discipline; other users of the bridge are not helped. |
 
-D is worth doing now whatever is chosen for the code.
+## Decisions
 
-## Open decisions (owner)
+Owner, 2026-12-28:
 
-1. **Which option?** Recommended: D now, then A.
-2. **Model pinning for subagents.** `AGENTS.md` §13 allows a pinned subagent
-   model only on the owner's explicit request. Option D needs that request, or
-   a change to §13.
+1. D now, then A.
+2. Subagents may be pinned to `claude-bridge/claude-sonnet-5-6` until the fix
+   lands (the explicit request `AGENTS.md` §13 asks for).
 
-## First steps if A is chosen
+Still open: acceptance of ADR-0041 (step 2).
+
+## First steps of A
 
 1. Spike with no network: does Pi's public API keep a changed final
    `AssistantMessage` over the streamed deltas? Record the result in
