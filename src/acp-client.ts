@@ -54,6 +54,7 @@ import {
 } from './vibe-protocol.ts';
 import { bridgeLogDir } from './pi-paths.ts';
 import { appendLogLine, ensureLogDir, resolveErrorSink, type ErrorSink } from './error-log.ts';
+import { stringifyRedactedRecord } from './diagnostic-text.ts';
 
 // ------------------------------------------------------------------- errors
 
@@ -173,15 +174,12 @@ export function debugLogFileName(
   return sequence === undefined ? `${base}-${pid}.jsonl` : `${base}-${pid}-${sequence}.jsonl`;
 }
 
-const REDACTED = '<redacted>';
-const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
-
 /**
  * Append-only JSONL log of raw JSON-RPC lines, written only when `debug` is
- * enabled. `Bearer <token>` patterns and every registered secret (the MCP
- * bearer token) are redacted (AGENTS.md §15); other forms of an
- * Authorization header are not recognised. The file is created 0600 and a new
- * log directory 0700: the log holds full prompts and tool I/O.
+ * enabled. Registered secrets (the MCP bearer token), `Bearer <token>` values
+ * and Authorization values are redacted on a best-effort basis
+ * ({@link stringifyRedactedRecord}, AGENTS.md §15). The file is created 0600
+ * and a new log directory 0700: the log holds full prompts and tool I/O.
  */
 export class AcpDebugLog {
   private readonly path: string;
@@ -205,12 +203,8 @@ export class AcpDebugLog {
 
   /** Synchronous append: a crash must not lose already-logged lines. */
   write(direction: 'client->agent' | 'agent->client' | 'system', message: unknown): void {
-    let line = JSON.stringify({ t: new Date().toISOString(), direction, message });
-    for (const secret of this.secrets) {
-      if (secret) line = line.split(secret).join(REDACTED);
-    }
-    line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
-    appendLogLine(this.path, line);
+    const record = { t: new Date().toISOString(), direction, message };
+    appendLogLine(this.path, stringifyRedactedRecord(record, this.secrets));
   }
 
   close(): void {

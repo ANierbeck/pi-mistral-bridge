@@ -57,9 +57,38 @@ Semantic Versioning.
   abort watchdog fires because `session/cancel` hangs, or Vibe exits or fails
   the prompt (the error keeps its classification). Without streamed text the
   result no longer mentions a partial answer.
-- The doctor report's `debug log` line now says `only bearer tokens redacted`
-  instead of `redacted`: the debug logs hold prompts, tool input and output and
-  any other secret in them as they are.
+- The doctor report's `debug log` line now says that Authorization values and
+  tokens are redacted on a best-effort basis and that a log should be checked
+  before sharing, instead of `redacted`: the debug logs hold prompts, tool input
+  and output and any other secret in them as they are.
+- Both debug logs (ACP and MCP bridge) now redact Authorization values, not only
+  registered secrets and `Bearer` values (AGENTS.md §15). Previously a `Basic`
+  or `ApiKey` credential stayed in clear text in the 0600 log file. Records are
+  redacted before they are serialised: properties and name/value header pairs
+  named `…authorization`, and in logged text the rest of a line after
+  `…authorization:` or `=` (and the next line when it ends in `Bearer`). A
+  logged string containing a textual name/value pair with a quoted
+  `'…authorization'` header name is redacted as a whole. Property names that
+  redact to the same text are numbered, so none is dropped. This is best effort:
+  it can redact too much and it can miss a credential, for example behind an
+  unquoted header name (`name: Authorization`), after a scheme other than
+  `Bearer` with the token on the next line, or after a lower-case `bearer`
+  outside an authorization line. Check a log before sharing it.
+- Error records and diagnostic output redact, on a best-effort basis, the rest
+  of the line after `…authorization:` or `=`, and the next line when it ends in
+  `Bearer`. Previously only the first word of the value was redacted, so
+  `Authorization: Basic …` kept the credential in the error log, which is
+  written even with `debug` off. `Bearer` is still named when its token is the
+  whole value. A message holding a textual name/value pair with a quoted
+  `'…authorization'` header name is redacted as a whole, whether or not the
+  property names are quoted (`name: 'Authorization'` was missed). In an error
+  record, ANSI sequences are now removed before redaction, control characters
+  directly behind `Bearer` become a space, and all other control characters are
+  removed as before; before, those behind `Bearer` were removed too, so
+  `Bearer<TAB>token` was recorded as `Bearertoken` with the token in clear.
+  Not covered, among others: an unquoted header name (`name: Authorization`), an
+  `sk-` key separated from the word before it only by a control character, and
+  an ANSI sequence as the only separator between `Bearer` and its token.
 
 ### Dependencies
 

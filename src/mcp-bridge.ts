@@ -54,6 +54,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
 import { DEFAULT_TOOL_PRE_TIMEOUT_MS } from './config.ts';
+import { stringifyRedactedRecord } from './diagnostic-text.ts';
 import { PI_TOOL_PREFIX, acpClientInfo } from './vibe-protocol.ts';
 import { canonicalJson } from './transcript.ts';
 
@@ -116,7 +117,7 @@ export interface BridgeToolResult {
 /** Callback receiving one batch of parked calls. */
 export type BatchHandler = (calls: readonly ParkedCall[]) => void;
 
-/** Sink for JSONL debug lines; tokens are redacted before they reach the sink. */
+/** Sink for JSONL debug lines; tokens and Authorization values are redacted (best effort) before they reach the sink. */
 export type McpBridgeLogger = (line: string) => void;
 
 /** Counters; `unauthorizedRequests` counts the 401s (AGENTS.md §15). */
@@ -262,8 +263,6 @@ interface ScopeState {
   batchTimer: NodeJS.Timeout | null;
 }
 
-const REDACTED = '<redacted>';
-const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 /** Answer for a call still parked when its scope (or the whole bridge) closes. */
 const CLOSED_WITH_PARKED_MESSAGE = 'MCP bridge closed while the Pi tool was still parked';
 const CLOSED_BRIDGE_MESSAGE = 'bridge closed: cannot open a new scope';
@@ -414,10 +413,8 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
   const log = (event: string, fields: Record<string, unknown> = {}): void => {
     if (!logger) return;
     try {
-      let line = JSON.stringify({ t: new Date().toISOString(), ev: event, ...fields });
-      for (const t of tokens) line = line.split(t).join(REDACTED);
-      line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
-      logger(line);
+      const record = { t: new Date().toISOString(), ev: event, ...fields };
+      logger(stringifyRedactedRecord(record, tokens));
     } catch {
       // debug logging must never break request handling (AGENTS.md §15)
     }
