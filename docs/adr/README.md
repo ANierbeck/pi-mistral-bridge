@@ -54,6 +54,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0038](0038-no-usage-parts-without-new-counters.md) | A message without new token counters reports no usage parts | Accepted (2026-12-27) | — |
 | [0039](0039-dead-turn-recovery-needs-a-tool-call.md) | After the corrective prompt a dead turn is only recovered by a tool call (amends ADR-0010, ADR-0012) | Accepted (2026-12-27) | — |
 | [0040](0040-past-tool-calls-are-bridge-records.md) | Past tool calls are replayed as bridge records (amends ADR-0010, ADR-0012) | Accepted (2026-12-27) | — |
+| [0041](0041-dead-response-text-is-replaced-by-a-notice.md) | A dead response's text is replaced by a notice (amends ADR-0010, ADR-0039) | Proposed (2026-12-28) | — |
 
 ## Template
 
