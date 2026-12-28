@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "vitest": {
+    "configFile": "vitest.config.ts",
+    "pool": "forks"
+  },
+  "mutate": ["src/transcript.ts", "src/provider.ts", "src/acp-client.ts"],
+  "coverageAnalysis": "perTest",
+  "ignoreStatic": true,
+  "timeoutMS": 30000,
+  "concurrency": 4,
+  "incremental": true,
+  "incrementalFile": "reports/stryker-incremental.json",
+  "tempDirName": ".stryker-tmp",
+  "ignorePatterns": [".worktrees", "coverage", "dist", "spikes"],
+  "reporters": ["html", "json", "clear-text", "progress"],
+  "thresholds": {
+    "break": null
+  },
+  "_comment": [
+    "Report-only nightly mutation testing (docs/plans/2026-12-28-stryker-nightly.md),",
+    "pinned by test/mutation-nightly-config.test.ts. break: null means no score can",
+    "fail the run. ignorePatterns keeps a local run from copying sibling worktrees",
+    "into the sandbox. pool: forks, because the permission tests call process.umask(),",
+    "which the default threads pool does not support."
+  ]
+}
