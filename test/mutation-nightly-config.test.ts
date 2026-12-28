@@ -137,7 +137,16 @@ describe('nightly mutation testing', () => {
 
   it('drops cached results when dependencies or the test configuration change', () => {
     const restore = workflowStep('actions/cache/restore@');
-    const inputs = "hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts')";
+    // The helpers and the setup file hold no tests, so Stryker's incremental mode
+    // does not see them change.
+    const files = [
+      'package-lock.json',
+      'stryker.config.json',
+      'vitest.config.ts',
+      'test/helpers/**',
+      'test/setup-env.ts',
+    ];
+    const inputs = `hashFiles(${files.map((file) => `'${file}'`).join(', ')})`;
     const prefix = `stryker-incremental-\${{ ${inputs} }}-`;
     expect(restore).toContain(` key: ${prefix}`);
     // A shorter restore prefix would bring the stale results back.
@@ -174,9 +183,10 @@ describe('nightly mutation testing', () => {
   it('keeps Stryker off the minimatch versions with open advisories', () => {
     const overrides = JSON.parse(readText('package.json')).overrides;
     expect(overrides?.['@stryker-mutator/core']?.minimatch).toBeDefined();
-    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 affect 7.0.0 - 11.0.7.
+    // GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 affect 7.0.0 - 11.0.7, and
+    // GHSA-3924-r96c-gp9w affects 11.0.6 - 11.0.9.
     const [major, minor, patch] = lockedUnderStrykerCore('minimatch').split('.').map(Number);
-    expect(major > 11 || (major === 11 && (minor > 0 || patch >= 8))).toBe(true);
+    expect(major > 11 || (major === 11 && (minor > 0 || patch >= 10))).toBe(true);
   });
 
   it('holds typed-rest-client at 2.3.0 in package.json, not only in the lock file', () => {
@@ -190,6 +200,13 @@ describe('nightly mutation testing', () => {
     expect(readStrykerConfig().reporters).toContain('json');
     expect(readWorkflow()).toMatch(
       /node scripts\/mutation-summary\.ts reports\/mutation\/mutation\.json >> "\$GITHUB_STEP_SUMMARY"/
+    );
+  });
+
+  it('names the report artifact per attempt, so that a re-run can upload its own', () => {
+    // Artifact names are unique within a run, and a re-run is the same run.
+    expect(workflowStep('actions/upload-artifact@')).toMatch(
+      /name: mutation-report-\$\{\{ github\.run_attempt \}\}$/m
     );
   });
 

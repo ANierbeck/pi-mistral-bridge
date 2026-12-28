@@ -61,6 +61,16 @@ Semantic Versioning.
   instead of `redacted`: the debug logs hold prompts, tool input and output and
   any other secret in them as they are.
 
+### Dependencies
+
+- Dev tooling only: `@stryker-mutator/core` and
+  `@stryker-mutator/vitest-runner` 10.1.1 are added for the nightly, report-only
+  mutation job.
+- Dev tooling only: two overrides under `@stryker-mutator/core` resolve
+  `minimatch` to `^11.0.13` (core requires `~10.2.4`; 10.2.6 is in the
+  GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 ranges) and hold
+  `typed-rest-client` at 2.3.0 (2.3.1 pins a `qs` with open advisories).
+
 ## 0.6.0 - 2026-12-26
 
 ### Added

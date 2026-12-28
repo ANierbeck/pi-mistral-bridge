@@ -22,8 +22,13 @@ startable by hand) runs Stryker over `src/transcript.ts`, `src/provider.ts` and
 - Incremental results are carried between nights with `actions/cache/restore`
   and `actions/cache/save`. The save step runs with `if: always()`; the combined
   action saves only after a successful job. The key prefix hashes
-  `package-lock.json`, `stryker.config.json` and `vitest.config.ts`, so results
-  from another setup are not reused. A change to one of them starts from zero.
+  `package-lock.json`, `stryker.config.json`, `vitest.config.ts`,
+  `test/helpers/**` and `test/setup-env.ts`, so results from another setup are
+  not reused. A change to one of them starts from zero.
+- Limit: Stryker's incremental mode compares the mutated files and the test
+  files. A change in an `src` module that is not mutated does not invalidate
+  old results, although the mutated modules may import it, so a reused result
+  can be stale.
 - Stryker runs under `timeout --foreground --signal=INT --kill-after=5m 330m`,
   30 minutes before the job limit of 360 minutes (the GitHub maximum). On SIGINT
   Stryker 10.1.1 writes the results it has to the incremental file
@@ -90,3 +95,7 @@ on macOS:
 
 The action tags `actions/cache@v6` and `actions/upload-artifact@v7` exist. Not
 run: the full scope and the workflow itself on GitHub.
+
+Gates run on this branch, all exit 0: `npm run typecheck`, `npm run lint`,
+`npm run format:check`, `npx vitest run`, `npm run test:coverage` (thresholds
+unchanged), `npm run build` and `npm audit`.
