@@ -184,9 +184,9 @@ describe('formatDoctorReport', () => {
     });
     expect(report).toContain(`${join(moved, 'mistral-bridge.json')} (absent)`);
     expect(report).not.toContain(join(HOME, '.pi', 'agent', 'mistral-bridge.json'));
-    // AcpDebugLog redacts authorization headers and tokens only, so the line must not claim the whole log is redacted
+    // the debug log redaction is best effort: the line must not claim the log is safe to share
     expect(report).toContain(
-      `debug log: on (${join(moved, 'logs', 'mistral-bridge')}, authorization headers and tokens redacted)`
+      `debug log: on (${join(moved, 'logs', 'mistral-bridge')}, Authorization values and tokens redacted on a best-effort basis; check a log before sharing it)`
     );
   });
 

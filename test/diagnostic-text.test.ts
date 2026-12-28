@@ -1,101 +1,191 @@
-// AGENTS.md §15: debug logs redact authorization headers. Every line here is
-// built with JSON.stringify, the way the debug sinks build theirs; the
-// credentials are synthetic.
+// AGENTS.md §15: debug logs redact authorization headers. The debug sinks
+// redact a record while serialising it; the credentials are synthetic.
 
 import { describe, expect, it } from 'vitest';
-import { redactAuthorizationHeaderValues } from '../src/diagnostic-text.ts';
+import { stringifyRedactedRecord } from '../src/diagnostic-text.ts';
 
-/** A line as the sinks write it: the headers are objects inside the record. */
-function logLine(headers: Record<string, string>): string {
-  return JSON.stringify({ headers });
+/** The line a debug sink writes for `record`. */
+function redactedLine(record: object, secrets: ReadonlySet<string> = new Set()): string {
+  return stringifyRedactedRecord(record, secrets);
 }
 
-/** A line whose message is itself a JSON document logged as a string. */
-function stringifiedLogLine(headers: Record<string, string>): string {
-  return JSON.stringify({ message: logLine(headers) });
+function redacted(record: object): unknown {
+  return JSON.parse(redactedLine(record));
 }
 
-function redactedHeaders(line: string): unknown {
-  return (JSON.parse(redactAuthorizationHeaderValues(line)) as { headers: unknown }).headers;
+/** `payload` wrapped in `levels` JSON documents, each logged as a string by the next. */
+function stringified(payload: unknown, levels: number): unknown {
+  return levels === 0 ? payload : JSON.stringify({ args: stringified(payload, levels - 1) });
 }
 
-function redactedStringifiedHeaders(line: string): unknown {
-  const outer = JSON.parse(redactAuthorizationHeaderValues(line)) as { message: string };
-  return (JSON.parse(outer.message) as { headers: unknown }).headers;
-}
+const CREDENTIAL = 'c3ludGhldGlj';
 
-const shapes = [
-  { shape: 'JSON', build: logLine, read: redactedHeaders },
-  { shape: 'stringified JSON', build: stringifiedLogLine, read: redactedStringifiedHeaders },
+const leakShapes: { shape: string; payload: unknown }[] = [
+  { shape: 'a JSON header', payload: { headers: { Authorization: `Basic ${CREDENTIAL}` } } },
+  { shape: 'a plain header', payload: `Authorization: ApiKey ${CREDENTIAL}` },
+  {
+    shape: 'a plain header after a CRLF',
+    payload: `GET / HTTP/1.1\r\nAuthorization: Basic ${CREDENTIAL}`,
+  },
+  { shape: 'a plain header after a newline', payload: `x\nauthorization: Basic ${CREDENTIAL}` },
+  { shape: 'a plain header after a tab', payload: `x\tAuthorization: Basic ${CREDENTIAL}` },
+  { shape: 'a double-quoted plain value', payload: `Authorization: "Basic ${CREDENTIAL}"` },
+  { shape: 'a single-quoted key and value', payload: `{'Authorization': 'Basic ${CREDENTIAL}'}` },
+  { shape: 'an = assignment', payload: `AUTHORIZATION=Basic ${CREDENTIAL}` },
+  {
+    shape: 'a Digest header with quoted parameters',
+    payload: `Authorization: Digest username="synthetic-user", response="${CREDENTIAL}"`,
+  },
+  {
+    shape: 'an OAuth header with quoted parameters',
+    payload: `Authorization: OAuth oauth_consumer_key="k", oauth_signature="${CREDENTIAL}"`,
+  },
+  {
+    shape: 'an array value',
+    payload: { 'proxy-authorization': ['Basic first', `Basic ${CREDENTIAL}`] },
+  },
+  {
+    shape: 'an object value',
+    payload: { authorization: { scheme: 'Basic', credentials: CREDENTIAL } },
+  },
+  { shape: 'a name/value pair', payload: { name: 'Authorization', value: `Basic ${CREDENTIAL}` } },
+  {
+    shape: 'a value/name pair',
+    payload: { value: `Basic ${CREDENTIAL}`, name: 'Proxy-Authorization' },
+  },
+  { shape: 'a key/values pair', payload: { Key: 'authorization', Values: [CREDENTIAL] } },
+  {
+    shape: 'a pretty-printed name/value pair',
+    payload: JSON.stringify({ name: 'Authorization', value: `Basic ${CREDENTIAL}` }, null, 2),
+  },
 ];
 
-describe.each(shapes)('redactAuthorizationHeaderValues on a $shape line', ({ build, read }) => {
-  it('redacts a prefixed authorization key', () => {
-    const line = build({
-      'proxy-authorization': 'ProxySecret99',
-      x_custom_Authorization: 'CustomSecret77',
-    });
+describe.each([0, 1, 2])('debug record redaction at %i levels of stringification', (levels) => {
+  it.each(leakShapes)('redacts $shape', ({ payload }) => {
+    const line = redactedLine({ message: stringified(payload, levels) });
 
-    expect(read(line)).toEqual({
-      'proxy-authorization': '<redacted>',
-      x_custom_Authorization: '<redacted>',
-    });
-  });
-
-  it('redacts the whole value when it contains an escaped quote', () => {
-    const line = build({ authorization: 'Basic abc"def456' });
-
-    expect(redactAuthorizationHeaderValues(line)).not.toContain('def456');
-    expect(read(line)).toEqual({ authorization: '<redacted>' });
-  });
-
-  it('redacts the whole value when it contains backslashes', () => {
-    const line = build({ authorization: 'Basic abc\\def456\\', accept: 'text/plain' });
-
-    expect(read(line)).toEqual({ authorization: '<redacted>', accept: 'text/plain' });
-  });
-
-  it('matches the key in any letter case', () => {
-    const line = build({ AUTHORIZATION: 'Basic one111', 'Proxy-Authorization': 'Basic two222' });
-
-    expect(read(line)).toEqual({
-      AUTHORIZATION: '<redacted>',
-      'Proxy-Authorization': '<redacted>',
-    });
-  });
-
-  it('keeps the keys after the header value intact', () => {
-    const line = build({
-      authorization: 'Basic abc"def456',
-      accept: 'application/json',
-      'x-note': 'say "hello"',
-      'proxy-authorization': 'ProxySecret99',
-      host: 'example.invalid',
-    });
-
-    expect(read(line)).toEqual({
-      authorization: '<redacted>',
-      accept: 'application/json',
-      'x-note': 'say "hello"',
-      'proxy-authorization': '<redacted>',
-      host: 'example.invalid',
-    });
-  });
-
-  it('redacts a long value made of escapes', () => {
-    const line = build({ authorization: '"\\'.repeat(100_000), accept: 'text/plain' });
-
-    expect(read(line)).toEqual({ authorization: '<redacted>', accept: 'text/plain' });
+    expect(line).not.toContain(CREDENTIAL);
+    expect(line).toContain('<redacted>');
+    expect(() => JSON.parse(line) as unknown).not.toThrow();
   });
 });
 
-describe('redactAuthorizationHeaderValues on the plain header form', () => {
-  it('redacts the value up to the end of the line', () => {
-    expect(redactAuthorizationHeaderValues('Authorization: ApiKey abc123XYZ')).toBe(
-      'Authorization: <redacted>'
+describe('debug record redaction of authorization properties', () => {
+  it('replaces the value and keeps the other keys', () => {
+    expect(
+      redacted({
+        AUTHORIZATION: 'Basic abc"def456',
+        accept: 'application/json',
+        'x-note': 'say "hello"',
+        'proxy-authorization': 'Basic abc\\def456\\',
+        x_custom_Authorization: 42,
+        host: 'example.invalid',
+      })
+    ).toEqual({
+      AUTHORIZATION: '<redacted>',
+      accept: 'application/json',
+      'x-note': 'say "hello"',
+      'proxy-authorization': '<redacted>',
+      x_custom_Authorization: '<redacted>',
+      host: 'example.invalid',
+    });
+  });
+
+  it('replaces only the value of a name/value header pair', () => {
+    expect(
+      redacted({
+        headers: [
+          { name: 'Authorization', value: 'Basic one111' },
+          { name: 'Accept', value: 'text/plain' },
+        ],
+      })
+    ).toEqual({
+      headers: [
+        { name: 'Authorization', value: '<redacted>' },
+        { name: 'Accept', value: 'text/plain' },
+      ],
+    });
+  });
+});
+
+describe('debug record redaction of registered secrets and Bearer values', () => {
+  const secrets = new Set(['synthetic-secret-1']);
+
+  it('redacts them in values and in keys', () => {
+    const line = redactedLine(
+      {
+        'synthetic-secret-1': 'a synthetic-secret-1 b',
+        'Bearer tok123': ['Bearer\ntok456', { nested: 'Bearer tok789' }],
+      },
+      secrets
     );
-    expect(redactAuthorizationHeaderValues('proxy-AUTHORIZATION: ProxySecret99')).toBe(
-      'proxy-AUTHORIZATION: <redacted>'
-    );
+
+    expect(JSON.parse(line)).toEqual({
+      '<redacted>': 'a <redacted> b',
+      'Bearer <redacted>': ['Bearer <redacted>', { nested: 'Bearer <redacted>' }],
+    });
+  });
+
+  it('redacts the value of an authorization key that holds a secret', () => {
+    const line = redactedLine({ 'synthetic-secret-1-authorization': 'Basic x1y2' }, secrets);
+
+    expect(JSON.parse(line)).toEqual({ '<redacted>-authorization': '<redacted>' });
+  });
+});
+
+describe('debug record redaction leaves the rest of a record as JSON.stringify writes it', () => {
+  it('keeps the shape of errors, toJSON values, omitted properties and plain text', () => {
+    const record = {
+      error: new Error('synthetic failure'),
+      at: new Date(0),
+      custom: { toJSON: () => ({ kind: 'custom' }) },
+      omitted: undefined,
+      list: [undefined, null, 1.5, true],
+      text: 'unauthorized request\r\nsecond line "quoted" \\ backslash',
+      name: 'Accept',
+      value: 'text/plain',
+    };
+
+    expect(redactedLine(record)).toBe(JSON.stringify(record));
+  });
+
+  it('keeps an absent authorization value absent', () => {
+    expect(redactedLine({ authorization: undefined })).toBe('{}');
+  });
+
+  it('does not change the record itself', () => {
+    const record = { headers: { authorization: 'Basic x1y2' } };
+
+    redactedLine(record);
+
+    expect(record.headers.authorization).toBe('Basic x1y2');
+  });
+
+  it('keeps the lines around a plain header', () => {
+    expect(redacted({ text: 'one\r\nAuthorization: Basic x1y2\r\nthree' })).toEqual({
+      text: 'one\r\nAuthorization: <redacted>\r\nthree',
+    });
+  });
+});
+
+describe('debug record redaction of large adversarial input (no catastrophic backtracking)', () => {
+  const size = 500_000;
+
+  it.each([
+    ['backslashes after the key', 'authorization' + '\\'.repeat(size)],
+    ['spaces after the key', 'authorization' + ' '.repeat(size)],
+    ['newlines after the separator', 'authorization:' + '\n'.repeat(size)],
+    ['the key repeated', 'authorization'.repeat(size / 10)],
+    ['quoted keys repeated', 'authorization\\"'.repeat(size / 10)],
+    ['a long pair name', 'name":"' + 'authorization'.repeat(size / 10)],
+    ['pair prefixes repeated', 'name":"'.repeat(size / 10)],
+    ['backslashes after a pair property', 'name' + '\\'.repeat(size)],
+    ['spaces after Bearer', 'Bearer' + ' '.repeat(size)],
+  ])('handles %s', (_shape, text) => {
+    const started = performance.now();
+
+    redactedLine({ text });
+
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });

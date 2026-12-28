@@ -1963,7 +1963,7 @@ describe('debug log (AGENTS.md §15)', () => {
       // the bearer token never appears, Authorization headers are redacted
       expect(content).not.toContain(MCP_SERVER.token);
       expect(content).not.toMatch(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/);
-      expect(content).toContain('Bearer <redacted>');
+      expect(content).toContain('{"name":"Authorization","value":"<redacted>"}');
     } finally {
       await h.pool.dispose();
     }
@@ -2272,6 +2272,38 @@ describe('AcpDebugLog redaction of every Authorization header form (AGENTS.md §
       expect(content).toContain('<redacted>');
       expect(content).not.toContain('dXNlcjpwYXNz');
       expect(content).not.toContain('abc123XYZ');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts header forms that a regex over the serialised line misses', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      log.write('system', 'GET / HTTP/1.1\r\nAuthorization: Basic afterCrlf111');
+      log.write('system', 'Authorization: "Basic quoted222"');
+      log.write('system', "{'Authorization': 'Basic single333'}");
+      log.write('system', 'Authorization: Digest username="u", response="digest444"');
+      log.write('system', {
+        args: JSON.stringify({ text: JSON.stringify({ authorization: 'Basic nested555' }) }),
+      });
+      log.write('client->agent', { headers: { authorization: ['Basic array666'] } });
+      log.write('client->agent', { headers: [{ name: 'Authorization', value: 'Basic pair777' }] });
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      for (const credential of [
+        'afterCrlf111',
+        'quoted222',
+        'single333',
+        'digest444',
+        'nested555',
+        'array666',
+        'pair777',
+      ]) {
+        expect(content).not.toContain(credential);
+      }
+      const lines = content.trimEnd().split('\n');
+      expect(lines).toHaveLength(7);
+      for (const line of lines) expect(() => JSON.parse(line) as unknown).not.toThrow();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

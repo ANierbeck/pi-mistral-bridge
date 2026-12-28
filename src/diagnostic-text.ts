@@ -34,38 +34,68 @@ export function safeDiagnosticText(text: string): string {
 }
 
 const REDACTED = '<redacted>';
+const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
+/** A property name that holds a credential: `authorization`, `Proxy-Authorization`, … */
+const AUTHORIZATION_KEY_RE = /authorization$/i;
+/** The properties that name a header in a name/value pair, and those that hold its value. */
+const PAIR_NAME_KEY_RE = /^(?:name|key|header)$/i;
+const PAIR_VALUE_KEY_RE = /^values?$/i;
 /**
- * The JSON form of an authorization key: `"authorization": "..."`, also
- * prefixed (`proxy-authorization`), in any letter case, spaces around the colon
- * allowed. Group 1 keeps the key, separator and opening quote, group 2 the
- * closing quote, so the line keeps its shape. The value consumes whole escape
- * pairs, so an escaped quote does not end it. It is an unrolled loop: each
- * character has one way to match, which rules out catastrophic backtracking.
+ * A name/value header pair written as text (`"name":"Authorization"`, quotes
+ * escaped any number of times). The value may precede or follow the name, on
+ * this line or another, so the whole string is redacted.
  */
-const AUTH_HEADER_JSON_RE = /("[\w-]*authorization"\s*:\s*")[^"\\]*(?:\\.[^"\\]*)*(")/gi;
+const AUTHORIZATION_PAIR_TEXT_RE =
+  /(?:name|key|header)\\*["']\s*:\s*\\*["'][\w-]*authorization\\*["']/i;
 /**
- * The same form one level down, in a JSON document logged as a string: the
- * delimiting quotes are `\"`, and every backslash of the inner value is doubled
- * (an inner `\"` reads `\\\"`, an inner `\\` reads `\\\\`).
+ * `authorization`, optionally closed by a quote behind any number of
+ * backslashes, then `:` or `=`: group 1. Everything from there to the end of
+ * the line is the value, whatever its quoting (Digest parameters included).
  */
-const AUTH_HEADER_STRINGIFIED_JSON_RE =
-  /(\\"[\w-]*authorization\\"\s*:\s*\\")[^"\\]*(?:\\\\(?:\\"|\\\\|[^"\\])[^"\\]*)*(\\")/gi;
-/**
- * The plain header form `Authorization: VALUE`: the value starts with a
- * non-quote character and runs to the next quote, backslash or line end.
- */
-const AUTH_HEADER_PLAIN_RE = /(\bauthorization\s*:\s*)[^"\\\s][^"\\]*/gi;
+const AUTHORIZATION_TEXT_RE = /(authorization(?:\\*["'])?\s*[:=]\s*)[^\r\n]+/gi;
+
+function redactText(text: string, secrets: ReadonlySet<string>): string {
+  let clean = text;
+  for (const secret of secrets) {
+    if (secret) clean = clean.split(secret).join(REDACTED);
+  }
+  if (AUTHORIZATION_PAIR_TEXT_RE.test(clean)) return REDACTED;
+  return clean
+    .replace(BEARER_RE, `Bearer ${REDACTED}`)
+    .replace(AUTHORIZATION_TEXT_RE, `$1${REDACTED}`);
+}
+
+/** Whether `holder` is a header pair naming an authorization header, and `key` holds its value. */
+function isAuthorizationPairValue(holder: object, key: string): boolean {
+  return (
+    PAIR_VALUE_KEY_RE.test(key) &&
+    Object.entries(holder).some(
+      ([name, header]) =>
+        PAIR_NAME_KEY_RE.test(name) &&
+        typeof header === 'string' &&
+        AUTHORIZATION_KEY_RE.test(header)
+    )
+  );
+}
 
 /**
- * Redacts the VALUE of any Authorization header in a debug-log line
- * (AGENTS.md §15): the JSON form (`"authorization":"Basic ..."`), also
- * stringified once inside another string, and the plain header form
- * (`Authorization: ApiKey ...`), in any letter case. Only the value is
- * replaced; key, separator and quotes stay, so a JSONL line keeps its shape.
+ * `JSON.stringify` of a debug-log record with credentials redacted on a best
+ * effort basis (AGENTS.md §15): registered `secrets`, `Bearer` values, the
+ * value of every property or header pair named `…authorization`, and in any
+ * string the rest of a line after an `…authorization:` or `=`. It works on the
+ * record, not on the serialised line, where escaping hides these forms. It
+ * prefers redacting too much; the record itself is not changed.
  */
-export function redactAuthorizationHeaderValues(line: string): string {
-  return line
-    .replace(AUTH_HEADER_JSON_RE, `$1${REDACTED}$2`)
-    .replace(AUTH_HEADER_STRINGIFIED_JSON_RE, `$1${REDACTED}$2`)
-    .replace(AUTH_HEADER_PLAIN_RE, `$1${REDACTED}`);
+export function stringifyRedactedRecord(record: object, secrets: ReadonlySet<string>): string {
+  return JSON.stringify(record, function (this: object, key: string, value: unknown): unknown {
+    // an omitted property stays omitted
+    if (value === undefined) return value;
+    if (AUTHORIZATION_KEY_RE.test(key) || isAuthorizationPairValue(this, key)) return REDACTED;
+    if (typeof value === 'string') return redactText(value, secrets);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+    // a replacer cannot rename a property: copy the object if a name holds a credential
+    const entries = Object.entries(value);
+    if (entries.every(([name]) => redactText(name, secrets) === name)) return value;
+    return Object.fromEntries(entries.map(([name, entry]) => [redactText(name, secrets), entry]));
+  });
 }

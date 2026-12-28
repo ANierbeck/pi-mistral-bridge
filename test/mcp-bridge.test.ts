@@ -1149,6 +1149,20 @@ describe('Authorization header redaction in the MCP bridge debug log (AGENTS.md 
     expect(plainForm.some((l) => l.includes('<redacted>'))).toBe(true);
     expect(plainForm.some((l) => l.includes('abc123XYZ'))).toBe(false);
   });
+
+  it('redacts a header that follows a line break in a logged string', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    await (
+      await rawPost(
+        bridge.url,
+        { jsonrpc: '2.0', id: 1, method: 'x\r\nAuthorization: Basic dXNlcjpwYXNz' },
+        { authorization: `Bearer ${bridge.token}` }
+      )
+    ).text();
+    expect(eventsOf(lines, 'mcp_request')[0].rpc).toBe('x\r\nAuthorization: <redacted>');
+    expect(lines.some((l) => l.includes('dXNlcjpwYXNz'))).toBe(false);
+  });
 });
 
 describe('content-free MCP request logging per scope', () => {

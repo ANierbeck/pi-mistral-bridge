@@ -57,15 +57,17 @@ Semantic Versioning.
   abort watchdog fires because `session/cancel` hangs, or Vibe exits or fails
   the prompt (the error keeps its classification). Without streamed text the
   result no longer mentions a partial answer.
-- The doctor report's `debug log` line now says `authorization headers and tokens
-  redacted` instead of `redacted`: the debug logs hold prompts, tool input and
-  output and any other secret in them as they are.
-- Debug logs now redact the value of every Authorization header form — the JSON
-  form (`"authorization":"Basic ..."`, any letter case) and the plain header
-  form (`Authorization: ApiKey ...`) — in both the ACP debug log and the MCP
-  bridge debug log, not only registered secrets and `Bearer` values (AGENTS.md
-  §15). Previously a `Basic` or `ApiKey` credential in a logged line stayed in
-  clear text in the 0600 log file.
+- The doctor report's `debug log` line now says that Authorization values and
+  tokens are redacted on a best-effort basis and that a log should be checked
+  before sharing, instead of `redacted`: the debug logs hold prompts, tool input
+  and output and any other secret in them as they are.
+- Both debug logs (ACP and MCP bridge) now redact Authorization values, not only
+  registered secrets and `Bearer` values (AGENTS.md §15). Previously a `Basic`
+  or `ApiKey` credential stayed in clear text in the 0600 log file. Records are
+  redacted before they are serialised: properties and name/value header pairs
+  named `…authorization`, and in logged text the rest of a line after
+  `…authorization:` or `=`. This is best effort and errs towards redacting too
+  much; check a log before sharing it.
 
 ## 0.6.0 - 2026-12-26
 

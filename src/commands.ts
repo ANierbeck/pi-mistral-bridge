@@ -182,7 +182,7 @@ export function formatDoctorReport(input: DoctorReportInput): string {
           })`
         : 'disabled'
     }`,
-    `debug log: ${config.debug ? `on (${bridgeLogDir(input.home, input.env)}, authorization headers and tokens redacted)` : 'off'}`,
+    `debug log: ${config.debug ? `on (${bridgeLogDir(input.home, input.env)}, Authorization values and tokens redacted on a best-effort basis; check a log before sharing it)` : 'off'}`,
     `timeouts: tool ${config.toolPreTimeoutMs} ms, abort ${config.abortWatchdogMs} ms, ` +
       `discovery ${config.discoveryTimeoutMs} ms, startup ${config.startupDiscoveryTimeoutMs} ms, ` +
       `idle ${config.processIdleTimeoutMs} ms, refresh ${config.modelRefreshIntervalMs} ms`,
