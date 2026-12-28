@@ -75,7 +75,11 @@ Semantic Versioning.
   the credential in the error log, which is written even with `debug` off. The
   rest of the line after `…authorization:` or `=` is now redacted; `Bearer` is
   still named when its token is the whole value. A message holding a textual
-  name/value Authorization pair is redacted as a whole.
+  name/value Authorization pair is redacted as a whole, whether or not the
+  property names are quoted (`name: 'Authorization'` was missed). Control
+  characters in an error record now become spaces before redaction; they were
+  removed first, so `Bearer<TAB>token` was recorded as `Bearertoken` with the
+  token in clear.
 
 ## 0.6.0 - 2026-12-26
 

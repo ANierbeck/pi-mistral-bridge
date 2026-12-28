@@ -147,10 +147,14 @@ export function errorNameOf(error: unknown): string {
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
 
-/** Strips control characters and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. */
+/**
+ * Redacts credentials and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. Each
+ * control character becomes a space first: removing it would join the words
+ * around it (`Bearer<TAB>token`), which hides a credential from the redaction.
+ */
 export function sanitiseMessage(message: string): string {
   // redact before truncating, so a cut cannot leave the start of a credential
-  return safeDiagnosticText(message.replace(CONTROL_CHARS_RE, '')).slice(
+  return safeDiagnosticText(message.replace(CONTROL_CHARS_RE, ' ')).slice(
     0,
     MAX_ERROR_MESSAGE_LENGTH
   );

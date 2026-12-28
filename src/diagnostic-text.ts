@@ -8,12 +8,13 @@ const AUTHORIZATION_KEY_RE = /authorization$/i;
 const PAIR_NAME_KEY_RE = /^(?:name|key|header)$/i;
 const PAIR_VALUE_KEY_RE = /^values?$/i;
 /**
- * A name/value header pair written as text (`"name":"Authorization"`, quotes
- * escaped any number of times). The value may precede or follow the name, on
- * this line or another, so the whole string is redacted.
+ * A name/value header pair written as text (`"name":"Authorization"` or
+ * `name: 'Authorization'`, quotes escaped any number of times). The value may
+ * precede or follow the name, on this line or another, so the whole string is
+ * redacted.
  */
 const AUTHORIZATION_PAIR_TEXT_RE =
-  /(?:name|key|header)\\*["']\s*:\s*\\*["'][\w-]*authorization\\*["']/i;
+  /(?:name|key|header)(?:\\*["'])?\s*:\s*\\*["'][\w-]*authorization\\*["']/i;
 /**
  * `authorization`, optionally closed by a quote behind any number of
  * backslashes, then `:` or `=`: group 1. Everything from there to the end of

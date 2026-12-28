@@ -59,6 +59,10 @@ const leakShapes: { shape: string; payload: unknown }[] = [
     shape: 'a pretty-printed name/value pair',
     payload: JSON.stringify({ name: 'Authorization', value: `Basic ${CREDENTIAL}` }, null, 2),
   },
+  {
+    shape: 'a name/value pair with unquoted property names',
+    payload: `{ name: 'Authorization', value: 'Basic ${CREDENTIAL}' }`,
+  },
 ];
 
 describe.each([0, 1, 2])('debug record redaction at %i levels of stringification', (levels) => {
@@ -221,6 +225,10 @@ describe('debug record redaction of large adversarial input (no catastrophic bac
     ['a long pair name', 'name":"' + 'authorization'.repeat(size / 10)],
     ['pair prefixes repeated', 'name":"'.repeat(size / 10)],
     ['backslashes after a pair property', 'name' + '\\'.repeat(size)],
+    ['spaces after a pair property', 'name' + ' '.repeat(size)],
+    ['spaces after a pair separator', 'name:' + ' '.repeat(size)],
+    ['unquoted pair prefixes repeated', "name:'".repeat(size / 10)],
+    ['unquoted pair properties repeated', 'name'.repeat(size / 10)],
     ['spaces after Bearer', 'Bearer' + ' '.repeat(size)],
   ])('handles %s', (_shape, text) => {
     const started = performance.now();
@@ -256,6 +264,17 @@ describe('safeDiagnosticText redaction of the whole Authorization value', () => 
       expect(clean).toContain('<redacted>');
     }
   });
+
+  it.each(['name', 'key', 'header'].flatMap((property) => [property, `'${property}'`]))(
+    'leaves no credential of a textual pair whose name property is written %s',
+    (property) => {
+      const text = `{ ${property}: 'Authorization', value: 'Basic ${CREDENTIAL}' }`;
+
+      for (const clean of [safeDiagnosticText(text), sanitiseMessage(text)]) {
+        expect(clean).toBe('<redacted>');
+      }
+    }
+  );
 
   it('keeps the lines around the header', () => {
     expect(safeDiagnosticText('one\r\nAuthorization: Basic x1y2\r\nthree')).toBe(
