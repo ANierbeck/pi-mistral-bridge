@@ -137,14 +137,15 @@ describe('nightly mutation testing', () => {
 
   it('drops cached results when dependencies or the test configuration change', () => {
     const restore = workflowStep('actions/cache/restore@');
-    // The helpers and the setup file hold no tests, so Stryker's incremental mode
-    // does not see them change.
+    // The helpers, the setup file and the snapshots hold no tests, so Stryker's
+    // incremental mode does not see them change.
     const files = [
       'package-lock.json',
       'stryker.config.json',
       'vitest.config.ts',
       'test/helpers/**',
       'test/setup-env.ts',
+      'test/__snapshots__/**',
     ];
     const inputs = `hashFiles(${files.map((file) => `'${file}'`).join(', ')})`;
     const prefix = `stryker-incremental-\${{ ${inputs} }}-`;

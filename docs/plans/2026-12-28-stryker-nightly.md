@@ -23,8 +23,8 @@ startable by hand) runs Stryker over `src/transcript.ts`, `src/provider.ts` and
   and `actions/cache/save`. The save step runs with `if: always()`; the combined
   action saves only after a successful job. The key prefix hashes
   `package-lock.json`, `stryker.config.json`, `vitest.config.ts`,
-  `test/helpers/**` and `test/setup-env.ts`, so results from another setup are
-  not reused. A change to one of them starts from zero.
+  `test/helpers/**`, `test/setup-env.ts` and `test/__snapshots__/**`, so results
+  from another setup are not reused. A change to one of them starts from zero.
 - Limit: Stryker's incremental mode compares the mutated files and the test
   files. A change in an `src` module that is not mutated does not invalidate
   old results, although the mutated modules may import it, so a reused result

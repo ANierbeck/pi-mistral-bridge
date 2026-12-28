@@ -42,17 +42,17 @@ jobs:
       # Incremental mode reuses the results of unchanged mutants. Cache keys are
       # immutable, so every run and re-run saves under its own key and restores
       # the newest earlier state through the prefix. The prefix changes with the
-      # dependencies, the Stryker and vitest configuration and the test helpers
-      # and setup file, so results from another setup are not reused. Changes in
-      # src modules that are not mutated do not change it. The path must equal
-      # incrementalFile in stryker.config.json.
+      # dependencies, the Stryker and vitest configuration, the test helpers,
+      # the setup file and the snapshots, so results from another setup are not
+      # reused. Changes in src modules that are not mutated do not change it. The
+      # path must equal incrementalFile in stryker.config.json.
       - name: Restore incremental state
         id: incremental-cache
         uses: actions/cache/restore@v6
         with:
           path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts') }}-
+          key: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts', 'test/__snapshots__/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts', 'test/__snapshots__/**') }}-
 
       # SIGINT well before the job limit makes Stryker write the results it has
       # to the incremental file; a job killed at the limit saves nothing.
