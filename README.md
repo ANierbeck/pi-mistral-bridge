@@ -227,7 +227,8 @@ is the `question` verbatim. See
   builds its output from the deltas (JSON, RPC) keeps it. The detector can
   flag a legitimate answer, for example one that quotes a `[bridge record]`
   line; its text is then removed from the session too. A turn that is aborted
-  while the response is still streaming is not checked and keeps its text. The
+  or fails while the response is still streaming is not checked and keeps its
+  text. The
   dead response's blocks are recorded in a content-free
   `mistral-bridge.dead-turn` diagnostic and left out of rebuild transcripts.
 - **Pi thinking levels come from what Vibe reports.** The levels Pi offers for
@@ -499,6 +500,9 @@ to anything under Vibe's own directory.
   found the Rust builtin mapping byte-identical between 3.2.1 and 3.2.3.
   Not verified on 3.2.x: a thinking level other than `off`, aborts, parallel
   sessions and `_meta.lastTurnTotalTokens` (unit-tested only).
+- `vibe-acp` **3.2.3** (2026-12-28): release 0.6.1 run through a real Pi, 6 prompts on one
+  model: tool round trip, provoked dead turn, rebuild
+  (`docs/research/2026-12-28-release-0-6-1-integration-run.md`).
 - Pi **1.10.0** (2026-12-12): typecheck, unit suite, build, and loading the
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
   models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.

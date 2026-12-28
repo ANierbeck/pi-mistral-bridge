@@ -165,3 +165,5 @@ the prompts that were sent: never commit them.
 - `read-file-builtin.ts` — provider-mode `read_file` builtin check (**paid**, prepared).
 - `release-0-6-0-integration-run.ts`, `vibe-acp-prompt-guard.mjs` — second 0.6.0
   release run through a real Pi (**paid**, run once).
+- `release-0-6-1-integration-run.ts`, `release-0-6-1-prompt-guard.mjs` — 0.6.1 release run
+  through a real Pi (**paid**, budget 10 prompts, run once).
