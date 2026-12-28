@@ -33,9 +33,10 @@
  *   unless the corrective response issues a Pi tool call (the turn ends at
  *   the tool batch) or calls the `read_file` builtin; a response the
  *   detector matches is still an error, and an abort keeps winning. The dead
- *   response's blocks are recorded in a `mistral-bridge.dead-turn` diagnostic
- *   (indices only, src/request-diagnostics.ts) and left out of rebuild
- *   transcripts (src/transcript.ts).
+ *   response's text is replaced by a fixed notice in the delivered message
+ *   (ADR-0041); its blocks are recorded in a `mistral-bridge.dead-turn`
+ *   diagnostic (indices only, src/request-diagnostics.ts) and left out of
+ *   rebuild transcripts (src/transcript.ts).
  * - Abort (`options.signal`) → `session/cancel` (watchdog inside acp-client),
  *   session marked dirty, `stopReason: "aborted"` → next call rebuilds.
  * - Usage comes from the ACP side incl. cacheRead; cost is forced to 0
