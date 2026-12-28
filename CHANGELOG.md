@@ -68,6 +68,12 @@ Semantic Versioning.
   named `…authorization`, and in logged text the rest of a line after
   `…authorization:` or `=`. This is best effort and errs towards redacting too
   much; check a log before sharing it.
+- Error records and diagnostic output redact the whole Authorization value.
+  Previously only its first word was redacted, so `Authorization: Basic …` kept
+  the credential in the error log, which is written even with `debug` off. The
+  rest of the line after `…authorization:` or `=` is now redacted; `Bearer` is
+  still named when its token is the whole value. A message holding a textual
+  name/value Authorization pair is redacted as a whole.
 
 ## 0.6.0 - 2026-12-26
 

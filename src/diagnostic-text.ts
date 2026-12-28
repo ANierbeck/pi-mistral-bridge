@@ -1,38 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
 
-/**
- * Terminal-safe diagnostics text (ADR-0025). Config files, model names and
- * discovery errors are untrusted input: escape sequences would be interpreted by
- * a headless terminal, and an error message may echo a credential.
- */
-export function safeDiagnosticText(text: string): string {
-  // stripVTControlCharacters removes ANSI sequences; leftover C0/C1 control
-  // characters (BEL, backspace, …) are neutralized in a codepoint loop (a
-  // regex over that range trips no-control-regex) while tabs and newlines stay.
-  let clean = '';
-  for (const char of stripVTControlCharacters(text)) {
-    const code = char.codePointAt(0) ?? 0;
-    const printable =
-      char === '\n' ||
-      char === '\r' ||
-      char === '\t' ||
-      !(code < 0x20 || (code >= 0x7f && code <= 0x9f));
-    clean += printable ? char : '?';
-  }
-  return (
-    clean
-      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>')
-      // `token=…`, `api_key: …`, `password=…`; `Bearer` values were handled above
-      // a prefix such as `MISTRAL_` or a quote around the name does not hide it
-      .replace(
-        /([A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?token|token|secret|password|authorization))(["']?\s*[=:]\s*)(?!<redacted>)(?!Bearer\s)\S+/gi,
-        '$1$2<redacted>'
-      )
-      // provider-style secret keys (e.g. `sk-…`)
-      .replace(/\bsk-[A-Za-z0-9_-]{10,}/g, '<redacted>')
-  );
-}
-
 const REDACTED = '<redacted>';
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 /** A property name that holds a credential: `authorization`, `Proxy-Authorization`, … */
@@ -53,6 +20,52 @@ const AUTHORIZATION_PAIR_TEXT_RE =
  * the line is the value, whatever its quoting (Digest parameters included).
  */
 const AUTHORIZATION_TEXT_RE = /(authorization(?:\\*["'])?\s*[:=]\s*)[^\r\n]+/gi;
+/** An authorization value that is one `Bearer` token and nothing else. */
+const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i;
+
+/**
+ * Terminal-safe diagnostics text (ADR-0025). Config files, model names and
+ * discovery errors are untrusted input: escape sequences would be interpreted by
+ * a headless terminal, and an error message may echo a credential. It also
+ * sanitises the error records (ADR-0013). After an `…authorization:` or `=` the
+ * rest of the line is redacted, and a text holding a name/value authorization
+ * header pair is redacted as a whole.
+ */
+export function safeDiagnosticText(text: string): string {
+  // stripVTControlCharacters removes ANSI sequences; leftover C0/C1 control
+  // characters (BEL, backspace, …) are neutralized in a codepoint loop (a
+  // regex over that range trips no-control-regex) while tabs and newlines stay.
+  let clean = '';
+  for (const char of stripVTControlCharacters(text)) {
+    const code = char.codePointAt(0) ?? 0;
+    const printable =
+      char === '\n' ||
+      char === '\r' ||
+      char === '\t' ||
+      !(code < 0x20 || (code >= 0x7f && code <= 0x9f));
+    clean += printable ? char : '?';
+  }
+  if (AUTHORIZATION_PAIR_TEXT_RE.test(clean)) return REDACTED;
+  return (
+    clean
+      // the whole value, whatever its scheme; first, so that no pattern below can
+      // consume the header name and leave the credential behind it
+      .replace(AUTHORIZATION_TEXT_RE, (match, head: string) =>
+        BEARER_ONLY_VALUE_RE.test(match.slice(head.length))
+          ? `${head}Bearer ${REDACTED}`
+          : `${head}${REDACTED}`
+      )
+      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`)
+      // `token=…`, `api_key: …`, `password=…`; `Bearer` values were handled above
+      // a prefix such as `MISTRAL_` or a quote around the name does not hide it
+      .replace(
+        /([A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?token|token|secret|password))(["']?\s*[=:]\s*)(?!<redacted>)(?!Bearer\s)\S+/gi,
+        `$1$2${REDACTED}`
+      )
+      // provider-style secret keys (e.g. `sk-…`)
+      .replace(/\bsk-[A-Za-z0-9_-]{10,}/g, REDACTED)
+  );
+}
 
 function redactText(text: string, secrets: ReadonlySet<string>): string {
   let clean = text;

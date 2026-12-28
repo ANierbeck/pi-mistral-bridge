@@ -2,7 +2,8 @@
 // redact a record while serialising it; the credentials are synthetic.
 
 import { describe, expect, it } from 'vitest';
-import { stringifyRedactedRecord } from '../src/diagnostic-text.ts';
+import { safeDiagnosticText, stringifyRedactedRecord } from '../src/diagnostic-text.ts';
+import { sanitiseMessage } from '../src/error-log.ts';
 
 /** The line a debug sink writes for `record`. */
 function redactedLine(record: object, secrets: ReadonlySet<string> = new Set()): string {
@@ -185,6 +186,56 @@ describe('debug record redaction of large adversarial input (no catastrophic bac
     const started = performance.now();
 
     redactedLine({ text });
+
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('safeDiagnosticText redaction of the whole Authorization value', () => {
+  it.each([
+    ['a Basic header', `Authorization: Basic ${CREDENTIAL}`],
+    ['an ApiKey header', `Authorization: ApiKey ${CREDENTIAL}`],
+    [
+      'a Digest header with quoted parameters',
+      `Authorization: Digest username="synthetic-user", response="${CREDENTIAL}"`,
+    ],
+    ['a header after a newline', `GET / HTTP/1.1\nAuthorization: Basic ${CREDENTIAL}`],
+    ['a value on the following line', `Authorization:\nBasic ${CREDENTIAL}`],
+    ['a lower-case name', `authorization: basic ${CREDENTIAL}`],
+    ['an upper-case name', `AUTHORIZATION=BASIC ${CREDENTIAL}`],
+    ['a mixed-case prefixed name', `Proxy-AuthoriZation: Basic ${CREDENTIAL}`],
+    ['a quoted value', `{"Authorization": "Basic ${CREDENTIAL}"}`],
+    ['an escaped JSON value', `{\\"authorization\\":\\"Basic ${CREDENTIAL}\\"}`],
+    ['a header behind another credential name', `token: Authorization: Basic ${CREDENTIAL}`],
+    ['a header behind the word Bearer', `Bearer authorization: Basic ${CREDENTIAL}`],
+    ['text after a Bearer value', `Authorization: Bearer abc, ${CREDENTIAL}`],
+    ['a textual name/value pair', `{"name":"Authorization","value":"Basic ${CREDENTIAL}"}`],
+  ])('leaves no credential of %s, on screen or in an error record', (_shape, text) => {
+    for (const clean of [safeDiagnosticText(text), sanitiseMessage(text)]) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it('keeps the lines around the header', () => {
+    expect(safeDiagnosticText('one\r\nAuthorization: Basic x1y2\r\nthree')).toBe(
+      'one\r\nAuthorization: <redacted>\r\nthree'
+    );
+  });
+
+  it('keeps naming the Bearer scheme when the token is the whole value', () => {
+    expect(safeDiagnosticText('authorization=bearer abc.def-123\nnext')).toBe(
+      'authorization=Bearer <redacted>\nnext'
+    );
+    expect(safeDiagnosticText('Authorization: Bearer <redacted>')).toBe(
+      'Authorization: Bearer <redacted>'
+    );
+  });
+
+  it('handles many newlines after the separator without backtracking badly', () => {
+    const started = performance.now();
+
+    safeDiagnosticText('authorization:' + '\n'.repeat(500_000));
 
     expect(performance.now() - started).toBeLessThan(2000);
   });
