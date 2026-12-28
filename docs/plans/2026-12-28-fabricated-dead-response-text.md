@@ -1,6 +1,6 @@
 # Fabricated text of a dead response stays in the session
 
-- **Status:** approved (2026-12-28): D now, then A. Step 1 (spike) is next.
+- **Status:** in progress (2026-12-28): D now, then A. Spike done, ADR-0041 accepted, implementation next.
 - **Problem:** When a response is detected as dead, the bridge recovers, but
   the dead text stays in the delivered assistant message. On 2026-12-28 that
   text was 15 fabricated `[bridge record]` blocks with invented tool results.
@@ -9,7 +9,7 @@
   Readers of the session can take them for real work.
 - **Solution (recommended):** Deliver a short bridge notice in place of the
   dead text blocks, so that Pi stores the notice and not the fabrication.
-- **Open decisions:** acceptance of ADR-0041; see Decisions.
+- **Open decisions:** none.
 - **Verified against:** `b6a67b9`; Pi 1.12.0; `vibe-acp` 3.2.3.
 
 ## Scope
@@ -36,7 +36,8 @@ Owner, 2026-12-28:
 2. Subagents may be pinned to `claude-bridge/claude-sonnet-5-6` until the fix
    lands (the explicit request `AGENTS.md` §13 asks for).
 
-Still open: acceptance of ADR-0041 (step 2).
+3. ADR-0041 is accepted: every text block of a matched response is replaced.
+4. 0.6.1 carries this change; the integration run happens after it lands.
 
 ## First steps of A
 
@@ -50,4 +51,16 @@ Still open: acceptance of ADR-0041 (step 2).
    notice and no dead text.
 4. Implement, run the gates, review, open a PR.
 
-The detailed task list is written after step 2, when the behaviour is fixed.
+Steps 1 and 2 are done ([spike](../research/2026-12-28-final-message-override.md),
+[ADR-0041](../adr/0041-dead-response-text-is-replaced-by-a-notice.md)).
+
+## Tasks
+
+- [ ] Red tests in `test/provider.test.ts`: first response matched and
+      recovered; corrective response matched again; abort after detection;
+      several text blocks (notice, then empty); thinking unchanged; corrective
+      response with no tool call and no match keeps its text; failure text stays.
+- [ ] Implement where the dead blocks are recorded (`src/provider.ts`),
+      replacing in place.
+- [ ] `CHANGELOG.md` and the README text on dead turns.
+- [ ] Gates, mutation check of the new tests, review, PR.
