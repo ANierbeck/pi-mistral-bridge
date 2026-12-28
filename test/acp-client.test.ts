@@ -1963,7 +1963,7 @@ describe('debug log (AGENTS.md §15)', () => {
       // the bearer token never appears, Authorization headers are redacted
       expect(content).not.toContain(MCP_SERVER.token);
       expect(content).not.toMatch(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/);
-      expect(content).toContain('Bearer <redacted>');
+      expect(content).toContain('{"name":"Authorization","value":"<redacted>"}');
     } finally {
       await h.pool.dispose();
     }
@@ -2229,6 +2229,83 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
       rmSync(dir, { recursive: true, force: true });
     } finally {
       process.umask(previousUmask);
+    }
+  });
+});
+
+describe('AcpDebugLog redaction of every Authorization header form (AGENTS.md §15)', () => {
+  function makeLog(): { root: string; dir: string; log: AcpDebugLog } {
+    const root = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-redact-'));
+    const dir = join(root, 'logs', 'mistral-bridge');
+    return { root, dir, log: new AcpDebugLog(dir, 'vibe-acp-test.jsonl', new Set()) };
+  }
+
+  it('redacts JSON and plain Authorization header values, Bearer tokens and registered secrets', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      log.addSecret('registered-secret-123');
+      // JSON form: a structured header object stringifies to "Authorization":"..."
+      log.write('client->agent', { headers: { Authorization: 'Basic dXNlcjpwYXNz' } });
+      // plain header form inside a logged string
+      log.write('system', 'raw line Authorization: ApiKey abc123XYZ end');
+      // existing behaviour: Bearer values and registered secrets stay redacted
+      log.write('system', 'header was Bearer tok123');
+      log.write('system', 'scope token registered-secret-123 leaked');
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      expect(content).toContain('<redacted>');
+      expect(content).not.toContain('dXNlcjpwYXNz');
+      expect(content).not.toContain('abc123XYZ');
+      expect(content).not.toContain('tok123');
+      expect(content).not.toContain('registered-secret-123');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts Authorization header values in any letter case and inside stringified JSON', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      // a JSON document logged as a string: the inner quotes are backslash-escaped
+      log.write('system', '{"headers":{"AUTHORIZATION":"Basic dXNlcjpwYXNz"}}');
+      log.write('client->agent', { headers: { authorization: 'ApiKey abc123XYZ' } });
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      expect(content).toContain('<redacted>');
+      expect(content).not.toContain('dXNlcjpwYXNz');
+      expect(content).not.toContain('abc123XYZ');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts header forms that a regex over the serialised line misses', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      log.write('system', 'GET / HTTP/1.1\r\nAuthorization: Basic afterCrlf111');
+      log.write('system', 'Authorization: "Basic quoted222"');
+      log.write('system', "{'Authorization': 'Basic single333'}");
+      log.write('system', 'Authorization: Digest username="u", response="digest444"');
+      log.write('system', {
+        args: JSON.stringify({ text: JSON.stringify({ authorization: 'Basic nested555' }) }),
+      });
+      log.write('client->agent', { headers: { authorization: ['Basic array666'] } });
+      log.write('client->agent', { headers: [{ name: 'Authorization', value: 'Basic pair777' }] });
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      for (const credential of [
+        'afterCrlf111',
+        'quoted222',
+        'single333',
+        'digest444',
+        'nested555',
+        'array666',
+        'pair777',
+      ]) {
+        expect(content).not.toContain(credential);
+      }
+      const lines = content.trimEnd().split('\n');
+      expect(lines).toHaveLength(7);
+      for (const line of lines) expect(() => JSON.parse(line) as unknown).not.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

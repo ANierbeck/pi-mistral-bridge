@@ -280,8 +280,8 @@ describe('createFileErrorSink', () => {
     });
     sink({ severity: 'warning', category: 'stream-ended', message: 'x'.repeat(500) });
     const records = readRecords(dir);
-    expect(records[0].message).toBe('abc[31md');
-    expect(notify).toHaveBeenCalledWith('abc[31md', 'error');
+    expect(records[0].message).toBe('abcd');
+    expect(notify).toHaveBeenCalledWith('abcd', 'error');
     expect(records[1].message).toBe('x'.repeat(200));
   });
 
@@ -426,6 +426,59 @@ describe.skipIf(process.platform === 'win32')('error log file permissions (F6)',
 });
 
 describe('release review: stored error messages are redacted (ADR-0013, ADR-0025)', () => {
+  it.each([
+    ['a tab', '\t'],
+    ['a newline', '\n'],
+    ['a CRLF', '\r\n'],
+    ['a vertical tab', '\u000b'],
+    ['a NUL', '\u0000'],
+    ['a C1 next-line', '\u0085'],
+  ])('redacts a Bearer token separated by %s', (_separator, control) => {
+    const stored = sanitiseMessage(`got Bearer${control}abc123`);
+
+    expect(stored).not.toContain('abc123');
+    expect(stored).toBe('got Bearer <redacted>');
+  });
+
+  it.each([
+    ['lower-case bearer and a tab', 'got bearer\tabc123'],
+    ['upper-case BEARER and a NUL', 'got BEARER\u0000abc123'],
+    ['Bearer, a space and a NUL', 'got Bearer \u0000abc123'],
+    ['Bearer, a CRLF and a space', 'got Bearer\r\n abc123'],
+    ['token= and a tab', 'got token=\tabc123'],
+  ])('redacts a value behind %s', (_shape, message) => {
+    const stored = sanitiseMessage(message);
+
+    expect(stored).not.toContain('abc123');
+    expect(stored).toContain('<redacted>');
+  });
+
+  it.each([
+    ['a tab', '\t'],
+    ['a newline', '\n'],
+    ['a CRLF', '\r\n'],
+    ['a NUL', '\u0000'],
+    ['a C1 next-line', '\u0085'],
+  ])('leaves no part of a secret split by %s', (_separator, control) => {
+    expect(sanitiseMessage(`got token=abc${control}def123`)).toBe('got token=<redacted>');
+    expect(sanitiseMessage(`got Bearer abc${control}def123`)).toBe('got Bearer <redacted>');
+    expect(sanitiseMessage(`got Bearer\tabc${control}def123`)).toBe('got Bearer <redacted>');
+  });
+
+  it.each([
+    ['token=', 'token=abc\u001b[31mdef123'],
+    ['password=', 'password=abc\u001b[0mdef123'],
+    ['api_key=', 'api_key=abc\u001b]0;title\u0007def123'],
+    ['a C1 sequence introducer', 'token=abc\u009b31mdef123'],
+    ['Bearer and a space', 'got Bearer \u001b[31mdef123'],
+    ['Bearer inside the token', 'got Bearer abc\u001b[31mdef123'],
+  ])('leaves no part of a value with an ANSI sequence after %s', (_shape, message) => {
+    const stored = sanitiseMessage(message);
+
+    expect(stored).not.toContain('def123');
+    expect(stored).toContain('<redacted>');
+  });
+
   it('redacts an environment-style credential assignment before it is stored', () => {
     const stored = sanitiseMessage('config MISTRAL_API_KEY=abc123secretvalue rejected');
     expect(stored).not.toContain('abc123secretvalue');
