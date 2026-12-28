@@ -220,7 +220,11 @@ is the `question` verbatim. See
   imitates a tool call as plain text and calls nothing gets exactly one fixed
   corrective prompt in the same ACP session; after it the turn fails with a
   `mistral-bridge:` error unless the corrective response issues a Pi tool call
-  or calls the `read_file` builtin (ADR-0010, ADR-0039). The dead response's
+  or calls the `read_file` builtin (ADR-0010, ADR-0039). In the delivered
+  message the dead response's text is replaced by the notice
+  `mistral-bridge: removed text that wrote tool calls or results as plain text. Nothing in it was executed.`
+  (ADR-0041); the text is still visible while it streams, and a client that
+  builds its output from the deltas (JSON, RPC) keeps it. The dead response's
   blocks are recorded in a content-free `mistral-bridge.dead-turn` diagnostic
   and left out of rebuild transcripts.
 - **Pi thinking levels come from what Vibe reports.** The levels Pi offers for
