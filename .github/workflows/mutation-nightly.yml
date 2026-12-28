@@ -1,0 +1,89 @@
+# Nightly mutation testing with Stryker (docs/plans/2026-12-28-stryker-nightly.md).
+#
+# Report-only: this workflow never runs on pull_request or push, is not a
+# required check, and no mutation score fails it. It is additive to the
+# mutation spot-check of AGENTS.md section 1 and does not replace it. The mutated
+# modules are listed in stryker.config.json; test/mutation-nightly-config.test.ts
+# pins the properties of both files.
+name: Nightly Mutation Testing
+
+on:
+  schedule:
+    # 02:37 UTC: off the hour, where GitHub delays scheduled runs most.
+    - cron: '37 2 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# One run at a time, so a manual start cannot race the nightly for the
+# incremental state. The running one is never cancelled.
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Incremental mode reuses the results of unchanged mutants. Cache keys are
+      # immutable, so every run and re-run saves under its own key and restores
+      # the newest earlier state through the prefix. The prefix changes with the
+      # dependencies, the Stryker and vitest configuration, the test helpers,
+      # the setup file and the snapshots, so results from another setup are not
+      # reused. Changes in src modules that are not mutated do not change it. The
+      # path must equal incrementalFile in stryker.config.json.
+      - name: Restore incremental state
+        id: incremental-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts', 'test/__snapshots__/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stryker-incremental-${{ hashFiles('package-lock.json', 'stryker.config.json', 'vitest.config.ts', 'test/helpers/**', 'test/setup-env.ts', 'test/__snapshots__/**') }}-
+
+      # SIGINT well before the job limit makes Stryker write the results it has
+      # to the incremental file; a job killed at the limit saves nothing.
+      # --foreground signals Stryker alone: a signal to the process group can
+      # reach it twice, and it exits without writing on the second one. The
+      # binary is called directly, so no npx wrapper receives the signal.
+      - name: Run Stryker mutation testing
+        run: timeout --foreground --signal=INT --kill-after=5m 330m node_modules/.bin/stryker run
+
+      # Not the combined actions/cache, which saves only after a successful job.
+      - name: Save incremental state
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: reports/stryker-incremental.json
+          key: ${{ steps.incremental-cache.outputs.cache-primary-key }}
+
+      - name: Summarize score
+        if: always()
+        run: node scripts/mutation-summary.ts reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          # A re-run is the same run, where an artifact name can be used once.
+          name: mutation-report-${{ github.run_attempt }}
+          path: |
+            reports/mutation/
+            reports/stryker-incremental.json
+          if-no-files-found: warn
+          # Explicit, not the repository default: the report is often read days
+          # after the run. 90 days is the GitHub maximum.
+          retention-days: 90
