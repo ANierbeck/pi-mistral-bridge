@@ -398,7 +398,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
 | `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
-| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Redaction covers only tokens (see [Security notes](#security-notes)), so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
+| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Redaction covers every Authorization header form and Bearer token values (see [Security notes](#security-notes)); any other secret is logged as it is, so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
@@ -446,10 +446,11 @@ to anything under Vibe's own directory.
   OAuth tokens, keychain entries, auth files). It identifies itself honestly in
   the ACP handshake as `pi-mistral-bridge` with its real version.
 - Debug logs are written only when `debug: true`, under
-  `~/.pi/agent/logs/mistral-bridge/`. Only the bridge's own MCP bearer tokens
+  `~/.pi/agent/logs/mistral-bridge/`. The value of every Authorization header
+  (any scheme, in JSON or plain header form), the bridge's own MCP bearer tokens
   and `Bearer <token>` values are redacted: a secret that appears in a prompt,
-  in tool input or output or in Vibe's stderr is logged as it is, so check a log
-  before sharing it. They hold full prompts and tool I/O, so the bridge creates
+  in tool input or output or in Vibe's stderr in any other form is logged as it
+  is, so check a log before sharing it. They hold full prompts and tool I/O, so the bridge creates
   its log files owner-only (mode `0600`) and a log directory it creates `0700`. A
   log file that already exists (for example created with a wider mode by an
   older version under the same name) is tightened to `0600` the first time

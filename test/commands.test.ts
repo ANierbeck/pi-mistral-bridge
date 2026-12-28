@@ -184,9 +184,9 @@ describe('formatDoctorReport', () => {
     });
     expect(report).toContain(`${join(moved, 'mistral-bridge.json')} (absent)`);
     expect(report).not.toContain(join(HOME, '.pi', 'agent', 'mistral-bridge.json'));
-    // AcpDebugLog redacts tokens only, so the line must not claim the log is redacted
+    // AcpDebugLog redacts authorization headers and tokens only, so the line must not claim the whole log is redacted
     expect(report).toContain(
-      `debug log: on (${join(moved, 'logs', 'mistral-bridge')}, only bearer tokens redacted)`
+      `debug log: on (${join(moved, 'logs', 'mistral-bridge')}, authorization headers and tokens redacted)`
     );
   });
 

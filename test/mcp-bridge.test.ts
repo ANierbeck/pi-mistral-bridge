@@ -1125,6 +1125,32 @@ describe('token redaction set of closed scopes', () => {
   });
 });
 
+describe('Authorization header redaction in the MCP bridge debug log (AGENTS.md §15)', () => {
+  it('redacts JSON and plain Authorization header values in logged lines', async () => {
+    const lines: string[] = [];
+    const bridge = await makeBridge({}, lines);
+    // A request whose method name carries the header form makes the bridge log
+    // that string: the log line shows whether the value was redacted.
+    const logged = async (method: string): Promise<string[]> => {
+      lines.length = 0;
+      await (
+        await rawPost(
+          bridge.url,
+          { jsonrpc: '2.0', id: 1, method },
+          { authorization: 'Bearer ' + bridge.token }
+        )
+      ).text();
+      return [...lines];
+    };
+    const jsonForm = await logged('{"headers":{"Authorization":"Basic dXNlcjpwYXNz"}}');
+    expect(jsonForm.some((l) => l.includes('<redacted>'))).toBe(true);
+    expect(jsonForm.some((l) => l.includes('dXNlcjpwYXNz'))).toBe(false);
+    const plainForm = await logged('Authorization: ApiKey abc123XYZ');
+    expect(plainForm.some((l) => l.includes('<redacted>'))).toBe(true);
+    expect(plainForm.some((l) => l.includes('abc123XYZ'))).toBe(false);
+  });
+});
+
 describe('content-free MCP request logging per scope', () => {
   it('labels scopes with a per-bridge sequence number: default 0, then 1, 2', async () => {
     const lines: string[] = [];

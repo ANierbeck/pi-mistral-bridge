@@ -54,6 +54,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai';
 import { DEFAULT_TOOL_PRE_TIMEOUT_MS } from './config.ts';
+import { redactAuthorizationHeaderValues } from './diagnostic-text.ts';
 import { PI_TOOL_PREFIX, acpClientInfo } from './vibe-protocol.ts';
 import { canonicalJson } from './transcript.ts';
 
@@ -116,7 +117,7 @@ export interface BridgeToolResult {
 /** Callback receiving one batch of parked calls. */
 export type BatchHandler = (calls: readonly ParkedCall[]) => void;
 
-/** Sink for JSONL debug lines; tokens are redacted before they reach the sink. */
+/** Sink for JSONL debug lines; tokens and Authorization header values are redacted before they reach the sink. */
 export type McpBridgeLogger = (line: string) => void;
 
 /** Counters; `unauthorizedRequests` counts the 401s (AGENTS.md §15). */
@@ -417,6 +418,7 @@ export async function createMcpBridge(options: CreateMcpBridgeOptions = {}): Pro
       let line = JSON.stringify({ t: new Date().toISOString(), ev: event, ...fields });
       for (const t of tokens) line = line.split(t).join(REDACTED);
       line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
+      line = redactAuthorizationHeaderValues(line);
       logger(line);
     } catch {
       // debug logging must never break request handling (AGENTS.md §15)

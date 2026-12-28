@@ -54,6 +54,7 @@ import {
 } from './vibe-protocol.ts';
 import { bridgeLogDir } from './pi-paths.ts';
 import { appendLogLine, ensureLogDir, resolveErrorSink, type ErrorSink } from './error-log.ts';
+import { redactAuthorizationHeaderValues } from './diagnostic-text.ts';
 
 // ------------------------------------------------------------------- errors
 
@@ -178,10 +179,10 @@ const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/g;
 
 /**
  * Append-only JSONL log of raw JSON-RPC lines, written only when `debug` is
- * enabled. `Bearer <token>` patterns and every registered secret (the MCP
- * bearer token) are redacted (AGENTS.md §15); other forms of an
- * Authorization header are not recognised. The file is created 0600 and a new
- * log directory 0700: the log holds full prompts and tool I/O.
+ * enabled. The value of every Authorization header (JSON and plain header
+ * form, any case), every `Bearer <token>` pattern and every registered secret
+ * (the MCP bearer token) are redacted (AGENTS.md §15). The file is created
+ * 0600 and a new log directory 0700: the log holds full prompts and tool I/O.
  */
 export class AcpDebugLog {
   private readonly path: string;
@@ -210,6 +211,7 @@ export class AcpDebugLog {
       if (secret) line = line.split(secret).join(REDACTED);
     }
     line = line.replace(BEARER_RE, `Bearer ${REDACTED}`);
+    line = redactAuthorizationHeaderValues(line);
     appendLogLine(this.path, line);
   }
 

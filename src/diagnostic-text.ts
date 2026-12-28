@@ -32,3 +32,34 @@ export function safeDiagnosticText(text: string): string {
       .replace(/\bsk-[A-Za-z0-9_-]{10,}/g, '<redacted>')
   );
 }
+
+const REDACTED = '<redacted>';
+/**
+ * The JSON form of an authorization key: `"authorization": "..."` — any
+ * letter case, spaces around the colon allowed, the quotes optionally
+ * backslash-escaped (a JSON document logged as a string). Group 1 keeps the
+ * key, separator and opening quote, group 2 the closing quote, so the line
+ * keeps its shape.
+ */
+const AUTH_HEADER_JSON_RE = /(\\?"authorization\\?"\s*:\s*\\?")[^"\\]*(\\?")/gi;
+/**
+ * The plain header form `Authorization: VALUE`: the value starts with a
+ * non-quote character and runs to the next quote, backslash or line end.
+ */
+const AUTH_HEADER_PLAIN_RE = /(\bauthorization\s*:\s*)[^"\\\s][^"\\]*/gi;
+
+/**
+ * Redacts the VALUE of any Authorization header in a debug-log line
+ * (AGENTS.md §15): the JSON form (`"authorization":"Basic ..."`) and the
+ * plain header form (`Authorization: ApiKey ...`), in any letter case. Only
+ * the value is replaced; key, separator and quotes stay, so a JSONL line
+ * keeps its shape.
+ */
+export function redactAuthorizationHeaderValues(line: string): string {
+  return line
+    .replace(
+      AUTH_HEADER_JSON_RE,
+      (_match, open: string, close: string) => `${open}${REDACTED}${close}`
+    )
+    .replace(AUTH_HEADER_PLAIN_RE, (_match, key: string) => `${key}${REDACTED}`);
+}

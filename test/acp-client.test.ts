@@ -2233,6 +2233,51 @@ describe.skipIf(process.platform === 'win32')('AcpDebugLog file permissions (F6)
   });
 });
 
+describe('AcpDebugLog redaction of every Authorization header form (AGENTS.md §15)', () => {
+  function makeLog(): { root: string; dir: string; log: AcpDebugLog } {
+    const root = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-acp-redact-'));
+    const dir = join(root, 'logs', 'mistral-bridge');
+    return { root, dir, log: new AcpDebugLog(dir, 'vibe-acp-test.jsonl', new Set()) };
+  }
+
+  it('redacts JSON and plain Authorization header values, Bearer tokens and registered secrets', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      log.addSecret('registered-secret-123');
+      // JSON form: a structured header object stringifies to "Authorization":"..."
+      log.write('client->agent', { headers: { Authorization: 'Basic dXNlcjpwYXNz' } });
+      // plain header form inside a logged string
+      log.write('system', 'raw line Authorization: ApiKey abc123XYZ end');
+      // existing behaviour: Bearer values and registered secrets stay redacted
+      log.write('system', 'header was Bearer tok123');
+      log.write('system', 'scope token registered-secret-123 leaked');
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      expect(content).toContain('<redacted>');
+      expect(content).not.toContain('dXNlcjpwYXNz');
+      expect(content).not.toContain('abc123XYZ');
+      expect(content).not.toContain('tok123');
+      expect(content).not.toContain('registered-secret-123');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts Authorization header values in any letter case and inside stringified JSON', () => {
+    const { root, dir, log } = makeLog();
+    try {
+      // a JSON document logged as a string: the inner quotes are backslash-escaped
+      log.write('system', '{"headers":{"AUTHORIZATION":"Basic dXNlcjpwYXNz"}}');
+      log.write('client->agent', { headers: { authorization: 'ApiKey abc123XYZ' } });
+      const content = readFileSync(join(dir, 'vibe-acp-test.jsonl'), 'utf-8');
+      expect(content).toContain('<redacted>');
+      expect(content).not.toContain('dXNlcjpwYXNz');
+      expect(content).not.toContain('abc123XYZ');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('context size of a session (ADR-0035)', () => {
   const sized = (size: number): acp.SessionUpdate => ({
     sessionUpdate: 'usage_update',
