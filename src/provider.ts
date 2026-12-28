@@ -33,9 +33,10 @@
  *   unless the corrective response issues a Pi tool call (the turn ends at
  *   the tool batch) or calls the `read_file` builtin; a response the
  *   detector matches is still an error, and an abort keeps winning. The dead
- *   response's blocks are recorded in a `mistral-bridge.dead-turn` diagnostic
- *   (indices only, src/request-diagnostics.ts) and left out of rebuild
- *   transcripts (src/transcript.ts).
+ *   response's text is replaced by a fixed notice in the delivered message
+ *   (ADR-0041); its blocks are recorded in a `mistral-bridge.dead-turn`
+ *   diagnostic (indices only, src/request-diagnostics.ts) and left out of
+ *   rebuild transcripts (src/transcript.ts).
  * - Abort (`options.signal`) → `session/cancel` (watchdog inside acp-client),
  *   session marked dirty, `stopReason: "aborted"` → next call rebuilds.
  * - Usage comes from the ACP side incl. cacheRead; cost is forced to 0
@@ -365,6 +366,20 @@ function textThinkingBlockIndices(content: AssistantMessage['content'], from: nu
   return indices;
 }
 
+/**
+ * ADR-0041: the first text block from `from` on gets the notice, every further
+ * one becomes empty. In place: block count and order stay, so the recorded
+ * dead-turn indices keep pointing at the same blocks.
+ */
+function replaceDeadText(content: AssistantMessage['content'], from: number): void {
+  let replacement = DEAD_TURN_REPLACEMENT_TEXT;
+  for (const block of content.slice(from)) {
+    if (block.type !== 'text') continue;
+    block.text = replacement;
+    replacement = '';
+  }
+}
+
 function toBridgeTool(tool: Tool): BridgeTool {
   return { name: tool.name, description: tool.description, parameters: tool.parameters };
 }
@@ -405,6 +420,14 @@ function mapStopReason(stopReason: acp.StopReason): {
  */
 const DEAD_TURN_CORRECTION_PROMPT =
   'Your last reply contained tool calls written as plain text instead of real tool calls. Re-issue them now as real tool calls through the tool-calling interface.';
+
+/**
+ * The notice that replaces the text of a dead response (ADR-0041): that text
+ * can hold invented tool calls and results, which Pi history and every later
+ * reader of it would take for real. Verbatim by contract.
+ */
+const DEAD_TURN_REPLACEMENT_TEXT =
+  'mistral-bridge: removed text that wrote tool calls or results as plain text. Nothing in it was executed.';
 
 /**
  * Fixed failure feedback when the response after the corrective prompt is
@@ -1764,12 +1787,18 @@ export class MistralProvider {
       // Dead turn (ADR-0010, ADR-0039): the response imitated a tool call as
       // plain text and called nothing — recover once, then fail explicitly.
       // Only blocks added since the last settle are checked: the first dead
-      // response's text stays in the message after the corrective retry, and
-      // a healthy corrective response must not read as a second dead one.
+      // response's blocks stay in the message after the corrective retry, and
+      // they belong to that response, not to the corrective one.
       const freshStart = turn.checkedContentLength;
       const fresh = turn.message.content.slice(freshStart);
       turn.checkedContentLength = turn.message.content.length;
       if (findImitatedToolCallText(fresh)) {
+        replaceDeadText(turn.message.content, freshStart);
+        // ADR-0039: record the dead response's blocks (indices only) so a
+        // rebuild transcript never replays them — also when the turn is
+        // aborted here, or when the corrective response recovers with a tool
+        // call and the turn ends at the batch
+        recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
         // aborted meanwhile (before the first or during the corrective
         // response): end the turn aborted — no corrective prompt, no failure
         // text; the abort contract wins over the dead-turn feedback
@@ -1778,10 +1807,6 @@ export class MistralProvider {
           turn.ended = true;
           return false;
         }
-        // ADR-0039: record the dead response's blocks (indices only) so a
-        // rebuild transcript never replays them — also when the corrective
-        // response recovers with a tool call and the turn ends at the batch
-        recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
         return this.handleDeadTurn(live);
       }
       // ADR-0039: after the corrective prompt the turn ends as an error unless

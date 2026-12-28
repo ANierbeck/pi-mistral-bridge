@@ -1,6 +1,6 @@
 # Fabricated text of a dead response stays in the session
 
-- **Status:** in progress (2026-12-28): D now, then A. Spike done, ADR-0041 accepted, implementation next.
+- **Status:** in progress (2026-12-28): D now, then A. Spike done, ADR-0041 accepted and implemented; mutation check, review and PR open.
 - **Problem:** When a response is detected as dead, the bridge recovers, but
   the dead text stays in the delivered assistant message. On 2026-12-28 that
   text was 15 fabricated `[bridge record]` blocks with invented tool results.
@@ -56,11 +56,11 @@ Steps 1 and 2 are done ([spike](../research/2026-12-28-final-message-override.md
 
 ## Tasks
 
-- [ ] Red tests in `test/provider.test.ts`: first response matched and
+- [x] Red tests in `test/provider.test.ts`: first response matched and
       recovered; corrective response matched again; abort after detection;
       several text blocks (notice, then empty); thinking unchanged; corrective
       response with no tool call and no match keeps its text; failure text stays.
-- [ ] Implement where the dead blocks are recorded (`src/provider.ts`),
+- [x] Implement where the dead blocks are recorded (`src/provider.ts`),
       replacing in place.
-- [ ] `CHANGELOG.md` and the README text on dead turns.
+- [x] `CHANGELOG.md` and the README text on dead turns.
 - [ ] Gates, mutation check of the new tests, review, PR.

@@ -5442,6 +5442,13 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
   /** Line-initial imitated tool call — the dead-turn shape (ADR-0010). */
   const DEAD_TEXT = '[tool pi__echo {"text":"hi"}]';
 
+  /** DEAD_TEXT as it appears inside JSON: its quotes are escaped there. */
+  const DEAD_TEXT_IN_JSON = JSON.stringify(DEAD_TEXT).slice(1, -1);
+
+  /** The notice that replaces the text of a dead response, verbatim (ADR-0041). */
+  const DEAD_TEXT_NOTICE =
+    'mistral-bridge: removed text that wrote tool calls or results as plain text. Nothing in it was executed.';
+
   /** The fixed corrective prompt, verbatim (ADR-0010 feedback contract). */
   const CORRECTIVE_PROMPT =
     'Your last reply contained tool calls written as plain text instead of real tool calls. Re-issue them now as real tool calls through the tool-calling interface.';
@@ -5696,8 +5703,14 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
         'done',
       ]);
       expect(first.message.stopReason).toBe('toolUse');
-      // delivered message: the dead text, then the corrected REAL tool call
-      expect(first.message.content[0]).toEqual({ type: 'text', text: DEAD_TEXT });
+      // delivered message: the notice in place of the dead text (ADR-0041),
+      // the corrective text, then the corrected REAL tool call
+      expect(JSON.stringify(first.message)).not.toContain(DEAD_TEXT_IN_JSON);
+      expect(first.message.content.slice(0, 2)).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'recovered' },
+      ]);
+      expect(first.message.content).toHaveLength(3);
       const toolCalls = first.message.content.filter((b) => b.type === 'toolCall');
       expect(toolCalls).toHaveLength(1);
       const call = toolCalls[0];
@@ -5742,8 +5755,14 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       const feedback = first.message.content[first.message.content.length - 1];
       expect(feedback?.type).toBe('text');
       if (feedback?.type === 'text') expect(feedback.text.startsWith('mistral-bridge:')).toBe(true);
-      // the dead text of both responses is preserved before the feedback
-      expect(first.message.content).toHaveLength(3);
+      // the text of both dead responses is replaced by the notice (ADR-0041),
+      // one per response; the failure text stays
+      expect(JSON.stringify(first.message)).not.toContain(DEAD_TEXT_IN_JSON);
+      expect(first.message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_AGAIN_FAILURE_TEXT },
+      ]);
       // exactly ONE corrective prompt was sent
       expect(h.prompts()).toHaveLength(2);
       expect(h.prompts()[1].params.prompt[0].text).toBe(CORRECTIVE_PROMPT);
@@ -5813,8 +5832,10 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       // ADR-0039: no tool call followed the corrective prompt — error, not stop
       expect(first.message.stopReason).toBe('error');
       expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
+      // the dead response's notice stays; the corrective response the detector
+      // did not match keeps its own text (ADR-0041)
       expect(first.message.content).toEqual([
-        { type: 'text', text: DEAD_TEXT },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
         { type: 'text', text: 'recovered answer' },
         { type: 'text', text: NO_TOOL_CALL_FAILURE_TEXT },
       ]);
@@ -5838,6 +5859,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       // failure text) are left out of the rebuild transcript; the emptied
       // assistant message is dropped entirely
       expect(rebuildPrompt).not.toContain(DEAD_TEXT);
+      expect(rebuildPrompt).not.toContain(DEAD_TEXT_NOTICE);
       expect(rebuildPrompt).not.toContain('recovered answer');
       expect(rebuildPrompt).not.toContain(NO_TOOL_CALL_FAILURE_TEXT);
     } finally {
@@ -5881,9 +5903,9 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
 
       expect(message.stopReason).toBe('aborted');
       expect(message.errorMessage).toBeTruthy();
-      // the dead text and the partial corrective content are both preserved
+      // the dead response's notice and the partial corrective content stay
       expect(message.content).toEqual([
-        { type: 'text', text: DEAD_TEXT },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
         { type: 'text', text: 'corrective partial' },
       ]);
       // ADR-0039: the dead block stays recorded, the aborted partial is not
@@ -5949,7 +5971,12 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       expect(message.stopReason).toBe('aborted');
       expect(events.at(-1)).toMatchObject({ type: 'error', reason: 'aborted' });
       expect(message.errorMessage ?? '').not.toContain('mistral-bridge:');
-      expect(JSON.stringify(message.content)).not.toContain('mistral-bridge:');
+      // no failure text block: only the notice of each dead response (ADR-0041)
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+      ]);
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0, 1] });
       // no third prompt; the abort left the session dirty: the next call rebuilds
       expect(h.prompts()).toHaveLength(2);
       h.fake.behavior.promptScript = async () => ({ stopReason: 'end_turn' });
@@ -6008,7 +6035,10 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       const message = await done;
 
       expect(message.stopReason).toBe('aborted');
-      expect(message.content).toEqual([{ type: 'text', text: DEAD_TEXT }]);
+      // the abort came after the detection: the dead text is replaced and its
+      // block recorded all the same (ADR-0041)
+      expect(message.content).toEqual([{ type: 'text', text: DEAD_TEXT_NOTICE }]);
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0] });
       // the corrective prompt must not be sent for an aborted turn
       await sleep(100);
       expect(h.prompts()).toHaveLength(1);
@@ -6017,12 +6047,17 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       // the abort marked the session dirty: the next call rebuilds
       h.fake.behavior.promptScript = async () => ({ stopReason: 'end_turn' });
       const second = await collectStream(
-        h.provider.streamSimple(MODEL, contextOf([user('hi'), user('again')]), {
+        h.provider.streamSimple(MODEL, contextOf([user('hi'), message, user('again')]), {
           sessionId: 'pi-1',
         })
       );
       expect(second.message.stopReason).toBe('stop');
       expect(h.sessionNews()).toBe(2);
+      // the rebuild replays neither the dead text nor the notice
+      const rebuildPrompt = h.prompts()[1].params.prompt[0].text;
+      expect(rebuildPrompt).toContain('[user]\nagain');
+      expect(rebuildPrompt).not.toContain(DEAD_TEXT);
+      expect(rebuildPrompt).not.toContain(DEAD_TEXT_NOTICE);
     } finally {
       await h.provider.dispose();
     }
@@ -6339,6 +6374,7 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       // a rebuild transcript leaves the dead text out and keeps the rest
       const rendered = renderTranscript([first.message]);
       expect(rendered).not.toContain(DEAD_TEXT);
+      expect(rendered).not.toContain(DEAD_TEXT_NOTICE);
       expect(rendered).toContain('corrective thinking');
       expect(rendered).toContain('recovered');
       expect(rendered).toContain('The assistant requested pi__echo');
@@ -6413,6 +6449,37 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
     } finally {
       await h.provider.dispose();
     }
+  });
+
+  it('a dead response with several text blocks: the first holds the notice, the others are empty, thinking stays (ADR-0041)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount !== 1) return healthyTurnScript(params, agent, fake);
+        const sessionId = params.sessionId;
+        // only the LAST text block matches the detector: the whole response's
+        // text is replaced, not just the matching block
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'I will call the tool.' },
+        });
+        await sendUpdate(agent, sessionId, {
+          sessionUpdate: 'agent_thought_chunk',
+          content: { type: 'text', text: 'dead thinking' },
+        });
+        return deadTurnScript(params, agent, fake);
+      },
+    });
+    onTestFinished(() => h.provider.dispose());
+    const first = await collectStream(
+      h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+    );
+    expect(first.message.content).toEqual([
+      { type: 'text', text: DEAD_TEXT_NOTICE },
+      { type: 'thinking', thinking: 'dead thinking' },
+      { type: 'text', text: '' },
+      { type: 'text', text: 'recovered answer' },
+      { type: 'text', text: NO_TOOL_CALL_FAILURE_TEXT },
+    ]);
   });
 
   it('empty corrective response ends as an error (ADR-0039)', async () => {

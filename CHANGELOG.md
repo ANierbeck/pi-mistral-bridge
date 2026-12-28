@@ -26,6 +26,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- The text of a dead response no longer stays in the delivered message, where
+  invented tool calls and results read as real ones to another model and to
+  compaction: it is replaced in place by the notice `mistral-bridge: removed
+  text that wrote tool calls or results as plain text. Nothing in it was
+  executed.` (ADR-0041). Thinking blocks and tool calls are unchanged. The text
+  is still visible while it streams.
 - A dead turn no longer ends silently after its corrective prompt (ADR-0039):
   the turn ends as an error unless the corrective response issues a Pi tool
   call or calls the `read_file` builtin (it runs inside Vibe and never becomes
