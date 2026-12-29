@@ -69,8 +69,8 @@ files.
 
 - Branch originally based on main `c28fdec` (PR #140 merged), with code
   anchors read in `src/provider.ts`, `src/transcript.ts` and their tests;
-  the final tree is merge commit `2e6b84e` integrating origin/main `8312cde`
-  (PR #141, redaction shapes).
+  the merged code tree is `2e6b84e`, integrating origin/main `8312cde`
+  (PR #141, redaction shapes); later commits only correct these plan notes.
 - Nightly run 52495784251, report
   `/tmp/mut-report.4kQKy2/mutation-report-1/mutation/mutation.json`, based on
   `5160b8c`; mutant IDs and replacements were extracted from that JSON.
@@ -119,7 +119,7 @@ files.
 - [x] Add the two redaction modules to `stryker.config.json` and update
   `test/mutation-nightly-config.test.ts`.
 - [x] Run typecheck, lint, format:check, vitest, coverage with unchanged
-  thresholds, and build. (Final merged tree `2e6b84e`, measured on Node
-  26.15.1 and Node 22.24.0: all six gates exit 0 — 20 files / 1648 tests,
-  coverage 95.36/89.67/93.7/97.01 with thresholds unchanged.)
+  thresholds, and build. (2026-12-29 on the merged branch, Node 26.15.1
+  and Node 22.24.0: all six gates exit 0 — 20 files / 1648 tests, coverage
+  95.36/89.67/93.7/97.01 with thresholds unchanged.)
 - [ ] Controller review, push, PR, CI and review-endpoint checks.
