@@ -220,7 +220,10 @@ is the `question` verbatim. See
   imitates a tool call as plain text and calls nothing gets exactly one fixed
   corrective prompt in the same ACP session; after it the turn fails with a
   `mistral-bridge:` error unless the corrective response issues a Pi tool call
-  or calls the `read_file` builtin (ADR-0010, ADR-0039). In the delivered
+  or calls the `read_file` builtin (ADR-0010, ADR-0039). A request without Pi
+  tools (Pi's compaction and branch summaries) has no tool to call: its
+  corrective prompt asks for a plain-text answer, and the turn fails if that
+  answer is empty or imitates again (ADR-0042). In the delivered
   message the dead response's text is replaced by the notice
   `mistral-bridge: removed text that wrote tool calls or results as plain text. Nothing in it was executed.`
   (ADR-0041); the text is still visible while it streams, and a client that

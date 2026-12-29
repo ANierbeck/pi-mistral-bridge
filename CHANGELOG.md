@@ -26,6 +26,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- A dead turn in a request without Pi tools (compaction, branch summary) can
+  recover: the corrective prompt asks for a plain-text answer instead of tool
+  calls. Before, such a request always ended as an error unless the model
+  called `read_file` (ADR-0042).
 - Best-effort redaction no longer misses these credential shapes on screen, in
   error records and in the debug logs: an `Authorization` credential on the line
   after `Basic`, `Digest`, `Token`, `ApiKey`, `=` or a single scheme word,

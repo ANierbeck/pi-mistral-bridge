@@ -32,3 +32,15 @@ None.
 - [ ] README, CHANGELOG.
 - [x] Gates.
 - [ ] Review, PR.
+
+## Correction to the context of ADR-0042
+
+ADR-0042 is accepted and stays as it is. One sentence of its context is
+inaccurate: "Their input quotes past tool calls, so an answer that repeats a
+quoted line matches the detector." Pi 1.12.0 quotes past tool calls as
+`[Assistant tool calls]: …` and `[Tool result]: …`
+(`core/compaction/utils.js`), and `findImitatedToolCallText` returns `false`
+for both (checked 2026-12-29). A summary request matches the detector when the
+quoted content itself holds one of its shapes (a `[bridge record]` or
+`[tool <name> {` line), or when the model writes one. The decision does not
+depend on the sentence.
