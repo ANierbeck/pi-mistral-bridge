@@ -1,6 +1,6 @@
 # Nightly mutation follow-ups
 
-**Status:** in progress (2026-12-29; scope approved by the owner on 2026-12-29)
+**Status:** done (2026-12-29; scope approved by the owner on 2026-12-29; PR #142)
 
 ## Problem
 
@@ -122,4 +122,7 @@ files.
   thresholds, and build. (2026-12-29 on the merged branch, Node 26.15.1
   and Node 22.24.0: all six gates exit 0 — 20 files / 1648 tests, coverage
   95.36/89.67/93.7/97.01 with thresholds unchanged.)
-- [ ] Controller review, push, PR, CI and review-endpoint checks.
+- [x] Controller review, push, PR, CI and review-endpoint checks.
+  (2026-12-29: PR #142; reviewer verdict "Ready to merge? Yes" with no
+  Critical/Important findings; required CI checks green; all three review
+  endpoints read, with only the advisory Sourcery quota comment.)
