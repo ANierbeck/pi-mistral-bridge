@@ -58,7 +58,8 @@ stays unrecognised.
 
 ## Known gaps
 
-Not covered, with `x` for the credential:
+Not covered, with `x` for the credential. Several of these are closed by
+[the plan for further credential shapes](2026-12-29-redaction-shapes.md):
 
 - Other words between `Bearer` and the value (`Bearer token is x`,
   `Bearer access token x`), `Bearer: x`, `Bearer "x"`, and `Basic x` outside an

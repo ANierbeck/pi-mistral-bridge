@@ -43,6 +43,25 @@ Semantic Versioning.
   first letter. The debug logs now also
   redact `token`/`secret`/`password`/`api_key` assignments and `sk-` keys. More
   text than the credential can be redacted.
+- Best-effort redaction also covers these shapes, which it missed before:
+  `secret_key` and `secret_access_key` assignments (also
+  `AWS_SECRET_ACCESS_KEY`), `apikey x` and `api_key x` when `x` looks like a
+  key, an encoded separator (`access_token%3Dx`, following `&` parameters are
+  kept), a quoted value with spaces (up to the closing quote, else to the end of
+  the line), the part of a URL in front of the `@`, `Basic x` outside a header
+  when `x` looks like a key, `Bearer: x` and `Bearer "x"`, and, in the debug
+  logs, the string value of a property named like an assignment
+  (`{ api_key: "x" }`).
+- It also covers `access_key`, `access_key_id` and `private_key` (and their
+  `-` and camel-case spellings), PEM private key blocks, a `'` inside an
+  encoded value, a value announced behind a word that an assignment takes
+  (`token: apikey x`), and, in the debug logs, name/value pairs with a
+  credential name (`x-api-key`, `GITHUB_TOKEN`). `progressToken`, `nextToken`
+  and `pageToken` are not treated as credentials.
+- It also covers PGP private key blocks and name/value pairs written as text
+  (`{"name":"MISTRAL_API_KEY","value":"x"}`, YAML `- name: DB_PASSWORD` with
+  `value: x`) for upper-case credential variable names and `x-api-key`.
+  Punctuation behind the closing quote of an encoded value is kept.
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic
   (40,000 characters without a space took 1.5 s), and so was removing
   unterminated terminal title sequences.
