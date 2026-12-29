@@ -461,8 +461,11 @@ to anything under Vibe's own directory.
   encoded `%3D`) of `token`, `secret`, `secret_key`, `secret_access_key`,
   `password`, `api_key`, `access_key`, `access_key_id` and `private_key`, also
   written with `-` or without a separator and behind a prefix (`client_secret`,
-  `accessToken`, `AWS_SECRET_ACCESS_KEY`); PEM private key blocks, up to their
-  END line or to the end of the text; a
+  `accessToken`, `AWS_SECRET_ACCESS_KEY`); PEM and PGP private key blocks, up to
+  their END line or to the end of the text; the `value` of a name/value pair
+  written as text (JSON or YAML), when the name is an upper-case variable name
+  ending in `API_KEY`, `TOKEN`, `SECRET`, `ACCESS_KEY`, `PRIVATE_KEY` or
+  `PASSWORD`, or is `x-api-key`, and `value` follows directly; a
   quoted value is redacted up to its closing quote, or to the end of the line if
   there is none; `apikey x`, `api_key x` and `Basic x` when `x` looks like a key
   (at least 8 characters with a digit, `+`, `/`, `=` or a lower-case letter
@@ -476,8 +479,9 @@ to anything under Vibe's own directory.
   property or name/value pair (headers, environment variables) whose name ends
   in one of the assignment names above (`{ api_key: "…" }`, `accessToken`;
   `progressToken`, `nextToken` and `pageToken` are kept). Other spellings of a
-  credential (for example `token x`, a name/value pair with such a name written
-  as text inside a string, or `apikey` followed by a tab or line break in an
+  credential (for example `token x`, a textual name/value pair with another name
+  or with a field between name and `value`, a key block split over several
+  strings, or `apikey` followed by a tab or line break in an
   error record, which drops those), and any other secret
   in a prompt, in tool input or output or in Vibe's stderr, are logged as they
   are, so check a log before sharing it. It can also redact more than the

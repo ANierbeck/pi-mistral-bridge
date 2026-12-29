@@ -54,6 +54,10 @@ Semantic Versioning.
   (`token: apikey x`), and, in the debug logs, name/value pairs with a
   credential name (`x-api-key`, `GITHUB_TOKEN`). `progressToken`, `nextToken`
   and `pageToken` are not treated as credentials.
+- It also covers PGP private key blocks and name/value pairs written as text
+  (`{"name":"MISTRAL_API_KEY","value":"x"}`, YAML `- name: DB_PASSWORD` with
+  `value: x`) for upper-case credential variable names and `x-api-key`.
+  Punctuation behind the closing quote of an encoded value is kept.
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic
   (40,000 characters without a space took 1.5 s), and so was removing
   unterminated terminal title sequences.

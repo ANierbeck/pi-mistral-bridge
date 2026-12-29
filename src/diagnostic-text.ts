@@ -1,4 +1,7 @@
 const REDACTED = '<redacted>';
+/** `word` as a pattern that matches it in any case, for a pattern without the `i` flag. */
+const anyCase = (word: string): string =>
+  word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
 /** A property or header name that holds a credential: `…authorization`, `Cookie`, `Set-Cookie`. */
 const CREDENTIAL_NAME_RE = /(?:authorization|cookie)$/i;
 /** An API key name; alone it also announces a value without a separator. */
@@ -96,8 +99,11 @@ const ASSIGNMENT_RE = new RegExp(
     String.raw`(?:(?:(?<=${QUOTED_NAME}\s*[=:])|(?<=${QUOTED_NAME})(?=\s*[=:]))\s*[^ \r\n]+)*`,
   'gi'
 );
-/** The first line of a PEM private key block; the group is the words in front of `PRIVATE KEY`. */
-const KEY_BLOCK_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----/g;
+/**
+ * The first line of a PEM or PGP private key block; the groups are the words in
+ * front of `PRIVATE KEY` and the ` BLOCK` of PGP behind it.
+ */
+const KEY_BLOCK_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY( BLOCK)?-----/g;
 /** A header or assignment name; key data holds none. */
 const KEY_BLOCK_NAME_RE = new RegExp(`authorization|cookie|${ASSIGNMENT_NAME}`, 'i');
 /** Provider-style secret keys (`sk-…`). */
@@ -116,13 +122,15 @@ const JOINED_SPACE = '\uffff';
 const ENCODED_VALUE = String.raw`[^&\s"'\\<]+`;
 /** An assignment whose separator is URL-encoded; the value ends in front of the next parameter. */
 const ENCODED_ASSIGNMENT_RE = new RegExp(`(${ASSIGNMENT_NAME}%3D)${ENCODED_VALUE}`, 'gi');
+/** Punctuation and then nothing more of the value: what stands behind a closing quote. */
+const CLOSING_PUNCTUATION = String.raw`[)\]}>,;.:!?]*(?![^&\s"\\<])`;
 /**
- * What is left of an encoded value behind a `'` that more value characters
- * follow, also when the value starts with it. A `'` at the end stays: it closes
- * a quoted URL.
+ * What is left of an encoded value behind a `'` that more of the value follows,
+ * also when the value starts with it. A `'` at the end or in front of
+ * {@link CLOSING_PUNCTUATION} stays: it closes a quoted URL.
  */
 const ENCODED_QUOTED_REST_RE = new RegExp(
-  `(${ASSIGNMENT_NAME}%3D)(?:${REDACTED})?(?:'+${ENCODED_VALUE})+`,
+  `(${ASSIGNMENT_NAME}%3D)(?:${REDACTED})?(?:'+(?!${CLOSING_PUNCTUATION})${ENCODED_VALUE})+`,
   'gi'
 );
 /** The words that announce a credential behind whitespace only. */
@@ -169,6 +177,31 @@ const PUNCTUATED_BEARER_RE = new RegExp(`(${PUNCTUATED_BEARER})${BEARER_VALUE}`,
 /** The part of a URL in front of the `@` of its authority; scheme and host stay. */
 const URL_CREDENTIALS_RE = /:\/\/[^\s/?#"]+@/g;
 
+/**
+ * An environment variable that holds a credential, by its upper-case name, or
+ * the header `x-api-key`. Narrow on purpose: `token` or `TOKEN_URL` is none.
+ */
+const PAIR_CREDENTIAL_NAME = String.raw`(?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|${anyCase('x-api-key')})`;
+/** White space, also as written in an escaped string. */
+const PAIR_SPACE = String.raw`(?:\s|\\+[nrt])*`;
+/**
+ * The head of a textual name/value pair with a {@link PAIR_CREDENTIAL_NAME},
+ * whose `value` follows directly. The groups are what stands between name and
+ * value, and the backslashes and quote that open the value, if it is quoted.
+ * The `value` may be glued to the name: an error record drops line breaks.
+ */
+const NAMED_VALUE_HEAD_RE = new RegExp(
+  `(?:${anyCase('name')}|${anyCase('key')}|${anyCase('header')})` +
+    String.raw`(?:\\*["'])?\s*:\s*(?:\\*["'])?${PAIR_CREDENTIAL_NAME}(?:(?![\w-])|(?=[Vv]alue))` +
+    String.raw`(?:\\*["'])?(${PAIR_SPACE}(?:,${PAIR_SPACE})?)(?:\\*["'])?${anyCase('value')}` +
+    String.raw`(?:\\*["'])?\s*:(?:\s*(\\*)(["'])|[ \t]*)`,
+  'g'
+);
+/** An unquoted value up to the end of its line. */
+const LINE_REST_RE = /[^\r\n]*/y;
+/** The same in an escaped string, where the line also ends at a written `\n` or `\r`. */
+const ESCAPED_LINE_REST_RE = /(?:(?!\\[nr])[^\r\n])*/y;
+
 /** The words a credential pattern starts with. */
 const CREDENTIAL_HEAD_WORDS = [
   'authorization',
@@ -186,10 +219,7 @@ const CREDENTIAL_HEAD_WORDS = [
   'header',
 ];
 /** {@link CREDENTIAL_HEAD_WORDS} in any case; the `i` flag would widen the final characters. */
-const CREDENTIAL_HEAD = CREDENTIAL_HEAD_WORDS.join('|').replace(
-  /[a-z]/g,
-  (letter) => `[${letter}${letter.toUpperCase()}]`
-);
+const CREDENTIAL_HEAD = anyCase(CREDENTIAL_HEAD_WORDS.join('|'));
 /** The characters that end a control sequence for `stripVTControlCharacters`. */
 const CONTROL_FINAL = String.raw`[\dA-PR-TZcf-nq-uy=><~]`;
 /**
@@ -335,7 +365,7 @@ function looksLikeKey(value: string): boolean {
 }
 
 /**
- * The text with every PEM private key block replaced, up to its END line or to
+ * The text with every private key block replaced, up to its END line or to
  * the end of the text if there is none. It runs in front of every other shape:
  * they would take the words of a BEGIN line for a value. A block that holds a
  * header or assignment name has no END line to trust, because what the name
@@ -348,7 +378,7 @@ function redactKeyBlocks(text: string): string {
   let copied = 0;
   KEY_BLOCK_BEGIN_RE.lastIndex = 0;
   for (let begin = KEY_BLOCK_BEGIN_RE.exec(text); begin; begin = KEY_BLOCK_BEGIN_RE.exec(text)) {
-    const endLine = `-----END ${begin[1] ?? ''}PRIVATE KEY-----`;
+    const endLine = `-----END ${begin[1] ?? ''}PRIVATE KEY${begin[2] ?? ''}-----`;
     const bodyStart = KEY_BLOCK_BEGIN_RE.lastIndex;
     const end = text.indexOf(endLine, bodyStart);
     const ends = end >= 0 && !KEY_BLOCK_NAME_RE.test(text.slice(bodyStart, end));
@@ -412,9 +442,42 @@ function redactFurtherShapes(text: string): string {
   );
 }
 
+/** Where the value of a {@link NAMED_VALUE_HEAD_RE} match ends, its closing quote left out. */
+function namedValueEnd(text: string, start: number, head: RegExpExecArray): number {
+  const [, between = '', escapes = '', quote] = head;
+  if (quote === undefined) {
+    const lineRest = between.includes('\\') ? ESCAPED_LINE_REST_RE : LINE_REST_RE;
+    lineRest.lastIndex = start;
+    return start + (lineRest.exec(text)?.[0].length ?? 0);
+  }
+  const end = quotedValueEnd(text, start, quote, escapes.length);
+  const closing = escapes + quote;
+  return text.slice(end - closing.length, end) === closing ? end - closing.length : end;
+}
+
+/**
+ * The value of every textual name/value pair with a credential name. It runs
+ * last and only redacts more of what the other shapes leave.
+ */
+function redactNamedValues(text: string): string {
+  let clean = '';
+  let copied = 0;
+  NAMED_VALUE_HEAD_RE.lastIndex = 0;
+  for (let head = NAMED_VALUE_HEAD_RE.exec(text); head; head = NAMED_VALUE_HEAD_RE.exec(text)) {
+    const start = NAMED_VALUE_HEAD_RE.lastIndex;
+    const end = namedValueEnd(text, start, head);
+    // an empty value stays empty
+    if (end <= start) continue;
+    clean += text.slice(copied, start) + REDACTED;
+    copied = end;
+    NAMED_VALUE_HEAD_RE.lastIndex = end;
+  }
+  return clean + text.slice(copied);
+}
+
 /** The credential patterns shared by the screen, the error record and the debug log. */
 function redactCredentials(text: string): string {
-  return redactFurtherShapes(redactEstablishedShapes(redactKeyBlocks(text)));
+  return redactNamedValues(redactFurtherShapes(redactEstablishedShapes(redactKeyBlocks(text))));
 }
 
 /** `text` without {@link JOINED_SPACE}, which would come out of the redaction as a space. */
@@ -460,11 +523,17 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   const hidden = redactKeyBlocks(withoutJoinedSpace(withoutSecrets(text, secrets)));
   const readable = withoutTerminalControls(hidden, droppedExceptWhitespace);
   const clean = redactEstablishedShapes(redactKeyBlocks(withoutSecrets(readable, secrets)));
-  if (clean !== readable) return redactFurtherShapes(clean);
+  if (clean !== readable) return redactNamedValues(redactFurtherShapes(clean));
   const kept = redactEstablishedShapes(hidden);
-  if (kept !== hidden) return redactFurtherShapes(kept);
+  if (kept !== hidden) return redactNamedValues(redactFurtherShapes(kept));
   const further = redactFurtherShapes(readable);
-  return further === readable ? redactFurtherShapes(hidden) : further;
+  if (further !== readable) return redactNamedValues(further);
+  const asItIs = redactFurtherShapes(hidden);
+  // a pair that controls split decides only when nothing else is redacted
+  const pairsBehindControls = redactNamedValues(readable);
+  return asItIs === hidden && pairsBehindControls !== readable
+    ? pairsBehindControls
+    : redactNamedValues(asItIs);
 }
 
 /** Whether `name` is one whose string value is a credential. */

@@ -1055,6 +1055,26 @@ describe("redaction of an encoded value that holds a '", () => {
     expectClean(text, expected);
   });
 
+  it.each([
+    [`got 'a?token%3Dsynthetic9', then`, `got 'a?token%3D<redacted>', then`],
+    [`get('a?token%3Dsynthetic9');`, `get('a?token%3D<redacted>');`],
+    [`['a?token%3Dsynthetic9']`, `['a?token%3D<redacted>']`],
+    [`{u:'a?token%3Dsynthetic9'}.`, `{u:'a?token%3D<redacted>'}.`],
+    [`<'a?token%3Dsynthetic9'>`, `<'a?token%3D<redacted>'>`],
+    [`is it 'a?token%3Dsynthetic9'?`, `is it 'a?token%3D<redacted>'?`],
+  ])('keeps the punctuation that closes %s', (text, expected) => {
+    expectClean(text, expected);
+  });
+
+  it.each([
+    `password%3Dab'),synthetic9`,
+    `password%3Dab')'synthetic9`,
+    `password%3Dab''),'synthetic9`,
+    `password%3Dab'.synthetic9`,
+  ])('redacts the value behind punctuation in %s', (text) => {
+    expectClean(text, 'password%3D<redacted>');
+  });
+
   it('keeps an announced key behind the value redacted', () => {
     expectRedacted(`token%3Dab'apikey ${SYNTHETIC}`, SYNTHETIC);
   });
@@ -1169,6 +1189,7 @@ describe('redaction of a PEM private key block', () => {
       'EC PRIVATE KEY',
       'OPENSSH PRIVATE KEY',
       'ENCRYPTED PRIVATE KEY',
+      'PGP PRIVATE KEY BLOCK',
     ].flatMap((label) =>
       [
         ['line breaks', '\n'],
@@ -1223,11 +1244,20 @@ describe('redaction of a PEM private key block', () => {
     }
   });
 
-  it.each(['CERTIFICATE', 'PUBLIC KEY', 'RSA PUBLIC KEY'])('keeps a %s block', (label) => {
-    const text = block(label, ' ');
+  it('leaves no line of a PGP block whose END line lacks BLOCK', () => {
+    const text = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n-----END PGP PRIVATE KEY-----\n${body}`;
 
-    expectClean(text, text);
+    expectRedacted(text, body);
   });
+
+  it.each(['CERTIFICATE', 'PUBLIC KEY', 'RSA PUBLIC KEY', 'PGP PUBLIC KEY BLOCK', 'PGP MESSAGE'])(
+    'keeps a %s block',
+    (label) => {
+      const text = block(label, ' ');
+
+      expectClean(text, text);
+    }
+  );
 });
 
 describe('redaction of an announced key behind an assignment that takes the announcing word', () => {
@@ -1286,5 +1316,133 @@ describe('redaction around a PEM key block that hides no other credential', () =
     const text = `-----BEGIN PRIVATE KEY-----a ${head}-----END PRIVATE KEY----- ${SYNTHETIC}`;
 
     expectClean(text, '<redacted>');
+  });
+});
+
+describe('redaction of a name/value pair written as text', () => {
+  /** Like {@link expectClean} without the error record, which drops line breaks. */
+  function expectLinesClean(text: string, expected: string): void {
+    expect(safeDiagnosticText(text)).toBe(expected);
+    expect(redacted({ text })).toEqual({ text: expected });
+  }
+
+  const names = [
+    'MISTRAL_API_KEY',
+    'GITHUB_TOKEN',
+    'CLIENT_SECRET',
+    'AWS_SECRET_ACCESS_KEY',
+    'AWS_ACCESS_KEY',
+    'SSH_PRIVATE_KEY',
+    'DB_PASSWORD',
+    'PGPASSWORD',
+    'TOKEN',
+    'x-api-key',
+    'X-API-Key',
+  ];
+
+  it.each(names)('redacts the value of %s in JSON', (name) => {
+    expectClean(
+      `got {"name":"${name}","value":"${SYNTHETIC}"} back`,
+      `got {"name":"${name}","value":"<redacted>"} back`
+    );
+  });
+
+  it.each(names)('redacts the value of %s in YAML', (name) => {
+    const text = `env:\n- name: ${name}\n  value: ${SYNTHETIC}\n- name: A`;
+
+    expectLinesClean(text, `env:\n- name: ${name}\n  value: <redacted>\n- name: A`);
+    expectRedacted(text, SYNTHETIC);
+  });
+
+  const pair = { name: 'DB_PASSWORD', value: SYNTHETIC };
+
+  it.each([
+    ['JSON escaped once', JSON.stringify(JSON.stringify(pair))],
+    ['pretty JSON', JSON.stringify(pair, null, 2)],
+    ['pretty JSON escaped once', JSON.stringify(JSON.stringify(pair, null, 2))],
+    ['YAML escaped once', JSON.stringify(`- name: DB_PASSWORD\n  value: ${SYNTHETIC}`)],
+    ['YAML with CRLF', `- name: DB_PASSWORD\r\n  value: ${SYNTHETIC}`],
+    ['a quoted YAML value with spaces', `name: DB_PASSWORD\nvalue: "two ${SYNTHETIC}"`],
+    ['an unquoted YAML value with spaces', `name: DB_PASSWORD\nvalue: two ${SYNTHETIC}`],
+    ['a plain YAML value with a backslash', `name: DB_PASSWORD\nvalue: ab\\n${SYNTHETIC}`],
+    ['single quotes', `{ name: 'DB_PASSWORD', value: '${SYNTHETIC}' }`],
+    ['a key property', `key: DB_PASSWORD\nvalue: ${SYNTHETIC}`],
+    ['capital property names', `{"Name":"DB_PASSWORD","Value":"${SYNTHETIC}"}`],
+    ['an escaped quote in the value', `{"name":"DB_PASSWORD","value":"a\\"${SYNTHETIC}"}`],
+    ['an unterminated value', `{"name":"DB_PASSWORD","value":"a ${SYNTHETIC}`],
+    ['a control sequence in the name', `name: DB_\u001b[1mPASSWORD\nvalue: ${SYNTHETIC}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    expectRedacted(text, SYNTHETIC);
+  });
+
+  it('keeps the other properties of an escaped pair', () => {
+    expectClean(
+      `{\\"name\\":\\"DB_PASSWORD\\",\\"value\\":\\"${SYNTHETIC}\\",\\"a\\":1}`,
+      '{\\"name\\":\\"DB_PASSWORD\\",\\"value\\":\\"<redacted>\\",\\"a\\":1}'
+    );
+  });
+
+  it.each([
+    '{"name":"token","value":"synthetic0"}',
+    '{"name":"password","value":"synthetic0"}',
+    '{"properties":{"name":{"type":"string"},"value":{"type":"string"}}}',
+    '{"name":"API_TOKEN","schema":{"type":"string"}}',
+    '{"name":"API_TOKEN","valueFrom":"synthetic0"}',
+    'name: TOKEN_URL\nvalue: https://host/path',
+    'name: MAX_TOKENS\nvalue: 4096',
+    'name: api_token\nvalue: synthetic0',
+    'name: my_TOKEN\nvalue: synthetic0',
+    'name: DB_PASSWORD\ndescription: the value: below',
+    'name: DB_PASSWORD\nvalue:\nother: synthetic0',
+    '{"name":"DB_PASSWORD","value":""}',
+  ])('keeps %j', (text) => {
+    expectLinesClean(text, text);
+  });
+
+  it('redacts a pair once', () => {
+    for (const text of [
+      `{"name":"DB_PASSWORD","value":"${SYNTHETIC}"}`,
+      `name: DB_PASSWORD\nvalue: ${SYNTHETIC} end`,
+    ]) {
+      for (const clean of allSinks(text).slice(0, 2)) {
+        expect(safeDiagnosticText(clean)).toBe(clean);
+      }
+    }
+  });
+});
+
+describe('redaction of large input of text name/value pairs stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text)],
+    ['in an error record', (text: string) => sanitiseMessage(text)],
+    ['in the debug log', (text: string) => redactedLine({ text })],
+  ])('%s', (_sink, redact) => {
+    it.each([
+      ['name: repeated', repeated('name:')],
+      ['spaces behind name:', 'name:' + repeated(' ')],
+      ['one long variable name', 'name:' + repeated('A_TOKEN')],
+      ['spaces behind a variable name', 'name:A_TOKEN' + repeated(' ') + '!'],
+      ['backslashes behind a variable name', 'name:A_TOKEN' + repeated('\\')],
+      ['escaped line breaks behind a variable name', 'name:A_TOKEN' + repeated('\\n')],
+      ['backslashes behind value:', 'name:A_TOKEN,value:' + repeated('\\')],
+      ['pair heads repeated', repeated('name:A_TOKEN,value:')],
+      ['unterminated quoted values repeated', repeated('name:A_TOKEN,value:"')],
+      ['pairs repeated', repeated('name:A_TOKEN,value:x\n')],
+      ["closing punctuation behind password%3D'", "password%3Da'" + repeated(')')],
+      ["quotes and punctuation behind password%3D'", 'password%3Da' + repeated("')")],
+    ])(
+      'handles %s in under 2 s',
+      (_shape, text) => {
+        const started = performance.now();
+
+        redact(text);
+
+        expect(performance.now() - started).toBeLessThan(2000);
+      },
+      10_000
+    );
   });
 });
