@@ -1,6 +1,7 @@
 // AGENTS.md §15: debug logs redact authorization headers. The debug sinks
 // redact a record while serialising it; the credentials are synthetic.
 
+import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { safeDiagnosticText, stringifyRedactedRecord } from '../src/diagnostic-text.ts';
 import { sanitiseMessage } from '../src/error-log.ts';
@@ -449,6 +450,126 @@ describe('redaction of credential shapes on screen, in an error record and in th
   });
 });
 
+describe('redaction behind terminal control sequences', () => {
+  it('removes every control sequence that stripVTControlCharacters removes', () => {
+    for (let code = 0x20; code < 0x7f; code++) {
+      const text = `a\u001b[${String.fromCharCode(code)}b`;
+      if (stripVTControlCharacters(text) === 'ab') expect(safeDiagnosticText(text)).toBe('ab');
+    }
+  });
+
+  it.each([
+    ['an sk- prefix', 'sk-\u001b]0;synthetic0000000000', 'ynthetic0000000000'],
+    ['a Bearer line', 'Bearer\n\u001b]0;synthetic0000000000', 'ynthetic0000000000'],
+    ['an sk- prefix, u', 'sk-\u001b]0;unsynthetic000000', 'nsynthetic000000'],
+  ])('leaves no credential behind %s and a title introducer', (_shape, text, rest) => {
+    for (const clean of [safeDiagnosticText(text), sanitiseMessage(text)]) {
+      expect(clean).not.toContain(rest);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it.each([
+    ['a Bearer title', `\u001b]0;Bearer ${CREDENTIAL}\u0007`],
+    ['an Authorization title', `\u001b]0;Authorization: Basic ${CREDENTIAL}\u0007`],
+    [
+      'a link URL with a token',
+      `\u001b]8;;https://example.invalid/?token=${CREDENTIAL}\u0007link\u001b]8;;\u0007`,
+    ],
+  ])('leaves no credential of %s in the debug log', (_shape, text) => {
+    const line = redactedLine({ text });
+
+    expect(line).not.toContain(CREDENTIAL);
+    expect(line).toContain('<redacted>');
+  });
+
+  it('separates Bearer from its token when a sequence splits the word', () => {
+    const clean = sanitiseMessage(`got Bea\u001b[0mrer\t${CREDENTIAL}`);
+
+    expect(clean).toBe('got Bearer <redacted>');
+  });
+});
+
+describe('redaction of a credential behind another redacted header line', () => {
+  it.each([
+    ['a Cookie line ending in Bearer', `Cookie: a=1; Authorization: Bearer\n${CREDENTIAL}`],
+    ['a Cookie line ending in token:', `Cookie: a=1; token:\n${CREDENTIAL}`],
+    ['a Cookie line ending in an assignment name', `Cookie: a=1; api_key\n: ${CREDENTIAL}`],
+    ['an Authorization line ending in token:', `Authorization: x; token:\n${CREDENTIAL}`],
+    ['an Authorization line ending in :', `Authorization: x; Cookie:\n${CREDENTIAL}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
+describe('redaction of a credential behind another redacted assignment', () => {
+  it.each([
+    ['a tab-separated password', `password: x1\tpassword: ${CREDENTIAL}`],
+    ['a tab-separated spaced assignment', `token=x1\tpassword = ${CREDENTIAL}`],
+    ['a tab-separated quoted name', `token=x1\t"api_key": ${CREDENTIAL}`],
+    ['a name with the separator on the next line', `token=x1\tsecret\n: ${CREDENTIAL}`],
+    ['an assignment glued to <redacted>', `password=<redacted>token: ${CREDENTIAL}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
+describe('redaction of an already redacted value', () => {
+  it.each(['"<redacted>",', "'<redacted>'", '\\"<redacted>\\",'])(
+    'takes no further line for %s',
+    (value) => {
+      const text = `authorization: ${value}\nmethod: POST`;
+
+      expect(safeDiagnosticText(text)).toBe('authorization: <redacted>\nmethod: POST');
+    }
+  );
+
+  it('redacts the rest of a token value that starts with a registered secret', () => {
+    const line = redactedLine({ text: `token=abc${CREDENTIAL} next` }, new Set(['abc']));
+
+    expect(JSON.parse(line)).toEqual({ text: 'token=<redacted> next' });
+  });
+});
+
+describe('redaction rules that keep a credential hidden', () => {
+  it('separates Basic from a line break behind a control character', () => {
+    const clean = safeDiagnosticText(`authorization: scheme Basic\u0007\n${CREDENTIAL}`);
+
+    expect(clean).not.toContain(CREDENTIAL);
+  });
+
+  it('removes controls only after the registered secrets are replaced', () => {
+    const line = redactedLine(
+      { text: 'x \u001b[9fsynthetic Bearer tok123' },
+      new Set(['9fsynthetic'])
+    );
+
+    expect(line).not.toContain('synthetic');
+    expect(line).not.toContain('tok123');
+  });
+
+  it('redacts a registered secret that a control sequence splits', () => {
+    const line = redactedLine(
+      { text: 'synthetic-\u001b[0msecret-1' },
+      new Set(['synthetic-secret-1'])
+    );
+
+    expect(JSON.parse(line)).toEqual({ text: '<redacted>' });
+  });
+
+  it('takes no third line for a single word on the second line of a value', () => {
+    expect(safeDiagnosticText(`Authorization: Basic\n${CREDENTIAL}\nkeep`)).toBe(
+      'Authorization: <redacted>\nkeep'
+    );
+  });
+});
+
 describe('redaction of large input stays linear', () => {
   const size = 500_000;
   const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
@@ -475,6 +596,14 @@ describe('redaction of large input stays linear', () => {
       ['cookie lines ending in =', 'cookie: ' + repeated('a=\n')],
       ['whitespace behind token=', 'token=' + repeated(' \t')],
       ['a long unquoted pair name', 'name: ' + repeated('cookie')],
+      ['words split by control sequences', repeated('Bea\u001b[0m')],
+      ['words split by control characters', repeated('a\u0007')],
+      ['backslashes as a header value', 'authorization: ' + repeated('\\')],
+      ['redacted token values repeated', repeated('token=<redacted>')],
+      ['cookie lines ending in an assignment name', 'cookie: ' + repeated('token\n')],
+      ['assignments ending in the next name', 'token=' + repeated('token=\n')],
+      ['assignment names on spaced lines', 'token=' + repeated('token =\n')],
+      ['title sequences holding a token', repeated('\u001b]0;token=a\u0007')],
     ])('handles %s in under 2 s', (_shape, text) => {
       const started = performance.now();
 

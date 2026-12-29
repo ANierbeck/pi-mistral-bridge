@@ -26,15 +26,21 @@ rules stay with the debug log.
    header pairs. An assignment is also found inside escaped JSON, with its
    quotes behind any number of backslashes, as for headers.
 2. An ANSI sequence or control characters directly behind `Bearer`/`Basic` or
-   directly before `sk-` separate words; elsewhere they are removed as before.
-   The debug log changes a string only when something in it is redacted.
-3. An authorization value also takes the next non-blank line when the value on
-   the first line is a single word (not `<redacted>`), or ends in `Bearer`,
-   `Basic`, `Digest`, `Token`, `ApiKey` or `=`. A cookie value does so only
-   when it ends in `=`.
-4. A `token=` value ends at a space or line end, not at a tab. Header pairs are
-   found without quotes around the header name. `Cookie` and `Set-Cookie` are
-   treated like `Authorization`, also as property and pair names.
+   directly before `sk-` separate words, also when a sequence splits `Bearer`
+   or `Basic`; elsewhere they are removed as before. ANSI sequences end in at
+   least the characters `stripVTControlCharacters` accepts. The debug log
+   changes a string only when something in it is redacted; a credential inside
+   a title or link sequence is redacted in the string as it is.
+3. An authorization or cookie value also takes the next non-blank line when the
+   line ends in `Bearer`, `Basic`, `Digest`, `Token`, `ApiKey`, an assignment
+   name, `=` or `:`, so that a later head on a redacted line does not leave its
+   credential behind. An authorization value does so too when the value on the
+   first line is a single word (not `<redacted>`, quoted or not).
+4. A `token=` value ends at a space or line end, not at a tab; one that ends in
+   the head of the next assignment takes that value too. Only a value that is
+   exactly `<redacted>` is left as it is. Header pairs are found without quotes
+   around the header name. `Cookie` and `Set-Cookie` are treated like
+   `Authorization`, also as property and pair names.
 5. Every pattern is linear on large input.
 
 Over-redaction is accepted. A secret without a recognisable name or prefix

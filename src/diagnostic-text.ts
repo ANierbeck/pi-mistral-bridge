@@ -24,29 +24,45 @@ const HEADER_PAIR_TEXT_RE =
 const HEADER_HEAD_RE = /(authorization|cookie)(?:\\*["'])?\s*[:=]\s*/gi;
 /** The next non-blank line of a header value, line breaks in front of it included. */
 const HEADER_VALUE_LINE_RE = /\s*[^\r\n]+/y;
-/** The end of an authorization value line whose credential is on the next line. */
-const AUTHORIZATION_CONTINUES_RE = /(?:bearer|basic|digest|token|apikey|=)$/i;
+/**
+ * The end of a header value line whose credential is on the next line: a scheme
+ * word, an assignment name, `=` or `:`. A header or assignment later on the
+ * line is redacted with it, so what belongs to it must go too.
+ */
+const VALUE_CONTINUES_RE = /(?:bearer|basic|digest|token|api[_-]?key|secret|password|[=:])$/i;
+/** A value that is already redacted, quoted or not, with or without a trailing comma. */
+const REDACTED_VALUE_RE = /^(?:\\*["'])?<redacted>(?:\\*["'])?,?$/;
 /** An authorization value that is one `Bearer` token and nothing else. */
 const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i;
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
+/** The names whose assigned value is a credential. */
+const ASSIGNMENT_NAME = String.raw`(?:api[_-]?key|token|secret|password)`;
+/** An assignment name, optionally closed by a quote behind any number of backslashes. */
+const QUOTED_NAME = String.raw`${ASSIGNMENT_NAME}(?:\\*["'])?`;
 /**
  * `token=…`, `api_key: …`, `password=…`; a prefix such as `MISTRAL_` or a quote
  * around the name, behind any number of backslashes, does not hide it. The
- * value ends at a space or a line end. `Bearer` values are left to
+ * value ends at a space or a line end; one that ends in the head of the next
+ * assignment takes that assignment's value too. `Bearer` values are left to
  * {@link BEARER_RE}.
  */
-const ASSIGNMENT_RE =
-  /(api[_-]?key|token|secret|password)((?:\\*["'])?\s*[=:]\s*)(?!\s|<redacted>|Bearer\s)[^ \r\n]+/gi;
+const ASSIGNMENT_RE = new RegExp(
+  String.raw`(${ASSIGNMENT_NAME})((?:\\*["'])?\s*[=:]\s*)(?!\s|<redacted>(?![^ \r\n])|Bearer\s)[^ \r\n]+` +
+    String.raw`(?:(?:(?<=${QUOTED_NAME}\s*[=:])|(?<=${QUOTED_NAME})(?=\s*[=:]))\s*[^ \r\n]+)*`,
+  'gi'
+);
 /** Provider-style secret keys (`sk-…`). */
 const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
 
 /**
- * An ANSI escape sequence: a terminated title sequence or a control sequence, as
- * `stripVTControlCharacters` knows them. That function is not used because it is
- * quadratic on unterminated title sequences; here a title ends at the next
- * escape character instead.
+ * An ANSI escape sequence: a title sequence with its terminator or a control
+ * sequence, with the final characters of `stripVTControlCharacters`. That
+ * function is not used because it is quadratic on unterminated title sequences.
+ * Unlike there, a title does not span another escape character: of a title
+ * without a terminator, or with an escape inside, only the introducer is
+ * removed, as a control sequence, and the rest stays.
  */
-const ANSI_SEQUENCE = String.raw`(?:\u001b\][^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|[\u001b\u009b][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~])`;
+const ANSI_SEQUENCE = String.raw`(?:\u001b\][^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|[\u001b\u009b][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~])`;
 const ANSI_RE = new RegExp(ANSI_SEQUENCE, 'g');
 // C0 and C1 control characters, DEL included.
 const CONTROL_CHAR = String.raw`[\u0000-\u001f\u007f-\u009f]`;
@@ -69,12 +85,17 @@ const droppedExceptWhitespace: ControlReplacement = (char) => (isLineWhitespace(
  * joining the words would hide the credential.
  */
 function withoutTerminalControls(text: string, control: ControlReplacement): string {
+  // the last characters in front of a run, those of earlier runs left out: a
+  // sequence may also split `Bearer`/`Basic`
+  let before = '';
+  let copied = 0;
   return text.replace(CONTROL_RUN_RE, (run: string, offset: number) => {
     const controls = run.replace(ANSI_RE, '');
     const end = offset + run.length;
+    before = (before + text.slice(copied, offset)).slice(-6);
+    copied = end;
     const separates =
-      /(?:bearer|basic)$/i.test(text.slice(Math.max(0, offset - 6), offset)) ||
-      text.slice(end, end + 3).toLowerCase() === 'sk-';
+      /(?:bearer|basic)$/i.test(before) || text.slice(end, end + 3).toLowerCase() === 'sk-';
     if (!separates) return controls.replace(CONTROL_CHAR_RE, control);
     const whitespace = controls.replace(CONTROL_CHAR_RE, (char) =>
       isLineWhitespace(char) ? control(char) : ''
@@ -86,8 +107,8 @@ function withoutTerminalControls(text: string, control: ControlReplacement): str
 /**
  * Where the header value that starts at `start` ends: at the end of its line,
  * or behind following non-blank lines while the line so far cannot hold the
- * whole credential. For a cookie that is a trailing `=`; for an authorization
- * value also a trailing scheme word, or a first line of one single word.
+ * whole credential ({@link VALUE_CONTINUES_RE}; for an authorization value also
+ * a first line of one single word).
  */
 function headerValueEnd(text: string, start: number, isCookie: boolean): number {
   let end = start;
@@ -96,10 +117,9 @@ function headerValueEnd(text: string, start: number, isCookie: boolean): number 
     const line = HEADER_VALUE_LINE_RE.exec(text)?.[0].trim();
     if (line === undefined) return end;
     end = HEADER_VALUE_LINE_RE.lastIndex;
-    const continues = isCookie
-      ? line.endsWith('=')
-      : AUTHORIZATION_CONTINUES_RE.test(line) ||
-        (firstLine && line !== REDACTED && !/\s/.test(line));
+    const continues =
+      VALUE_CONTINUES_RE.test(line) ||
+      (!isCookie && firstLine && !REDACTED_VALUE_RE.test(line) && !/\s/.test(line));
     if (!continues) return end;
   }
 }
@@ -159,19 +179,21 @@ function withoutSecrets(text: string, secrets: ReadonlySet<string>): string {
 
 /**
  * A string of a debug record. Terminal controls are removed only when a
- * credential is redacted. Secrets are looked for before that removal, which can
- * take the start of a secret for part of an ANSI sequence, and after it, which
- * joins a secret that a sequence splits.
+ * credential is redacted in what is left without them; otherwise the string is
+ * redacted as it is, as a title or link sequence can hold a credential. Secrets
+ * are looked for before that removal, which can take the start of a secret for
+ * part of an ANSI sequence, and after it, which joins a secret that a sequence
+ * splits.
  */
 function redactText(text: string, secrets: ReadonlySet<string>): string {
   const hidden = withoutSecrets(text, secrets);
   const readable = withoutTerminalControls(hidden, droppedExceptWhitespace);
   const clean = redactCredentials(withoutSecrets(readable, secrets));
-  return clean === readable ? hidden : clean;
+  return clean === readable ? redactCredentials(hidden) : clean;
 }
 
 /** Whether `holder` is a header pair naming a credential header, and `key` holds its value. */
-function isAuthorizationPairValue(holder: object, key: string): boolean {
+function isCredentialPairValue(holder: object, key: string): boolean {
   return (
     PAIR_VALUE_KEY_RE.test(key) &&
     Object.entries(holder).some(
@@ -193,7 +215,7 @@ export function stringifyRedactedRecord(record: object, secrets: ReadonlySet<str
   return JSON.stringify(record, function (this: object, key: string, value: unknown): unknown {
     // an omitted property stays omitted
     if (value === undefined) return value;
-    if (CREDENTIAL_NAME_RE.test(key) || isAuthorizationPairValue(this, key)) return REDACTED;
+    if (CREDENTIAL_NAME_RE.test(key) || isCredentialPairValue(this, key)) return REDACTED;
     if (typeof value === 'string') return redactText(value, secrets);
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
     // a replacer cannot rename a property: copy the object if a name holds a credential
