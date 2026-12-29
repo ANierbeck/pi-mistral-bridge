@@ -1,6 +1,7 @@
 // AGENTS.md §15: debug logs redact authorization headers. The debug sinks
 // redact a record while serialising it; the credentials are synthetic.
 
+import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { safeDiagnosticText, stringifyRedactedRecord } from '../src/diagnostic-text.ts';
 import { sanitiseMessage } from '../src/error-log.ts';
@@ -129,6 +130,13 @@ describe('debug record redaction of registered secrets and Bearer values', () =>
       '<redacted>': 'a <redacted> b',
       'Bearer <redacted>': ['Bearer <redacted>', { nested: 'Bearer <redacted>' }],
     });
+  });
+
+  it('redacts a secret whose start reads as part of an ANSI sequence', () => {
+    const line = redactedLine({ text: 'x \u001b[9fsynthetic' }, new Set(['9fsynthetic']));
+
+    expect(line).not.toContain('9fsynthetic');
+    expect(line).toContain('<redacted>');
   });
 
   it('redacts the value of an authorization key that holds a secret', () => {
@@ -322,5 +330,401 @@ describe('safeDiagnosticText redaction of the whole Authorization value', () => 
     safeDiagnosticText('authorization:' + '\n'.repeat(500_000));
 
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+/** What each of the three sinks writes for `text`: screen, error record, debug log. */
+function allSinks(text: string): string[] {
+  return [safeDiagnosticText(text), sanitiseMessage(text), redactedLine({ text })];
+}
+
+const SK_KEY = 'sk-synthetic0000000000';
+
+/** A JSON assignment of the credential with `backslashes` in front of every quote. */
+function escapedAssignment(name: string, backslashes: number): string {
+  const quote = '\\'.repeat(backslashes) + '"';
+  return `{${quote}${name}${quote}:${quote}${CREDENTIAL}${quote}}`;
+}
+
+describe('redaction of credential shapes on screen, in an error record and in the debug log', () => {
+  it.each([
+    ['Basic on the next line', `Authorization: Basic\n${CREDENTIAL}`],
+    ['Token on the next line', `Authorization: Token\n${CREDENTIAL}`],
+    ['ApiKey on the next line', `Authorization: x ApiKey\n${CREDENTIAL}`],
+    ['Digest on the next line', `Authorization: x Digest\r\n${CREDENTIAL}`],
+    ['a single unknown scheme word on the line before', `Authorization: scheme9\n${CREDENTIAL}`],
+    ['x token= with the token on the next line', `Authorization: x token=\n${CREDENTIAL}`],
+    ['x token= with the token on the next line, no header', `x token=\n${CREDENTIAL}`],
+    ['token= on the next line without a header', `got\ntoken=${CREDENTIAL}`],
+    ['a tab inside a token= value', `token=abc\t${CREDENTIAL}`],
+    ['a password= assignment', `PASSWORD=${CREDENTIAL}`],
+    ['a secret: assignment', `client_secret: ${CREDENTIAL}`],
+    ['an api_key= assignment', `MISTRAL_API_KEY=${CREDENTIAL}`],
+    ['a token in escaped JSON', `{\\"token\\":\\"${CREDENTIAL}\\"}`],
+    ['a password in escaped JSON', `{\\"password\\":\\"${CREDENTIAL}\\"}`],
+    ['a secret in escaped JSON', `{\\"secret\\":\\"${CREDENTIAL}\\"}`],
+    ['an api_key in escaped JSON', `{\\"api_key\\":\\"${CREDENTIAL}\\"}`],
+    ['a token in JSON escaped three times', escapedAssignment('token', 7)],
+    ['a password in JSON escaped three times', escapedAssignment('password', 7)],
+    ['an api_key in JSON escaped four times', escapedAssignment('api_key', 15)],
+    ['lower-case bearer', `got bearer ${CREDENTIAL}`],
+    ['BEL as the only separator behind Bearer', `got Bearer\u0007${CREDENTIAL}`],
+    ['ANSI as the only separator behind Bearer', `got Bearer\u001b[31m${CREDENTIAL}`],
+    ['a Cookie header', `Cookie: session=${CREDENTIAL}`],
+    ['a Set-Cookie header', `Set-Cookie: session=${CREDENTIAL}; HttpOnly`],
+    ['a cookie value that ends in =', `Cookie: session=\n${CREDENTIAL}`],
+    ['a pair with an unquoted header name', `{ name: Authorization, value: Basic ${CREDENTIAL} }`],
+    ['a quoted Cookie pair', `{"name":"Cookie","value":"session=${CREDENTIAL}"}`],
+    ['an unquoted Set-Cookie pair', `key: Set-Cookie, value: session=${CREDENTIAL}`],
+    ['a value behind Bearer token:', `Invalid Bearer token: ${CREDENTIAL}`],
+    ['a value behind Bearer token', `Bearer token ${CREDENTIAL}`],
+    ['a value behind a spaced Bearer token =', `Bearer token = ${CREDENTIAL}`],
+    ['a quoted value behind Bearer token', `Bearer token "${CREDENTIAL}"`],
+    ['a quoted value behind Bearer token=', `Bearer token="${CREDENTIAL}"`],
+    ['a value behind a doubled Bearer', `Bearer Bearer ${CREDENTIAL}`],
+    ['a value behind a prefixed Bearer label', `Bearer access_token: ${CREDENTIAL}`],
+    ['a value behind two Bearer labels', `Bearer token password: ${CREDENTIAL}`],
+    ['a value behind a quoted name after Bearer token', `Bearer token "password": ${CREDENTIAL}`],
+    ['an assignment behind a doubled Bearer', `Bearer Bearer token:!${CREDENTIAL}`],
+    ['a Bearer value that ends in an assignment name', `Bearer ${CREDENTIAL}token: expired`],
+    ['a name glued to a word behind Bearer token', `Bearer token x.password: ${CREDENTIAL}`],
+    ['a glued Bearer behind Bearer token', `Bearer token x.Bearer ${CREDENTIAL}`],
+    ['a third Bearer before an assignment name', `Bearer Bearer Bearer ${CREDENTIAL}api_key="`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it.each([
+    ['BEL', `key\u0007${SK_KEY}`],
+    ['an ANSI sequence', `key\u001b[31m${SK_KEY}`],
+  ])('leaves no sk- key behind %s', (_separator, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain('synthetic0000000000');
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it('replaces cookie properties and cookie header pairs in a debug record', () => {
+    expect(
+      redacted({
+        Cookie: `session=${CREDENTIAL}`,
+        'set-cookie': [`session=${CREDENTIAL}`],
+        headers: [{ name: 'Cookie', value: `session=${CREDENTIAL}` }],
+        accept: 'text/plain',
+      })
+    ).toEqual({
+      Cookie: '<redacted>',
+      'set-cookie': '<redacted>',
+      headers: [{ name: 'Cookie', value: '<redacted>' }],
+      accept: 'text/plain',
+    });
+  });
+
+  it('takes no further line for a single-word cookie value', () => {
+    expect(safeDiagnosticText('Cookie: abc123\nnext line')).toBe('Cookie: <redacted>\nnext line');
+  });
+
+  it('keeps the lines after a redacted header, also on a second pass', () => {
+    const text = [
+      'Authorization: Basic x1y2',
+      'second',
+      'Cookie: session=x1y2',
+      'third',
+      'token=x1y2',
+      'fourth',
+      'Authorization: <redacted>',
+      'fifth',
+    ].join('\n');
+    const once = safeDiagnosticText(text);
+
+    expect(once).toBe(
+      [
+        'Authorization: <redacted>',
+        'second',
+        'Cookie: <redacted>',
+        'third',
+        'token=<redacted>',
+        'fourth',
+        'Authorization: <redacted>',
+        'fifth',
+      ].join('\n')
+    );
+    expect(safeDiagnosticText(once)).toBe(once);
+    expect(redacted({ text: once })).toEqual({ text: once });
+  });
+
+  it('leaves a debug string with ANSI but no credential unchanged', () => {
+    const text = '\u001b[32mbasic\u001b[0m setup\u0007 done, the bearer\n\tsk-short';
+    const record = { text: text.replace('bearer', 'carrier'), note: 'Basic\u001b[0m' };
+
+    expect(redacted(record)).toEqual(record);
+  });
+});
+
+describe('redaction behind terminal control sequences', () => {
+  it('removes every control sequence that stripVTControlCharacters removes', () => {
+    let checked = 0;
+    for (let code = 0x20; code < 0x7f; code++) {
+      const text = `a\u001b[${String.fromCharCode(code)}b`;
+      if (stripVTControlCharacters(text) !== 'ab') continue;
+      checked++;
+      expect(safeDiagnosticText(text)).toBe('ab');
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['an sk- prefix', 'sk-\u001b]0;synthetic0000000000', 'ynthetic0000000000'],
+    ['a Bearer line', 'Bearer\n\u001b]0;synthetic0000000000', 'ynthetic0000000000'],
+    ['an sk- prefix, u', 'sk-\u001b]0;unsynthetic000000', 'nsynthetic000000'],
+  ])('leaves no credential behind %s and a title introducer', (_shape, text, rest) => {
+    for (const clean of [safeDiagnosticText(text), sanitiseMessage(text)]) {
+      expect(clean).not.toContain(rest);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it.each([
+    ['Bearer', `\u001b]0;Bearer ${CREDENTIAL} then token=zz`],
+    ['Authorization:', `\u001b]0;Authorization: Basic ${CREDENTIAL}`],
+    ['Cookie:', `\u001b]0;Cookie: session=${CREDENTIAL}`],
+    ['secret=', `\u001b]0;secret=${CREDENTIAL}`],
+    ['token=', `\u001b]0;token=${CREDENTIAL}`],
+    ['a link introducer and TOKEN=', `\u001b]8;;TOKEN=${CREDENTIAL}`],
+    ['a bare introducer and token=', `\u001b]token=${CREDENTIAL}`],
+    ['PASSWORD=', `\u001b]0;PASSWORD=${CREDENTIAL}`],
+    ['API_KEY=', `\u001b]0;API_KEY=${CREDENTIAL}`],
+    ['of a name: pair', `\u001b]name: Authorization, value: ${CREDENTIAL}`],
+    ['of a key: pair', `\u001b]0;key: Cookie, value: ${CREDENTIAL}`],
+    ['of a header: pair', `\u001b]header: Authorization, value: ${CREDENTIAL}`],
+  ])(
+    'keeps the head %s behind an unterminated title introducer and redacts its value',
+    (_head, text) => {
+      for (const clean of allSinks(text)) {
+        expect(clean).not.toContain(CREDENTIAL);
+        expect(clean).toContain('<redacted>');
+      }
+    }
+  );
+
+  it.each([
+    ['a title', '\u001b]0;'],
+    ['a bare', '\u001b]'],
+    ['a link', '\u001b]8;;'],
+  ])('removes %s introducer as a whole in front of a head', (_kind, introducer) => {
+    const text = `a ${introducer}token=${CREDENTIAL}`;
+
+    expect(safeDiagnosticText(text)).toBe('a token=<redacted>');
+    expect(sanitiseMessage(text)).toBe('a token=<redacted>');
+    expect(redacted({ text })).toEqual({ text: 'a token=<redacted>' });
+  });
+
+  it('keeps the first letter of an sk- key behind an unterminated title introducer', () => {
+    for (const clean of allSinks(`\u001b]0;${SK_KEY}`)) {
+      expect(clean).not.toContain('synthetic0000000000');
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it('still joins a name that a title introducer splits from its separator', () => {
+    for (const clean of allSinks(`password\u001b]A=${CREDENTIAL}`)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it('removes only the control sequence of an unterminated link and keeps the text behind it', () => {
+    expect(safeDiagnosticText('a \u001b]8;;password')).toBe('a ;;password');
+  });
+
+  it('leaves an introducer at the end of the text as a control sequence does', () => {
+    expect(safeDiagnosticText('a \u001b]')).toBe('a ?]');
+  });
+
+  it.each([
+    ['a Bearer title', `\u001b]0;Bearer ${CREDENTIAL}\u0007`],
+    ['an Authorization title', `\u001b]0;Authorization: Basic ${CREDENTIAL}\u0007`],
+    [
+      'a link URL with a token',
+      `\u001b]8;;https://example.invalid/?token=${CREDENTIAL}\u0007link\u001b]8;;\u0007`,
+    ],
+  ])('leaves no credential of %s in the debug log', (_shape, text) => {
+    const line = redactedLine({ text });
+
+    expect(line).not.toContain(CREDENTIAL);
+    expect(line).toContain('<redacted>');
+  });
+
+  it('separates Bearer from its token when a sequence splits the word', () => {
+    const clean = sanitiseMessage(`got Bea\u001b[0mrer\t${CREDENTIAL}`);
+
+    expect(clean).toBe('got Bearer <redacted>');
+  });
+});
+
+describe('redaction of a credential behind another redacted header line', () => {
+  it.each([
+    ['a Cookie line ending in Bearer', `Cookie: a=1; Authorization: Bearer\n${CREDENTIAL}`],
+    ['a Cookie line ending in token:', `Cookie: a=1; token:\n${CREDENTIAL}`],
+    ['a Cookie line ending in an assignment name', `Cookie: a=1; api_key\n: ${CREDENTIAL}`],
+    ['an Authorization line ending in token:', `Authorization: x; token:\n${CREDENTIAL}`],
+    ['an Authorization line ending in :', `Authorization: x; Cookie:\n${CREDENTIAL}`],
+    ['a Cookie line ending in secret', `Cookie: a=1; client secret\n${CREDENTIAL}`],
+    ['a Cookie line ending in password', `Cookie: a=1; password\n${CREDENTIAL}`],
+    ['a Cookie line ending in Token', `Cookie: a=1; X-Auth-Token\n${CREDENTIAL}`],
+    ['an Authorization line ending in token', `Authorization: Custom token\n${CREDENTIAL}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
+describe('redaction of a credential behind another redacted assignment', () => {
+  it.each([
+    ['a tab-separated password', `password: x1\tpassword: ${CREDENTIAL}`],
+    ['a tab-separated spaced assignment', `token=x1\tpassword = ${CREDENTIAL}`],
+    ['a tab-separated quoted name', `token=x1\t"api_key": ${CREDENTIAL}`],
+    ['a name with the separator on the next line', `token=x1\tsecret\n: ${CREDENTIAL}`],
+    ['an assignment glued to <redacted>', `password=<redacted>token: ${CREDENTIAL}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
+describe('redaction of a Bearer value that ends in an assignment name and =', () => {
+  it.each([
+    ['=', 'Bearer dev-secret=', 'Bearer <redacted>'],
+    ['==', 'Bearer dev-secret==', 'Bearer <redacted>'],
+    ['= and a line break', 'Bearer my-token=\n', 'Bearer <redacted>\n'],
+    ['= behind a label', 'Bearer Bearer dev-secret=', 'Bearer <redacted>'],
+  ])('takes the whole value that ends in %s', (_end, text, expected) => {
+    expect(safeDiagnosticText(text)).toBe(expected);
+    expect(sanitiseMessage(text)).toBe(expected.replace('\n', ''));
+    expect(redacted({ text })).toEqual({ text: expected });
+  });
+
+  it.each([
+    ['token=', `Bearer token=${CREDENTIAL}`],
+    ['token= and the next line', `Bearer token=\n${CREDENTIAL}`],
+    ['token:=', `Bearer token:=${CREDENTIAL}`],
+    ['a label and token= spaced', `Bearer Bearer token = ${CREDENTIAL}`],
+  ])('leaves the value behind %s to the assignment rule', (_head, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
+describe('redaction of an already redacted value', () => {
+  it.each(['"<redacted>",', "'<redacted>'", '\\"<redacted>\\",'])(
+    'takes no further line for %s',
+    (value) => {
+      const text = `authorization: ${value}\nmethod: POST`;
+
+      expect(safeDiagnosticText(text)).toBe('authorization: <redacted>\nmethod: POST');
+    }
+  );
+
+  it('redacts the rest of a token value that starts with a registered secret', () => {
+    const line = redactedLine({ text: `token=abc${CREDENTIAL} next` }, new Set(['abc']));
+
+    expect(JSON.parse(line)).toEqual({ text: 'token=<redacted> next' });
+  });
+});
+
+describe('redaction rules that keep a credential hidden', () => {
+  it('separates Basic from a line break behind a control character', () => {
+    const clean = safeDiagnosticText(`authorization: scheme Basic\u0007\n${CREDENTIAL}`);
+
+    expect(clean).not.toContain(CREDENTIAL);
+  });
+
+  it('removes controls only after the registered secrets are replaced', () => {
+    const line = redactedLine(
+      { text: 'x \u001b[9fsynthetic Bearer tok123' },
+      new Set(['9fsynthetic'])
+    );
+
+    expect(line).not.toContain('synthetic');
+    expect(line).not.toContain('tok123');
+  });
+
+  it('redacts a registered secret that a control sequence splits', () => {
+    const line = redactedLine(
+      { text: 'synthetic-\u001b[0msecret-1' },
+      new Set(['synthetic-secret-1'])
+    );
+
+    expect(JSON.parse(line)).toEqual({ text: '<redacted>' });
+  });
+
+  it('takes no third line for a single word on the second line of a value', () => {
+    expect(safeDiagnosticText(`Authorization: Basic\n${CREDENTIAL}\nkeep`)).toBe(
+      'Authorization: <redacted>\nkeep'
+    );
+  });
+});
+
+describe('redaction of large input stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text)],
+    ['in an error record', (text: string) => sanitiseMessage(text)],
+    ['in the debug log', (text: string) => redactedLine({ text })],
+  ])('%s', (_sink, redact) => {
+    it.each([
+      ['one long word', repeated('a')],
+      ['a- repeated', repeated('a-')],
+      ['token repeated', repeated('token')],
+      ['backslashes behind token', 'token' + repeated('\\')],
+      ['token and a backslash repeated', repeated('token\\')],
+      ['cookie repeated', repeated('cookie')],
+      ['control characters', repeated('\u0007')],
+      ['control characters behind Bearer', 'Bearer' + repeated('\u0007')],
+      ['ANSI sequences behind Basic', 'Basic' + repeated('\u001b[31m')],
+      ['unterminated title sequences', repeated('\u001b]a')],
+      ['title introducers in front of a head', repeated('\u001b]0;token')],
+      ['semicolons behind a title introducer', '\u001b]' + repeated(';')],
+      ['parameters behind a title introducer', '\u001b]' + repeated('1;')],
+      ['= behind Bearer token=', 'Bearer token=' + repeated('=')],
+      ['Bearer token= repeated', repeated('Bearer token=')],
+      ['sk- repeated', repeated('sk-')],
+      ['newlines behind a single-word header value', 'authorization: a' + repeated('\n')],
+      ['header lines ending in =', 'authorization: ' + repeated('a=\n')],
+      ['cookie lines ending in =', 'cookie: ' + repeated('a=\n')],
+      ['whitespace behind token=', 'token=' + repeated(' \t')],
+      ['a long unquoted pair name', 'name: ' + repeated('cookie')],
+      ['words split by control sequences', repeated('Bea\u001b[0m')],
+      ['words split by control characters', repeated('a\u0007')],
+      ['backslashes as a header value', 'authorization: ' + repeated('\\')],
+      ['redacted token values repeated', repeated('token=<redacted>')],
+      ['cookie lines ending in an assignment name', 'cookie: ' + repeated('token\n')],
+      ['assignments ending in the next name', 'token=' + repeated('token=\n')],
+      ['assignment names on spaced lines', 'token=' + repeated('token =\n')],
+      ['title sequences holding a token', repeated('\u001b]0;token=a\u0007')],
+      ['Bearer repeated', repeated('Bearer ')],
+      ['Bearer token: repeated', repeated('Bearer token: ')],
+      ['labels behind Bearer', 'Bearer ' + repeated('token ')],
+      ['one long label word behind Bearer', 'Bearer ' + repeated('token')],
+      ['spaces behind a Bearer label', 'Bearer token' + repeated(' ') + '!'],
+      ['labels before a name glued to a word', repeated('Bearer ') + 'x.token: y'],
+    ])('handles %s in under 2 s', (_shape, text) => {
+      const started = performance.now();
+
+      redact(text);
+
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
   });
 });
