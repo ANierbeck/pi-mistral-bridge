@@ -409,7 +409,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
 | `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
-| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Authorization and cookie values, Bearer tokens, `token`/`secret`/`password`/`api_key` assignments and `sk-` keys are redacted on a best-effort basis (see [Security notes](#security-notes)); any other secret is logged as it is, so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
+| `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Authorization and cookie values, Bearer and Basic credentials, `token`/`secret`/`password`/`api_key` assignments and properties (also compound names such as `client_secret`), URL credentials and `sk-` keys are redacted on a best-effort basis (see [Security notes](#security-notes)); any other secret is logged as it is, so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
 | `abortWatchdogMs`       | `5000`        | After an abort (`session/cancel`), a prompt still unresolved after this many milliseconds kills the `vibe-acp` child and marks the session for rebuild.                   |
@@ -459,19 +459,37 @@ to anything under Vibe's own directory.
 - Debug logs are written only when `debug: true`, under
   `~/.pi/agent/logs/mistral-bridge/`. Redaction is best effort and uses the same
   patterns for debug logs, error records and diagnostics on screen: the values
-  of textual `…authorization` and `Cookie`/`Set-Cookie` headers, `Bearer <token>`
-  values, `token`, `secret`, `password` and `api_key` assignments, and `sk-`
-  keys. A string containing a textual name/value pair for one of those headers is
-  redacted as a whole. Debug logs also redact the bridge's own MCP bearer tokens
-  and the value of a property or name/value header pair named `…authorization`
-  or `…cookie`. The `token`, `secret`, `password` and `api_key` rule covers
-  assignments written in text only: a structured property with one of those
-  names (for example `{ api_key: "…" }`) is logged as it is, unless another rule
-  recognises its value; only authorization and cookie property names are
-  replaced. Other spellings of a credential, and any other secret in a prompt,
-  in tool input or output or in Vibe's stderr, are logged as they are, so check
-  a log before sharing it. It can also redact more than the credential, for
-  example the line after a header whose value is a single word. They hold
+  of textual `…authorization` and `Cookie`/`Set-Cookie` headers; `Bearer <token>`,
+  `Bearer: <token>` and `Bearer "<token>"`; assignments (with `=`, `:` or an
+  encoded `%3D`) of `token`, `secret`, `secret_key`, `secret_access_key`,
+  `password`, `api_key`, `access_key`, `access_key_id` and `private_key`, also
+  written with `-` or without a separator and behind a prefix (`client_secret`,
+  `accessToken`, `AWS_SECRET_ACCESS_KEY`); PEM and PGP private key blocks, up to
+  their END line or to the end of the text; the `value` of a name/value pair
+  written as text (JSON or YAML), when the name is an upper-case variable name
+  ending in `API_KEY`, `TOKEN`, `SECRET`, `SECRET_KEY`, `ACCESS_KEY`,
+  `PRIVATE_KEY` or `PASSWORD`, or is `x-api-key`, and `value` follows directly; a
+  quoted value is redacted up to its closing quote, or to the end of the line if
+  there is none; `apikey x`, `api_key x` and `Basic x` when `x` looks like a key
+  (at least 8 characters with a digit, `+`, `/`, `=` or a lower-case letter
+  directly followed by an upper-case one); the part of a URL in front of the
+  `@` (`scheme://<redacted>@host`), unless it holds a space, `"` or a raw `/`,
+  `?` or `#` (a password with one of these is not recognised unless it is
+  URL-encoded); and `sk-` keys. A string containing a textual
+  name/value pair for one of those headers is redacted as a whole. Debug logs
+  also redact the bridge's own MCP bearer tokens, the value of a property or
+  name/value pair named `…authorization` or `…cookie`, and the string value of a
+  property or name/value pair (headers, environment variables) whose name ends
+  in one of the assignment names above (`{ api_key: "…" }`, `accessToken`;
+  `progressToken`, `nextToken` and `pageToken` are kept). Other spellings of a
+  credential (for example `token x`, a textual name/value pair with another name
+  or with a field between name and `value`, a key block split over several
+  strings, or `apikey` followed by a tab or line break in an
+  error record, which drops those), and any other secret
+  in a prompt, in tool input or output or in Vibe's stderr, are logged as they
+  are, so check a log before sharing it. It can also redact more than the
+  credential, for example the line after a header whose value is a single word
+  or the rest of a line behind `token: "`. They hold
   full prompts and tool I/O, so the bridge creates
   its log files owner-only (mode `0600`) and a log directory it creates `0700`. A
   log file that already exists (for example created with a wider mode by an

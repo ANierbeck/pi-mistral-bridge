@@ -1,0 +1,8 @@
+# False positives, one fingerprint per finding (AGENTS.md section 8).
+
+# Redaction tests for PEM private key blocks: the BEGIN/END lines are the input
+# under test, the body is synthetic ("synthetic" in base64), no key material.
+a4ab9a27c8bf7ff1e892b2e25dcb2ca5e102e2c0:test/diagnostic-text.test.ts:private-key:991
+a4ab9a27c8bf7ff1e892b2e25dcb2ca5e102e2c0:test/diagnostic-text.test.ts:private-key:1189
+a4ab9a27c8bf7ff1e892b2e25dcb2ca5e102e2c0:test/diagnostic-text.test.ts:private-key:1193
+a4ab9a27c8bf7ff1e892b2e25dcb2ca5e102e2c0:test/diagnostic-text.test.ts:private-key:1219
