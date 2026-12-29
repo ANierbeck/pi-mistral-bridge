@@ -11,7 +11,6 @@
 
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 import { safeDiagnosticText } from './diagnostic-text.ts';
 import { bridgeLogDir } from './pi-paths.ts';
 
@@ -144,27 +143,15 @@ export function errorNameOf(error: unknown): string {
   return typeof error;
 }
 
-// C0 and C1 control characters, DEL included.
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
-
-// The control characters that are the separator behind `Bearer`.
-// eslint-disable-next-line no-control-regex
-const BEARER_SEPARATOR_RE = /(Bearer)[\u0000-\u001f\u007f-\u009f]+/gi;
-
 /**
  * Redacts credentials and truncates to {@link MAX_ERROR_MESSAGE_LENGTH}. ANSI
- * sequences are removed first. Control characters immediately behind `Bearer`
- * become a space, because removing them joins the scheme and its token
- * (`Bearer<TAB>token`). All others are removed, because a space inside
- * `token=…` cuts the value and leaves its tail.
+ * sequences and control characters are removed, because a space inside
+ * `token=…` cuts the value and leaves its tail; only those that separate two
+ * words leave a space ({@link safeDiagnosticText}).
  */
 export function sanitiseMessage(message: string): string {
   // redact before truncating, so a cut cannot leave the start of a credential
-  const text = stripVTControlCharacters(message)
-    .replace(BEARER_SEPARATOR_RE, '$1 ')
-    .replace(CONTROL_CHARS_RE, '');
-  return safeDiagnosticText(text).slice(0, MAX_ERROR_MESSAGE_LENGTH);
+  return safeDiagnosticText(message, () => '').slice(0, MAX_ERROR_MESSAGE_LENGTH);
 }
 
 /**

@@ -1,6 +1,7 @@
 # Redaction misses credentials Implementation Plan
 
-- **Status:** approved (2026-12-29): design agreed by the owner; blocks release 0.6.1.
+- **Status:** in progress (2026-12-29): design agreed by the owner, implemented;
+  mutation check, review and PR open. Blocks release 0.6.1.
 - **Problem:** Best-effort redaction misses 11 reproducible credential shapes
   (screen text, error records, debug log), and the `token=` pattern is
   quadratic: 40,000 characters without a space take 1.5 s.
@@ -42,28 +43,28 @@ stays unrecognised.
 
 ### Task 1: red tests
 
-- [ ] `test/diagnostic-text.test.ts`: one case per missed shape, on all three
+- [x] `test/diagnostic-text.test.ts`: one case per missed shape, on all three
       sinks: `Basic` and `Token` on the next line; `x token=` with the token on
       the next line; `token=` on the next line without a header; a tab inside a
       `token=` value; BEL before `sk-`; ANSI as the only separator behind
       `Bearer`; an unquoted header pair; lower-case `bearer`; `Cookie`;
       `Set-Cookie`; cookie properties in a debug record.
-- [ ] Load tests (under 2 s, 500,000 characters): one long word, `a-` and
+- [x] Load tests (under 2 s, 500,000 characters): one long word, `a-` and
       `token` repeated, `cookie` repeated, on screen and in a record.
-- [ ] Keep tests: lines after a redacted header survive (also on a second
+- [x] Keep tests: lines after a redacted header survive (also on a second
       pass); a debug string with ANSI but no credential is unchanged.
-- [ ] Run `npx vitest run test/diagnostic-text.test.ts`, record the failures.
+- [x] Run `npx vitest run test/diagnostic-text.test.ts`, record the failures.
 
 ### Task 2: shared core
 
-- [ ] Implement behaviour 1-5 in `src/diagnostic-text.ts`; move the separator
+- [x] Implement behaviour 1-5 in `src/diagnostic-text.ts`; move the separator
       handling of `sanitiseMessage` (`src/error-log.ts`) into it if needed.
-- [ ] Existing tests stay unchanged; report any that would have to change.
+- [x] Existing tests stay unchanged; report any that would have to change.
 
 ### Task 3: documentation and gates
 
-- [ ] README security notes and `debug` row; `CHANGELOG.md` under Unreleased.
-- [ ] `npm run typecheck`, `npm run lint`, `npm run format:check`,
+- [x] README security notes and `debug` row; `CHANGELOG.md` under Unreleased.
+- [x] `npm run typecheck`, `npm run lint`, `npm run format:check`,
       `npm run test:coverage`, `npm run build`.
-- [ ] Commit `fix:`; then mutation check by someone else than the test author,
-      review, PR.
+- [x] Commit `fix:`.
+- [ ] Mutation check by someone else than the test author, review, PR.

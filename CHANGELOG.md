@@ -26,6 +26,18 @@ Semantic Versioning.
 
 ### Fixed
 
+- Best-effort redaction no longer misses these credential shapes on screen, in
+  error records and in the debug logs: an `Authorization` credential on the line
+  after `Basic`, `Digest`, `Token`, `ApiKey`, `=` or a single scheme word,
+  `token=` on the next line, a tab inside a `token=` value, `Cookie` and
+  `Set-Cookie` headers, header pairs with an unquoted name, lower-case `bearer`,
+  and control characters or an ANSI sequence as the only separator behind
+  `Bearer`/`Basic` or before `sk-`. The debug logs now also redact
+  `token`/`secret`/`password`/`api_key` assignments and `sk-` keys. More text
+  than the credential can be redacted.
+- Redaction is linear on large input. Before, the `token=` pattern was quadratic
+  (40,000 characters without a space took 1.5 s), and so was removing
+  unterminated terminal title sequences.
 - The text of a dead response no longer stays in the delivered message, where
   invented tool calls and results read as real ones to another model and to
   compaction: it is replaced in place by the notice `mistral-bridge: removed

@@ -131,6 +131,13 @@ describe('debug record redaction of registered secrets and Bearer values', () =>
     });
   });
 
+  it('redacts a secret whose start reads as part of an ANSI sequence', () => {
+    const line = redactedLine({ text: 'x \u001b[9fsynthetic' }, new Set(['9fsynthetic']));
+
+    expect(line).not.toContain('9fsynthetic');
+    expect(line).toContain('<redacted>');
+  });
+
   it('redacts the value of an authorization key that holds a secret', () => {
     const line = redactedLine({ 'synthetic-secret-1-authorization': 'Basic x1y2' }, secrets);
 
@@ -322,5 +329,143 @@ describe('safeDiagnosticText redaction of the whole Authorization value', () => 
     safeDiagnosticText('authorization:' + '\n'.repeat(500_000));
 
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+/** What each of the three sinks writes for `text`: screen, error record, debug log. */
+function allSinks(text: string): string[] {
+  return [safeDiagnosticText(text), sanitiseMessage(text), redactedLine({ text })];
+}
+
+const SK_KEY = 'sk-synthetic0000000000';
+
+describe('redaction of credential shapes on screen, in an error record and in the debug log', () => {
+  it.each([
+    ['Basic on the next line', `Authorization: Basic\n${CREDENTIAL}`],
+    ['Token on the next line', `Authorization: Token\n${CREDENTIAL}`],
+    ['ApiKey on the next line', `Authorization: x ApiKey\n${CREDENTIAL}`],
+    ['Digest on the next line', `Authorization: x Digest\r\n${CREDENTIAL}`],
+    ['a single unknown scheme word on the line before', `Authorization: scheme9\n${CREDENTIAL}`],
+    ['x token= with the token on the next line', `Authorization: x token=\n${CREDENTIAL}`],
+    ['x token= with the token on the next line, no header', `x token=\n${CREDENTIAL}`],
+    ['token= on the next line without a header', `got\ntoken=${CREDENTIAL}`],
+    ['a tab inside a token= value', `token=abc\t${CREDENTIAL}`],
+    ['a password= assignment', `PASSWORD=${CREDENTIAL}`],
+    ['a secret: assignment', `client_secret: ${CREDENTIAL}`],
+    ['an api_key= assignment', `MISTRAL_API_KEY=${CREDENTIAL}`],
+    ['lower-case bearer', `got bearer ${CREDENTIAL}`],
+    ['BEL as the only separator behind Bearer', `got Bearer\u0007${CREDENTIAL}`],
+    ['ANSI as the only separator behind Bearer', `got Bearer\u001b[31m${CREDENTIAL}`],
+    ['a Cookie header', `Cookie: session=${CREDENTIAL}`],
+    ['a Set-Cookie header', `Set-Cookie: session=${CREDENTIAL}; HttpOnly`],
+    ['a cookie value that ends in =', `Cookie: session=\n${CREDENTIAL}`],
+    ['a pair with an unquoted header name', `{ name: Authorization, value: Basic ${CREDENTIAL} }`],
+    ['a quoted Cookie pair', `{"name":"Cookie","value":"session=${CREDENTIAL}"}`],
+    ['an unquoted Set-Cookie pair', `key: Set-Cookie, value: session=${CREDENTIAL}`],
+  ])('leaves no credential of %s', (_shape, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(CREDENTIAL);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it.each([
+    ['BEL', `key\u0007${SK_KEY}`],
+    ['an ANSI sequence', `key\u001b[31m${SK_KEY}`],
+  ])('leaves no sk- key behind %s', (_separator, text) => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain('synthetic0000000000');
+      expect(clean).toContain('<redacted>');
+    }
+  });
+
+  it('replaces cookie properties and cookie header pairs in a debug record', () => {
+    expect(
+      redacted({
+        Cookie: `session=${CREDENTIAL}`,
+        'set-cookie': [`session=${CREDENTIAL}`],
+        headers: [{ name: 'Cookie', value: `session=${CREDENTIAL}` }],
+        accept: 'text/plain',
+      })
+    ).toEqual({
+      Cookie: '<redacted>',
+      'set-cookie': '<redacted>',
+      headers: [{ name: 'Cookie', value: '<redacted>' }],
+      accept: 'text/plain',
+    });
+  });
+
+  it('takes no further line for a single-word cookie value', () => {
+    expect(safeDiagnosticText('Cookie: abc123\nnext line')).toBe('Cookie: <redacted>\nnext line');
+  });
+
+  it('keeps the lines after a redacted header, also on a second pass', () => {
+    const text = [
+      'Authorization: Basic x1y2',
+      'second',
+      'Cookie: session=x1y2',
+      'third',
+      'token=x1y2',
+      'fourth',
+      'Authorization: <redacted>',
+      'fifth',
+    ].join('\n');
+    const once = safeDiagnosticText(text);
+
+    expect(once).toBe(
+      [
+        'Authorization: <redacted>',
+        'second',
+        'Cookie: <redacted>',
+        'third',
+        'token=<redacted>',
+        'fourth',
+        'Authorization: <redacted>',
+        'fifth',
+      ].join('\n')
+    );
+    expect(safeDiagnosticText(once)).toBe(once);
+    expect(redacted({ text: once })).toEqual({ text: once });
+  });
+
+  it('leaves a debug string with ANSI but no credential unchanged', () => {
+    const text = '\u001b[32mbasic\u001b[0m setup\u0007 done, the bearer\n\tsk-short';
+    const record = { text: text.replace('bearer', 'carrier'), note: 'Basic\u001b[0m' };
+
+    expect(redacted(record)).toEqual(record);
+  });
+});
+
+describe('redaction of large input stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text)],
+    ['in an error record', (text: string) => sanitiseMessage(text)],
+    ['in the debug log', (text: string) => redactedLine({ text })],
+  ])('%s', (_sink, redact) => {
+    it.each([
+      ['one long word', repeated('a')],
+      ['a- repeated', repeated('a-')],
+      ['token repeated', repeated('token')],
+      ['cookie repeated', repeated('cookie')],
+      ['control characters', repeated('\u0007')],
+      ['control characters behind Bearer', 'Bearer' + repeated('\u0007')],
+      ['ANSI sequences behind Basic', 'Basic' + repeated('\u001b[31m')],
+      ['unterminated title sequences', repeated('\u001b]a')],
+      ['sk- repeated', repeated('sk-')],
+      ['newlines behind a single-word header value', 'authorization: a' + repeated('\n')],
+      ['header lines ending in =', 'authorization: ' + repeated('a=\n')],
+      ['cookie lines ending in =', 'cookie: ' + repeated('a=\n')],
+      ['whitespace behind token=', 'token=' + repeated(' \t')],
+      ['a long unquoted pair name', 'name: ' + repeated('cookie')],
+    ])('handles %s in under 2 s', (_shape, text) => {
+      const started = performance.now();
+
+      redact(text);
+
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
   });
 });
