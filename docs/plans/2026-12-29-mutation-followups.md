@@ -13,24 +13,27 @@ redaction modules are security-relevant and changed after v0.6.0.
 ## Solution
 
 Add focused regression tests for the three approved behavioral areas and prove
-each listed survivor red with a hand mutation before restoring the source. Add
+each observable survivor red with a hand mutation before restoring the source.
+Mutants 2232 and 2235 are not red-proven: per the owner decision of 2026-12-29
+they are recorded as documented equivalents (see "Open decisions"). Add
 `src/diagnostic-text.ts` and `src/error-log.ts` to the nightly `mutate` list
 and update the configuration-pinning test in the same PR. The nightly remains
 report-only and does not replace the pre-release mutation spot-check (AGENTS.md
 section 1).
 
-### Surviving mutants to kill
+### Surviving mutants: red-proven kills and documented equivalents
 
 | Area | Mutant IDs and mutations | Current anchor on main |
 | --- | --- | --- |
 | Abort after a corrective response that did not recover | 2172: abort message to `""`; 2173: `turn.ended = true` to `false`; 2174: `return false` to `true` | `finishTurn` in `src/provider.ts`, `turn.correctiveSent`, `!recovered`, `live.aborted` branch (around lines 1853-1866) |
-| Terminal dead-turn error contract | 2231: event `reason: "error"` to `""`; 2232: remove `stream.end()`; 2233: `turn.ended = true` to `false`; 2235: sent-prefix array to `[]` | `endDeadTurnError` in `src/provider.ts` (around lines 1931-1958) |
+| Terminal dead-turn error contract | 2231: event `reason: "error"` to `""` (kill); 2232: remove `stream.end()` (documented equivalent, owner decision 2026-12-29); 2233: `turn.ended = true` to `false` (kill); 2235: sent-prefix array to `[]` (documented equivalent, owner decision 2026-12-29) | `endDeadTurnError` in `src/provider.ts:1927` — terminal push L1949, `stream.end()` L1950, `turn.ended = true` L1951, `recordSentPrefix` L1952 |
 | Heartbeat keep-alive indicator exclusion in a rebuild | 2419: the `[]` in `return []` to `["Stryker was here"]` | `renderAssistant` in `src/transcript.ts:246`: `if (block.thinking === WAIT_INDICATOR_TEXT) return [];` |
 
 The IDs and replacements above come from the `5160b8c` report; PR #140
 shifted `provider.ts`. The worker must locate the equivalent current
 expressions and confirm each mutation against the current source before using
-it as red evidence.
+it as red evidence. Mutants marked "documented equivalent" are explicitly not
+red-proven; their disposition and evidence are recorded under "Open decisions".
 
 The abort test must use a corrective response that reaches the
 `!recovered` branch without a detector match; an abort after a second dead
@@ -42,9 +45,24 @@ proving the WAIT_INDICATOR_TEXT block contributes no rendered content at all
 
 ## Open decisions
 
-None. Other survived mutants and contrived redaction fuzz leftovers are outside
-this owner-approved scope. No README or CHANGELOG change is planned here because
-the parallel redaction PR owns those files.
+None open. Resolved 2026-12-29 by owner decision (option 1: document the
+equivalents): nightly mutants 2232 and 2235 are recorded as **documented
+equivalents**, not as killed mutants. Code path: `endDeadTurnError` in
+`src/provider.ts` — 2232 removes `turn.stream.end()` (L1950, the line after the
+terminal `reason: 'error'` push), 2235 replaces the `recordSentPrefix(state,
+[...live.contextMessages, turn.message])` array (L1952) with `[]`. Rationale,
+from the hand-mutation evidence in commit `fdfc2a9` (each mutation applied
+individually; both survive all 220 provider tests): 2232 is not observable
+because the terminal error push already completes the pi-ai event stream, so
+the following `stream.end()` is redundant for the single-consumer contract;
+2235 is not observable because every `endDeadTurnError` path leaves the session
+dirty (`markDirty(state, 'dead-turn')` in `handleDeadTurn`, L1910), so
+`decideFlow` rebuilds before any delta decision could consult the recorded
+prefix. Killing them would require contrived multi-consumer or
+steering-during-rebuild scenarios. Other survived mutants and contrived
+redaction fuzz leftovers are outside this owner-approved scope. No README or
+CHANGELOG change is planned here because the parallel redaction PR owns those
+files.
 
 ## Verified against
 
@@ -55,6 +73,13 @@ the parallel redaction PR owns those files.
   `5160b8c`; mutant IDs and replacements were extracted from that JSON.
 - `stryker.config.json`, `test/mutation-nightly-config.test.ts` and
   `.github/workflows/mutation-nightly.yml` on main `c28fdec`.
+- Hand-mutation evidence for the 2232/2235 disposition: commit `fdfc2a9` body
+  (both mutations applied individually, each surviving all 220 provider tests)
+  and the implementing worker's output artifact
+  `21b68896-c9ab-4986-b19e-df00839a74be_worker_output.md` (pi session
+  subagent-artifacts directory, not committed): 2232 verified against the pi-ai
+  event-stream implementation (the terminal push completes the async iterator),
+  2235 against the `markDirty('dead-turn')` rebuild path in `handleDeadTurn`.
 - Follow-up on `fix/mutation-followups` (2026-12-29, parent `fdfc2a9`):
   mutant 2419 re-located at `src/transcript.ts:246` cols 56-58, the `[]` of
   `if (block.thinking === WAIT_INDICATOR_TEXT) return [];`; the hand mutation
@@ -63,16 +88,18 @@ the parallel redaction PR owns those files.
 
 ## Tasks
 
-- [x] Add red-first provider tests and kill mutants 2172-2174 and
-  2231-2233/2235 with individual hand mutations. (2026-12-29: 2172-2174,
-  2231 and 2233 killed by individual hand mutations, red evidence in the
-  commit body. 2232 and 2235 verified NOT observable through public
-  behavior — their hand mutations survive the whole provider suite: 2232,
-  because the terminal error push already completes the pi-ai event stream
-  and the following `stream.end()` is redundant for the single-consumer
-  contract; 2235, because every `endDeadTurnError` path leaves the session
-  dirty, so `decideFlow` rebuilds before any delta decision could consult
-  the recorded prefix.)
+- [x] Add red-first provider tests; kill mutants 2172-2174, 2231 and 2233
+  with individual hand mutations; record 2232 and 2235 as documented
+  equivalents (owner decision 2026-12-29, see Open decisions). (2026-12-29:
+  2172-2174, 2231 and 2233 killed by individual hand mutations, red evidence
+  in the commit body of `fdfc2a9`. 2232 and 2235 verified NOT observable
+  through public behavior — their hand mutations survive the whole provider
+  suite (220 tests, evidence in `fdfc2a9`): 2232, because the terminal error
+  push already completes the pi-ai event stream and the following
+  `stream.end()` is redundant for the single-consumer contract; 2235,
+  because every `endDeadTurnError` path leaves the session dirty, so
+  `decideFlow` rebuilds before any delta decision could consult the recorded
+  prefix.)
 - [x] Add a red-first transcript test and kill mutant 2419. (2026-12-29: the
   non-indicator thinking test was added and red-proven against the
   thinking-return expression; the report JSON locates 2419 at old L246 cols
