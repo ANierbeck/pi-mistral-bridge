@@ -39,6 +39,15 @@ Semantic Versioning.
   first letter. The debug logs now also
   redact `token`/`secret`/`password`/`api_key` assignments and `sk-` keys. More
   text than the credential can be redacted.
+- Best-effort redaction also covers these shapes, which it missed before:
+  `secret_key` and `secret_access_key` assignments (also
+  `AWS_SECRET_ACCESS_KEY`), `apikey x` and `api_key x` when `x` looks like a
+  key, an encoded separator (`access_token%3Dx`, following `&` parameters are
+  kept), a quoted value with spaces (up to the closing quote, else to the end of
+  the line), the part of a URL in front of the `@`, `Basic x` outside a header
+  when `x` looks like a key, `Bearer: x` and `Bearer "x"`, and, in the debug
+  logs, the string value of a property named like an assignment
+  (`{ api_key: "x" }`).
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic
   (40,000 characters without a space took 1.5 s), and so was removing
   unterminated terminal title sequences.

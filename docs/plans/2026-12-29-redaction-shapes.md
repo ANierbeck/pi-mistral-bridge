@@ -2,8 +2,8 @@
 
 ## Status
 
-In progress (2026-12-29). The owner asked for these gaps to be closed before a
-release 0.6.1.
+In progress (2026-12-29): implemented, differential run done; review and PR
+open. The owner asked for these gaps to be closed before a release 0.6.1.
 
 ## Problem
 
@@ -53,10 +53,44 @@ None.
 
 ## Tasks
 
-- [ ] Red tests per row, on all three sinks, plus the readable-text and load
+- [x] Red tests per row, on all three sinks, plus the readable-text and load
       cases.
-- [ ] Implementation.
-- [ ] README and CHANGELOG wording; remove the closed items from the first
+- [x] Implementation.
+- [x] README and CHANGELOG wording; remove the closed items from the first
       plan's scope by linking here, not by rewriting its history.
-- [ ] Differential run against `main`.
+- [x] Differential run against `main`.
 - [ ] Review, PR.
+
+## Behaviour beyond the table
+
+- A quoted value without a closing quote is redacted to the end of its line.
+- `secret` takes the suffixes `_key` and `_access_key` only, so that
+  `max_tokens` or `password_policy` do not become names.
+- The new shapes of rows 2, 3, 5 and 6 are applied behind the established ones.
+  In the debug log only the established ones decide whether a string is
+  redacted with its terminal controls removed.
+
+## Left open
+
+- In an error record a tab or line break between `apikey` and its value is
+  dropped, so the value is joined to the name and stays.
+- `Bearer: token x` keeps `x`; `apikey "x"` and `token x` are not shapes.
+- Debug log, strings with terminal controls only: one of the new shapes split by
+  a control can be missed when the string also holds a credential visible only
+  inside a sequence, and redacting such a string a second time can redact more.
+
+## Differential run
+
+`main` (`5160b8c`) against the branch, random fragment strings, synthetic value.
+"Leak" means: `main` removed the value, the branch does not.
+
+| Run | Screen | Error record | Debug log | Not idempotent (branch / `main`) |
+|-----|--------|--------------|-----------|----------------------------------|
+| 1,000,000, seed 20261229 | 0 | 0 | 1 | 13 / 1, debug log only |
+| 1,000,000, seed 7 | 0 | 0 | 0 | 13 / 0, debug log only |
+| 1,000,000, seed 20261229, no terminal controls | 0 | 0 | 0 | 0 / 0 |
+
+The one leak: `ESC [Cookiesecret_key:Cookietwo words ESC [sk-…`. The compound
+name makes the debug log redact the string without its controls, and removing
+`ESC [s` cuts the first letter of the `sk-` key. `main` does the same when
+another established shape is in the string (`token=a ESC [sk-…`).

@@ -728,3 +728,295 @@ describe('redaction of large input stays linear', () => {
     });
   });
 });
+
+// docs/plans/2026-12-29-redaction-shapes.md, one block per row of its table.
+
+const SYNTHETIC = 'synthetic0token0123';
+
+/** Checks that no sink writes any of `parts` for `text`. */
+function expectRedacted(text: string, ...parts: string[]): void {
+  for (const clean of allSinks(text)) {
+    for (const part of parts) expect(clean).not.toContain(part);
+    expect(clean).toContain('<redacted>');
+  }
+}
+
+/** Checks what each sink writes for the one-line `text`. */
+function expectClean(text: string, expected: string): void {
+  expect(safeDiagnosticText(text)).toBe(expected);
+  expect(sanitiseMessage(text)).toBe(expected);
+  expect(redacted({ text })).toEqual({ text: expected });
+}
+
+describe('redaction of compound credential names (row 1)', () => {
+  it.each([
+    `secret_key=${SYNTHETIC}`,
+    `client_secret=${SYNTHETIC}`,
+    `apikey=${SYNTHETIC}`,
+    `api-key: ${SYNTHETIC}`,
+    `accessToken: ${SYNTHETIC}`,
+    `AWS_SECRET_ACCESS_KEY=${SYNTHETIC}`,
+    `secretAccessKey: ${SYNTHETIC}`,
+    `{\\"secret_key\\":\\"${SYNTHETIC}\\"}`,
+    `Bearer secret_key=!${SYNTHETIC}`,
+    `Cookie: a=1; secret_key\n${SYNTHETIC}`,
+  ])('leaves no credential of %j', (text) => {
+    expectRedacted(text, SYNTHETIC);
+  });
+});
+
+describe('redaction of an api key name without a separator (row 2)', () => {
+  it.each([
+    `apikey ${SYNTHETIC}`,
+    `api_key ${SYNTHETIC}`,
+    `invalid API-Key ${SYNTHETIC} given`,
+    'apikey abcdEfghIjkl',
+    'apikey abcd+fgh/jkl=',
+    `apikey api_key ${SYNTHETIC}`,
+  ])('leaves no credential of %j', (text) => {
+    expectRedacted(text, SYNTHETIC, 'abcdEfghIjkl', 'abcd+fgh');
+  });
+
+  it('takes a value of 8 characters and keeps one of 7', () => {
+    expectClean('apikey abcdefg1 end', 'apikey <redacted> end');
+    expectClean('apikey abcdef1 end', 'apikey abcdef1 end');
+  });
+});
+
+describe('redaction of an assignment with a URL-encoded separator (row 3)', () => {
+  it.each(['access_token', 'client_secret', 'apikey', 'password'])(
+    'redacts the value behind %s and an encoded =',
+    (name) => {
+      expectClean(`?${name}%3D${SYNTHETIC}&next=1`, `?${name}%3D<redacted>&next=1`);
+      expectClean(`?${name}%3d${SYNTHETIC}%2Fx`, `?${name}%3d<redacted>`);
+    }
+  );
+});
+
+describe('redaction of a quoted value with spaces (row 4)', () => {
+  const words = 'synthetic0 token0123 words9';
+
+  it.each([
+    ['a double-quoted value', `password="${words}"`],
+    ['a single-quoted value', `password='${words}'`],
+    ['a spaced assignment', `password = "${words}"`],
+    ['a JSON property', `{"client_secret": "${words}"}`],
+    ['escaped JSON', `{\\"password\\":\\"${words}\\"}`],
+    ['JSON escaped twice', `{\\\\\\"password\\\\\\": \\\\\\"${words}\\\\\\"}`],
+    ['an escaped quote inside', `password="synthetic0 \\"token0123\\" words9"`],
+    ['a truncated value', `password="${words}`],
+    ['a Bearer value inside', `token="Bearer ${words}"`],
+    ['a name at the end of the value', `password="synthetic0 token" = words9`],
+  ])('leaves no word of %s', (_shape, text) => {
+    expectRedacted(text, 'synthetic0', 'token0123', 'words9');
+  });
+
+  it('keeps the text behind the closing quote', () => {
+    expectClean(`password="${words}" user=a b`, 'password=<redacted> user=a b');
+    expectClean(`password='a b' token='c d' end`, 'password=<redacted> token=<redacted> end');
+  });
+
+  it('does not take the next line', () => {
+    const text = `password="${words}\nkeep "this" line`;
+
+    expect(safeDiagnosticText(text)).toBe('password=<redacted>\nkeep "this" line');
+    expect(redacted({ text })).toEqual({ text: 'password=<redacted>\nkeep "this" line' });
+  });
+});
+
+describe('redaction of URL credentials (row 5)', () => {
+  it.each([
+    [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
+    [`https://${SYNTHETIC}@host.example`, 'https://<redacted>@host.example'],
+    [`postgres://u:p@${SYNTHETIC}@db.example:5432/x`, 'postgres://<redacted>@db.example:5432/x'],
+    [`https://sk-synthetic0000000000:${SYNTHETIC}@host.example`, 'https://<redacted>@host.example'],
+  ])('keeps the scheme and host of %s', (text, expected) => {
+    expectClean(text, expected);
+  });
+});
+
+describe('redaction of Basic outside a header and of punctuated Bearer (row 6)', () => {
+  it.each([
+    [`sent Basic ${SYNTHETIC} to it`, 'sent Basic <redacted> to it'],
+    [`sent basic ${CREDENTIAL}== to it`, 'sent basic <redacted> to it'],
+    [`Bearer: ${SYNTHETIC}`, 'Bearer: <redacted>'],
+    [`bearer:${SYNTHETIC}`, 'bearer:<redacted>'],
+    [`Bearer "${SYNTHETIC}"`, 'Bearer "<redacted>"'],
+    [`Bearer '${SYNTHETIC}'`, "Bearer '<redacted>'"],
+    [`Bearer \\"${SYNTHETIC}\\"`, 'Bearer \\"<redacted>\\"'],
+  ])('redacts %s', (text, expected) => {
+    expectClean(text, expected);
+  });
+
+  it.each([
+    `Basic basic ${SYNTHETIC}`,
+    `Bearer: apikey ${SYNTHETIC}`,
+    `Bearer: Basic ${SYNTHETIC}`,
+    `got Basic\u0007${SYNTHETIC}`,
+  ])('leaves no credential of %j', (text) => {
+    expectRedacted(text, SYNTHETIC);
+  });
+});
+
+describe('debug record redaction of credential properties (row 7)', () => {
+  const names = [
+    'api_key',
+    'password',
+    'secret_key',
+    'client_secret',
+    'apikey',
+    'api-key',
+    'accessToken',
+    'AWS_SECRET_ACCESS_KEY',
+    'token',
+    'secret',
+  ];
+
+  it.each(names)('redacts the string value of %s', (name) => {
+    expect(redacted({ args: { [name]: 'x y', host: 'example.invalid' } })).toEqual({
+      args: { [name]: '<redacted>', host: 'example.invalid' },
+    });
+  });
+
+  it('keeps counters, schemas and other properties', () => {
+    const record = {
+      max_tokens: '4096',
+      tokens: 'used',
+      token: 500,
+      password: { type: 'string' },
+      secret: null,
+      tokenCount: '12',
+      password_policy: 'strict',
+    };
+
+    expect(redacted(record)).toEqual(record);
+  });
+
+  it('redacts the value when the name is redacted as well', () => {
+    expect(
+      redacted({ 'Bearer password': SYNTHETIC, 'Bearer tok1': 'a', 'Bearer api_key': 7 })
+    ).toEqual({
+      'Bearer <redacted>': '<redacted>',
+      'Bearer <redacted> (2)': 'a',
+      'Bearer <redacted> (3)': 7,
+    });
+  });
+});
+
+describe('redaction of the new shapes keeps ordinary text', () => {
+  it.each([
+    'token count: 1234',
+    'tokens used 500',
+    'max_tokens: 4096',
+    'password policy',
+    'https://host/path?q=a@b',
+    'https://host?q=a@b',
+    'git@github.com:owner/repo.git',
+    'name@example.org',
+    'apikey missing',
+    'the apikey configuration',
+    'Basic usage',
+    'Basic authentication is required',
+    'secret_key_path is unset',
+  ])('%s', (text) => {
+    expectClean(text, text);
+  });
+});
+
+describe('redaction of the new shapes is idempotent', () => {
+  it.each([
+    `secret_key=${SYNTHETIC} apikey ${SYNTHETIC} access_token%3D${SYNTHETIC}&a=1`,
+    `password="a b" secret='c d' {\\"token\\":\\"e f\\"}`,
+    `password="a b`,
+    `https://u:${SYNTHETIC}@host.example Basic ${SYNTHETIC} Bearer: ${SYNTHETIC} Bearer "x"`,
+    `apikey password= ${SYNTHETIC}`,
+  ])('redacts %j once', (text) => {
+    for (const redact of [
+      (value: string) => safeDiagnosticText(value),
+      sanitiseMessage,
+      (value: string) => (redacted({ value }) as { value: string }).value,
+    ]) {
+      const once = redact(text);
+      expect(redact(once)).toBe(once);
+    }
+  });
+});
+
+describe('redaction of large input of the new shapes stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+  /** Quoted assignments whose quotes each have another number of backslashes. */
+  const unequalQuotes = Array.from(
+    { length: 1000 },
+    (_unused, count) => `token=${'\\'.repeat(count)}"`
+  ).join('');
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text)],
+    ['in an error record', (text: string) => sanitiseMessage(text)],
+    ['in the debug log', (text: string) => redactedLine({ text })],
+  ])('%s', (_sink, redact) => {
+    it.each([
+      ['secret_ repeated', repeated('secret_')],
+      ['secret_access_ repeated', repeated('secret_access_')],
+      ['apikey repeated', repeated('apikey ')],
+      ['api_key and a word repeated', repeated('apikey a ')],
+      ['spaces behind apikey', 'apikey' + repeated(' ') + '!'],
+      ['one long word behind apikey', 'apikey ' + repeated('a')],
+      ['apikey glued to apikey', 'apikey ' + repeated('apikey')],
+      ['Basic a repeated', repeated('Basic a')],
+      ['Basic repeated', repeated('Basic ')],
+      ['https://a: repeated', repeated('https://a:')],
+      ['a URL without @', 'https://' + repeated('a:')],
+      ['a URL full of @', 'https://' + repeated('@')],
+      ['password=" repeated', repeated('password="')],
+      ['password=\\" repeated', repeated('password=\\"')],
+      ['spaces behind password="', 'password="' + repeated(' ')],
+      ['backslashes inside a quoted value', 'password="' + repeated('\\')],
+      ['backslashes in front of a quoted value', 'password=' + repeated('\\') + '"a b"'],
+      ['quotes behind unequal backslashes', unequalQuotes + repeated('a ')],
+      ['token%3D repeated', repeated('token%3D')],
+      ['Bearer: repeated', repeated('Bearer: ')],
+      ['Bearer " repeated', repeated('Bearer "')],
+      ['backslashes behind Bearer', 'Bearer ' + repeated('\\')],
+    ])('handles %s in under 2 s', (_shape, text) => {
+      const started = performance.now();
+
+      redact(text);
+
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
+  });
+
+  it('handles a long property name in under 2 s', () => {
+    const started = performance.now();
+
+    redactedLine({ [repeated('secret_')]: 'x' });
+
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('redaction of the new shapes hides nothing less in the debug log', () => {
+  // the controls are only removed for matching; that removal takes a letter of the older head
+  it.each([
+    ['an encoded assignment', `\u001b[${SK_KEY} token%3Dabc`],
+    ['an announced key', `\u001b[${SK_KEY} apikey ${SYNTHETIC}`],
+    ['URL credentials', `\u001b[${SK_KEY} https://u:p@host.example`],
+  ])('keeps an sk- key behind a control sequence hidden next to %s', (_shape, text) => {
+    const line = redactedLine({ text });
+
+    expect(line).not.toContain('synthetic0000000000');
+    expect(line).not.toContain(SYNTHETIC);
+  });
+
+  it('redacts a new shape that a control sequence splits', () => {
+    expect(redacted({ text: `api\u001b[0mkey \u001b[31m${SYNTHETIC}` })).toEqual({
+      text: 'apikey <redacted>',
+    });
+  });
+
+  it('keeps an empty part in front of the @ of a URL', () => {
+    expectClean('https://@host.example', 'https://@host.example');
+  });
+});
