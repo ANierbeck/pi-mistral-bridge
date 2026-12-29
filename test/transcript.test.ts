@@ -19,6 +19,7 @@ import {
   HISTORY_PREAMBLE,
   PROVIDER_TOOL_GUIDANCE,
   TRUNCATED_MARKER,
+  WAIT_INDICATOR_TEXT,
   canonicalJson,
   digestMessages,
   findImitatedToolCallText,
@@ -77,6 +78,26 @@ describe('renderTranscript (rebuild prompt body, ADR-0003)', () => {
     ]);
     expect(rendered).not.toContain('keeping the stream alive');
     expect(rendered).toContain('Done waiting.');
+  });
+
+  it('renders byte-identically with and without the WAIT_INDICATOR_TEXT thinking block (ADR-0031, nightly mutant 2419)', () => {
+    // the indicator is bridge-generated (ADR-0031), so it must contribute no
+    // rendered content at all: the rebuild of a message with the indicator
+    // thinking block must equal the same message without it. Any content the
+    // exclusion leaks (nightly mutant 2419: return [] -> ['Stryker was here'])
+    // shows up as a difference.
+    const withIndicator = renderTranscript([
+      assistant([
+        { type: 'thinking', thinking: WAIT_INDICATOR_TEXT },
+        { type: 'text', text: 'Done waiting.' },
+      ]),
+      user('next'),
+    ]);
+    const withoutIndicator = renderTranscript([
+      assistant([{ type: 'text', text: 'Done waiting.' }]),
+      user('next'),
+    ]);
+    expect(withIndicator).toBe(withoutIndicator);
   });
 
   it('keeps ordinary model thinking in the rebuild transcript, with history markers neutralized like text (ADR-0031 boundary)', () => {

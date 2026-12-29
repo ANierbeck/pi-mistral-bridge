@@ -25,7 +25,7 @@ section 1).
 | --- | --- | --- |
 | Abort after a corrective response that did not recover | 2172: abort message to `""`; 2173: `turn.ended = true` to `false`; 2174: `return false` to `true` | `finishTurn` in `src/provider.ts`, `turn.correctiveSent`, `!recovered`, `live.aborted` branch (around lines 1853-1866) |
 | Terminal dead-turn error contract | 2231: event `reason: "error"` to `""`; 2232: remove `stream.end()`; 2233: `turn.ended = true` to `false`; 2235: sent-prefix array to `[]` | `endDeadTurnError` in `src/provider.ts` (around lines 1931-1958) |
-| Ordinary assistant thinking in a rebuild | 2419: `return [neutralizeHistoryMarkers(block.thinking)]` to `["Stryker was here"]` | `renderAssistant` in `src/transcript.ts:246` |
+| Heartbeat keep-alive indicator exclusion in a rebuild | 2419: the `[]` in `return []` to `["Stryker was here"]` | `renderAssistant` in `src/transcript.ts:246`: `if (block.thinking === WAIT_INDICATOR_TEXT) return [];` |
 
 The IDs and replacements above come from the `5160b8c` report; PR #140
 shifted `provider.ts`. The worker must locate the equivalent current
@@ -35,8 +35,10 @@ it as red evidence.
 The abort test must use a corrective response that reaches the
 `!recovered` branch without a detector match; an abort after a second dead
 response takes an earlier branch and does not prove these mutants red. The
-transcript test must retain a non-indicator thinking block and assert its
-content, while the existing exact-indicator exclusion test remains in place.
+transcript tests retain the non-indicator thinking block with asserted content
+and the existing exact-indicator exclusion test, and add a comparison test
+proving the WAIT_INDICATOR_TEXT block contributes no rendered content at all
+(byte-identical rebuild with and without it).
 
 ## Open decisions
 
@@ -53,6 +55,11 @@ the parallel redaction PR owns those files.
   `5160b8c`; mutant IDs and replacements were extracted from that JSON.
 - `stryker.config.json`, `test/mutation-nightly-config.test.ts` and
   `.github/workflows/mutation-nightly.yml` on main `c28fdec`.
+- Follow-up on `fix/mutation-followups` (2026-12-29, parent `fdfc2a9`):
+  mutant 2419 re-located at `src/transcript.ts:246` cols 56-58, the `[]` of
+  `if (block.thinking === WAIT_INDICATOR_TEXT) return [];`; the hand mutation
+  `return []` -> `return ['Stryker was here']` was red-proven against the
+  new comparison test and restored with `git checkout -- src/transcript.ts`.
 
 ## Tasks
 
@@ -66,13 +73,19 @@ the parallel redaction PR owns those files.
   contract; 2235, because every `endDeadTurnError` path leaves the session
   dirty, so `decideFlow` rebuilds before any delta decision could consult
   the recorded prefix.)
-- [ ] Add a red-first transcript test and kill mutant 2419. (2026-12-29: the
-  briefed non-indicator thinking test is added and red-proven against the
-  thinking-return expression, but the report JSON locates 2419 at old L246
-  cols 56-58 — the `[]` in the WAIT_INDICATOR exclusion, not the
-  thinking-return line the table above describes. A hand mutation of that
-  actual equivalent survives all transcript tests; killing it needs an
-  indicator-exclusion content assertion. Owner decision pending.)
+- [x] Add a red-first transcript test and kill mutant 2419. (2026-12-29: the
+  non-indicator thinking test was added and red-proven against the
+  thinking-return expression; the report JSON locates 2419 at old L246 cols
+  56-58 — the `[]` in the WAIT_INDICATOR exclusion, not the thinking-return
+  line. 2026-12-29 follow-up: a new regression test asserts the rebuild is
+  byte-identical with and without the WAIT_INDICATOR_TEXT thinking block.
+  The hand mutation of the real equivalent, `return []` -> `return ['Stryker
+  was here']` at `src/transcript.ts:246`, turned exactly that test red
+  (received `[assistant]\nStryker was here\nDone waiting.` vs expected
+  `[assistant]\nDone waiting.`, 1 failed / 135 passed in
+  `test/transcript.test.ts`); `src/transcript.ts` was restored with
+  `git checkout -- src/transcript.ts` and the focused file re-run green
+  (136 passed). Red evidence also in the follow-up commit body.)
 - [x] Add the two redaction modules to `stryker.config.json` and update
   `test/mutation-nightly-config.test.ts`.
 - [x] Run typecheck, lint, format:check, vitest, coverage with unchanged
