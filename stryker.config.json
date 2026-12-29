@@ -5,7 +5,13 @@
     "configFile": "vitest.config.ts",
     "pool": "forks"
   },
-  "mutate": ["src/transcript.ts", "src/provider.ts", "src/acp-client.ts"],
+  "mutate": [
+    "src/transcript.ts",
+    "src/provider.ts",
+    "src/acp-client.ts",
+    "src/diagnostic-text.ts",
+    "src/error-log.ts"
+  ],
   "coverageAnalysis": "perTest",
   "ignoreStatic": true,
   "timeoutMS": 30000,

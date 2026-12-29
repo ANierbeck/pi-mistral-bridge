@@ -66,11 +66,13 @@ function lockedUnderStrykerCore(name: string): string {
 }
 
 describe('nightly mutation testing', () => {
-  it('mutates exactly the three agreed modules with the vitest runner', () => {
+  it('mutates exactly the five agreed modules with the vitest runner', () => {
     const config = readStrykerConfig();
     expect(config.testRunner).toBe('vitest');
     expect([...config.mutate].sort()).toEqual([
       'src/acp-client.ts',
+      'src/diagnostic-text.ts',
+      'src/error-log.ts',
       'src/provider.ts',
       'src/transcript.ts',
     ]);

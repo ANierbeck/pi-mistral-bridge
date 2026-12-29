@@ -5867,6 +5867,52 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
     }
   });
 
+  it('dead response, then a corrective response without tool call or detector match: the terminal error event reason, no further prompt, and dispose leaves the delivered message untouched (ADR-0010 + ADR-0039)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        // The helper's 'recovered answer' text is deliberately non-recovering
+        // under ADR-0039: with Pi tools available, no tool call follows, so
+        // this corrective response must still end in the terminal error.
+        return healthyTurnScript(params, agent, fake);
+      },
+    });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      // the stream terminated with exactly one terminal event, an error whose
+      // reason is exactly 'error' — not merely stopReason/errorMessage
+      expect(first.events.at(-1)).toMatchObject({ type: 'error', reason: 'error' });
+      expect(first.events.filter((e) => e.type === 'done' || e.type === 'error')).toHaveLength(1);
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
+      expect(first.message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'recovered answer' },
+        { type: 'text', text: NO_TOOL_CALL_FAILURE_TEXT },
+      ]);
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0, 1, 2] });
+      // no further corrective prompt or turn continuation follows the error
+      await sleep(100);
+      expect(h.prompts()).toHaveLength(2);
+
+      // a delivered message is never mutated afterwards: dispose must not end
+      // (and rewrite) the already ended turn again
+      await h.provider.dispose();
+      expect(first.message.stopReason).toBe('error');
+      expect(first.message.errorMessage).toBe(NO_TOOL_CALL_FAILURE_TEXT);
+      expect(first.message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'recovered answer' },
+        { type: 'text', text: NO_TOOL_CALL_FAILURE_TEXT },
+      ]);
+      expect(deadTurnDetails(first.message)).toEqual({ v: 1, blocks: [0, 1, 2] });
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
   it('abort during the corrective response: aborted turn keeps the partial corrective content, session dirty, no third prompt (ADR-0010 + ADR-0003)', async () => {
     const h = makeProvider({
       promptScript: async (params, agent, fake) => {
@@ -6111,6 +6157,83 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       );
       expect(second.message.stopReason).toBe('stop');
       expect(h.sessionNews()).toBe(2);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('abort after a corrective response that neither recovered nor matched the detector: the exact abort message, no dead-turn failure, no further prompt, and dispose leaves the delivered message untouched (ADR-0010 + ADR-0039)', async () => {
+    const h = makeProvider({
+      promptScript: async (params, agent, fake) => {
+        if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        if (fake.promptCount >= 3) return { stopReason: 'end_turn' };
+        // the corrective response is plain text that matches no dead-turn
+        // detector and issues no tool call, and it only settles after the
+        // abort: the agent ignores session/cancel and answers end_turn
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'plain corrective answer' },
+        });
+        await new Promise<void>((resolve) => {
+          h.fake.behavior.onCancel = () => resolve();
+        });
+        return { stopReason: 'end_turn' };
+      },
+    });
+    try {
+      const controller = new AbortController();
+      const stream = h.provider.streamSimple(MODEL, contextOf([user('hi')]), {
+        sessionId: 'pi-1',
+        signal: controller.signal,
+      });
+      const events: AssistantMessageEvent[] = [];
+      const done = (async () => {
+        for await (const event of stream) events.push(event);
+        return stream.result();
+      })();
+      await waitFor(() => h.prompts().length === 2, 'corrective prompt sent');
+      await waitFor(
+        () => events.some((e) => e.type === 'text_delta' && e.delta === 'plain corrective answer'),
+        'corrective answer delivered'
+      );
+      controller.abort();
+      const message = await done;
+
+      // the abort contract wins over the failed corrective response: the exact
+      // abort message, not a dead-turn failure text (ADR-0039)
+      expect(message.stopReason).toBe('aborted');
+      expect(message.errorMessage).toBe('aborted before the prompt completed');
+      expect(events.at(-1)).toMatchObject({ type: 'error', reason: 'aborted' });
+      expect(events.some((e) => e.type === 'done')).toBe(false);
+      // the dead response's notice and the corrective text stay; the corrective
+      // block is not recorded as dead on the abort path
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'plain corrective answer' },
+      ]);
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0] });
+      // no further prompt follows the abort: exactly the dead response and its
+      // one corrective retry were sent, and no third corrective prompt inflates
+      // the sentChars of the delivered message
+      expect(details(message)?.sentChars).toBe(
+        h.prompts()[0].params.prompt[0].text.length + CORRECTIVE_PROMPT.length
+      );
+      await sleep(100);
+      expect(h.prompts()).toHaveLength(2);
+
+      // a delivered message is never mutated afterwards: dispose must not end
+      // (and rewrite) the already ended turn again
+      await h.provider.dispose();
+      expect(message.stopReason).toBe('aborted');
+      expect(message.errorMessage).toBe('aborted before the prompt completed');
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'plain corrective answer' },
+      ]);
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0] });
+      expect(details(message)?.sentChars).toBe(
+        h.prompts()[0].params.prompt[0].text.length + CORRECTIVE_PROMPT.length
+      );
     } finally {
       await h.provider.dispose();
     }
