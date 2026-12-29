@@ -6520,6 +6520,147 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
     }
   });
 
+  describe('in a request without tools (ADR-0042)', () => {
+    /** The corrective prompt of a turn without Pi tools, verbatim (ADR-0042). */
+    const NO_TOOLS_CORRECTIVE_PROMPT =
+      'Your last reply contained tool calls or tool results written as plain text. No tools are available for this request. Answer again in plain text, without any lines that look like tool calls or tool results.';
+
+    /** The ADR-0042 failure text of a corrective response without text. */
+    const NO_TEXT_FAILURE_TEXT =
+      'mistral-bridge: the corrective response had no text; this turn ends as an error.';
+
+    /** A summary that repeats record lines — what the detector matches. */
+    const RECORD_LINES_TEXT = 'Summary:\n[bridge record] The assistant requested pi__echo.\n> ok';
+
+    /** A prompt response that answers with record lines and ends. */
+    const recordLinesScript: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: RECORD_LINES_TEXT },
+      });
+      return { stopReason: 'end_turn' };
+    };
+
+    /** One call of a request whose Context has no Pi tools. */
+    function collectWithoutTools(h: ProviderHarness, signal?: AbortSignal) {
+      return collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('summarize')], []), {
+          sessionId: 'pi-1',
+          ...(signal && { signal }),
+        })
+      );
+    }
+
+    it('delivers a plain-text corrective response as a normal turn, after the prompt that asks for plain text', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) =>
+          fake.promptCount === 1
+            ? recordLinesScript(params, agent, fake)
+            : healthyTurnScript(params, agent, fake),
+      });
+      onTestFinished(() => h.provider.dispose());
+      const { types, message } = await collectWithoutTools(h);
+
+      expect(h.prompts()).toHaveLength(2);
+      expect(h.prompts()[1].params.prompt).toEqual([
+        { type: 'text', text: NO_TOOLS_CORRECTIVE_PROMPT },
+      ]);
+      expect(types.at(-1)).toBe('done');
+      expect(message.stopReason).toBe('stop');
+      expect(message.errorMessage).toBeUndefined();
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'recovered answer' },
+      ]);
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0] });
+      expect(details(message)?.sentChars).toBe(
+        h.prompts()[0].params.prompt[0].text.length + NO_TOOLS_CORRECTIVE_PROMPT.length
+      );
+      expect(h.sessionNews()).toBe(1);
+    });
+
+    it('ends with the ADR-0010 failure text when the corrective response still writes record lines', async () => {
+      const h = makeProvider({ promptScript: recordLinesScript });
+      onTestFinished(() => h.provider.dispose());
+      const { message } = await collectWithoutTools(h);
+
+      expect(h.prompts()).toHaveLength(2);
+      expect(h.prompts()[1].params.prompt[0].text).toBe(NO_TOOLS_CORRECTIVE_PROMPT);
+      expect(message.stopReason).toBe('error');
+      expect(message.errorMessage).toBe(DEAD_AGAIN_FAILURE_TEXT);
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_AGAIN_FAILURE_TEXT },
+      ]);
+    });
+
+    it('ends as an error when the corrective response has only blank text and thinking', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 1) return recordLinesScript(params, agent, fake);
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'corrective thinking' },
+          });
+          await sendUpdate(agent, params.sessionId, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: ' \n ' },
+          });
+          return { stopReason: 'end_turn' };
+        },
+      });
+      onTestFinished(() => h.provider.dispose());
+      const { message } = await collectWithoutTools(h);
+
+      expect(message.stopReason).toBe('error');
+      expect(message.errorMessage).toBe(NO_TEXT_FAILURE_TEXT);
+      expect(message.content.at(-1)).toEqual({ type: 'text', text: NO_TEXT_FAILURE_TEXT });
+      // the dead block, the failed corrective blocks and the failure text
+      expect(deadTurnDetails(message)).toEqual({ v: 1, blocks: [0, 1, 2, 3] });
+      expect(h.prompts()).toHaveLength(2);
+    });
+
+    it('a read_file call does not replace the text of the corrective response', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 1) return recordLinesScript(params, agent, fake);
+          await sendReadFileCall(agent, params.sessionId, 'builtin-1');
+          return { stopReason: 'end_turn' };
+        },
+      });
+      onTestFinished(() => h.provider.dispose());
+      const { message } = await collectWithoutTools(h);
+
+      expect(message.stopReason).toBe('error');
+      expect(message.errorMessage).toBe(NO_TEXT_FAILURE_TEXT);
+    });
+
+    it('lets an abort during the recovery win over the missing text', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) => {
+          if (fake.promptCount === 1) return recordLinesScript(params, agent, fake);
+          // ignores session/cancel: settles end_turn, without text, after the abort
+          await new Promise<void>((resolve) => {
+            h.fake.behavior.onCancel = () => resolve();
+          });
+          return { stopReason: 'end_turn' };
+        },
+      });
+      onTestFinished(() => h.provider.dispose());
+      const controller = new AbortController();
+      const done = collectWithoutTools(h, controller.signal);
+      await waitFor(() => h.fake.behavior.onCancel !== undefined, 'corrective response running');
+      controller.abort();
+      const { message } = await done;
+
+      expect(message.stopReason).toBe('aborted');
+      expect(message.errorMessage ?? '').not.toContain('mistral-bridge:');
+      expect(message.content).toEqual([{ type: 'text', text: DEAD_TEXT_NOTICE }]);
+      expect(h.prompts()).toHaveLength(2);
+    });
+  });
+
   it('healthy response: no corrective prompt, unchanged stop turn', async () => {
     const h = makeProvider({ promptScript: textTurnScript });
     try {
