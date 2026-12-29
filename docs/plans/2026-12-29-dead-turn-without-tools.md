@@ -2,8 +2,8 @@
 
 ## Status
 
-In progress (2026-12-29). The owner approved the approach on 2026-12-29 and
-asked for it before a release 0.6.1.
+In progress (2026-12-29). ADR-0042 accepted by the owner on 2026-12-29;
+implemented in `22f6ea9`. Review and PR open. Asked for before a release 0.6.1.
 
 ## Problem
 
@@ -18,7 +18,7 @@ text, and success when the corrective response has text and no detector match.
 
 ## Open decisions
 
-Acceptance of the ADR-0042 text.
+None.
 
 ## Verified against
 
