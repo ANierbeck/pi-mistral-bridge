@@ -979,13 +979,36 @@ describe('redaction of large input of the new shapes stays linear', () => {
       ['Bearer: repeated', repeated('Bearer: ')],
       ['Bearer " repeated', repeated('Bearer "')],
       ['backslashes behind Bearer', 'Bearer ' + repeated('\\')],
-    ])('handles %s in under 2 s', (_shape, text) => {
-      const started = performance.now();
+      ["password%3D' repeated", repeated("password%3D'")],
+      ['quotes behind password%3D', 'password%3D' + repeated("'")],
+      ['a letter and a quote behind password%3D', 'password%3D' + repeated("a'")],
+      ['access_key repeated', repeated('access_key')],
+      ['access_key_id repeated', repeated('access_key_id ')],
+      ['private_ repeated', repeated('private_')],
+      ['BEGIN repeated', repeated('-----BEGIN ')],
+      ['BEGIN and a label word repeated', repeated('-----BEGIN A ')],
+      ['one long key block label', '-----BEGIN ' + repeated('A ')],
+      ['key block heads repeated', repeated('-----BEGIN PRIVATE KEY-----')],
+      ['key blocks repeated', repeated('-----BEGIN PRIVATE KEY-----a-----END PRIVATE KEY-----')],
+      ['END lines of another label', repeated('-----BEGIN A PRIVATE KEY----------END ')],
+      ['assigned announcing words repeated', repeated('token: apikey ')],
+      ['assigned Bearer words repeated', repeated('token: Bearer: ')],
+      ['a chain of announcing words', 'token: ' + repeated('basic ')],
+      ['assigned keys repeated', repeated('token=Basic abcdefg1 ')],
+      ['one long word behind an assigned announcing word', 'token: apikey ' + repeated('a')],
+      ['names behind an assigned announcing word', 'token: apikey ' + repeated('token')],
+      ['spaces behind an assigned announcing word', 'token: apikey' + repeated(' ') + '!'],
+    ])(
+      'handles %s in under 2 s',
+      (_shape, text) => {
+        const started = performance.now();
 
-      redact(text);
+        redact(text);
 
-      expect(performance.now() - started).toBeLessThan(2000);
-    });
+        expect(performance.now() - started).toBeLessThan(2000);
+      },
+      10_000
+    );
   });
 
   it('handles a long property name in under 2 s', () => {
@@ -1018,5 +1041,250 @@ describe('redaction of the new shapes hides nothing less in the debug log', () =
 
   it('keeps an empty part in front of the @ of a URL', () => {
     expectClean('https://@host.example', 'https://@host.example');
+  });
+});
+
+describe("redaction of an encoded value that holds a '", () => {
+  it.each([
+    [`password%3Dab'synthetic9&next=1`, 'password%3D<redacted>&next=1'],
+    [`password%3D'synthetic9`, 'password%3D<redacted>'],
+    [`password%3Dab''synthetic9 end`, 'password%3D<redacted> end'],
+    [`password%3Da'b'synthetic9`, 'password%3D<redacted>'],
+    [`got 'a?token%3Dsynthetic9' back`, "got 'a?token%3D<redacted>' back"],
+  ])('redacts %s', (text, expected) => {
+    expectClean(text, expected);
+  });
+
+  it('keeps an announced key behind the value redacted', () => {
+    expectRedacted(`token%3Dab'apikey ${SYNTHETIC}`, SYNTHETIC);
+  });
+});
+
+describe('redaction of input that holds U+FFFF', () => {
+  it.each([
+    [`Bearer\uffff${SYNTHETIC}`, `Bearer\ufffd${SYNTHETIC}`],
+    [`apikey\uffff${SYNTHETIC}`, `apikey\ufffd${SYNTHETIC}`],
+    [`password="a b" Bearer\uffff${SYNTHETIC}`, `password=<redacted> Bearer\ufffd${SYNTHETIC}`],
+  ])('does not turn %j into a new shape, however often', (text, expected) => {
+    expectClean(text, expected);
+    expectClean(expected, expected);
+  });
+});
+
+describe('debug record redaction of pagination and progress tokens', () => {
+  it('keeps progressToken, nextToken and pageToken', () => {
+    const record = { progressToken: 'p-1', nextToken: 'n-2', pageToken: 'g-3' };
+
+    expect(redacted(record)).toEqual(record);
+    expect(redacted({ 'Bearer tok1': 'a', ...record })).toEqual({
+      'Bearer <redacted>': 'a',
+      ...record,
+    });
+  });
+
+  it('still redacts other names that end in Token', () => {
+    expect(redacted({ authToken: 'a', PageToken: 'b', my_nextToken: 'c' })).toEqual({
+      authToken: '<redacted>',
+      PageToken: '<redacted>',
+      my_nextToken: '<redacted>',
+    });
+  });
+});
+
+describe('redaction of access key and private key names', () => {
+  const names = [
+    'access_key',
+    'access-key',
+    'accessKey',
+    'private_key',
+    'privateKey',
+    'AWS_ACCESS_KEY_ID',
+  ];
+
+  it.each(names)('redacts an assignment to %s', (name) => {
+    expectClean(`${name}=${SYNTHETIC} end`, `${name}=<redacted> end`);
+    expectClean(`${name}: ${SYNTHETIC}`, `${name}: <redacted>`);
+    expectClean(`${name}%3D${SYNTHETIC}`, `${name}%3D<redacted>`);
+    expectRedacted(`{"${name}": "two ${SYNTHETIC}"}`, SYNTHETIC, 'two');
+  });
+
+  it.each(names)('redacts the string value of the property %s', (name) => {
+    expect(redacted({ [name]: 'x y' })).toEqual({ [name]: '<redacted>' });
+  });
+
+  it('keeps a name whose first letter could end a control sequence', () => {
+    expectRedacted(`\u001b]Private_key=${SYNTHETIC}`, SYNTHETIC);
+    expectRedacted(`\u001b]Access_key=${SYNTHETIC}`, SYNTHETIC);
+  });
+
+  it.each(['access key missing', 'private_keys are unsupported', 'access_key_path is unset'])(
+    'keeps %s',
+    (text) => {
+      expectClean(text, text);
+    }
+  );
+});
+
+describe('debug record redaction of name/value pairs with a credential name', () => {
+  const names = ['x-api-key', 'MISTRAL_API_KEY', 'GITHUB_TOKEN', 'CLIENT_SECRET', 'DB_PASSWORD'];
+
+  it.each(names)('redacts the value of %s', (name) => {
+    expect(
+      redacted({
+        env: [{ name, value: 'x y' }],
+        headers: [{ value: 'x y', name }],
+        other: { Key: name, Values: ['x y'] },
+      })
+    ).toEqual({
+      env: [{ name, value: '<redacted>' }],
+      headers: [{ value: '<redacted>', name }],
+      other: { Key: name, Values: '<redacted>' },
+    });
+  });
+
+  it('keeps the values of other pairs', () => {
+    const record = {
+      env: [
+        { name: 'PATH', value: '/usr/bin' },
+        { name: 'max_tokens', value: '4096' },
+        { name: 'progressToken', value: 'p-1' },
+        { name: 'password', value: { type: 'string' } },
+        { name: 'token', value: 500 },
+      ],
+    };
+
+    expect(redacted(record)).toEqual(record);
+  });
+});
+
+describe('redaction of a PEM private key block', () => {
+  const body = 'c3ludGhldGlj';
+  const block = (label: string, lineBreak: string): string =>
+    [`-----BEGIN ${label}-----`, body, `${body}==`, `-----END ${label}-----`].join(lineBreak);
+
+  it.each(
+    [
+      'PRIVATE KEY',
+      'RSA PRIVATE KEY',
+      'EC PRIVATE KEY',
+      'OPENSSH PRIVATE KEY',
+      'ENCRYPTED PRIVATE KEY',
+    ].flatMap((label) =>
+      [
+        ['line breaks', '\n'],
+        ['CRLF', '\r\n'],
+        ['escaped line breaks', '\\n'],
+        ['no line breaks', ''],
+      ].map(([kind, lineBreak = '']) => ({ label, kind, lineBreak }))
+    )
+  )('redacts a $label block with $kind', ({ label, lineBreak }) => {
+    expectClean(`got ${block(label, lineBreak)} back`, 'got <redacted> back');
+  });
+
+  it.each([
+    ['behind an unquoted assignment', `private_key=${block('PRIVATE KEY', '\n')}`],
+    ['behind a Bearer word', `Bearer ${block('PRIVATE KEY', '\n')}`],
+    ['in a JSON string', JSON.stringify({ private_key: block('PRIVATE KEY', '\n') })],
+    ['behind a header', `Authorization: ${block('PRIVATE KEY', '\n')}`],
+    ['without an END line', `-----BEGIN PRIVATE KEY-----\n${body}\n${body}`],
+    ['cut in the END line', `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIV`],
+    [
+      'with the END line of another label',
+      `-----BEGIN RSA PRIVATE KEY-----\n-----END PRIVATE KEY-----\n${body}`,
+    ],
+  ])('leaves no line of a block %s', (_shape, text) => {
+    expectRedacted(text, body);
+  });
+
+  it('keeps the text between two blocks', () => {
+    const one = block('PRIVATE KEY', '\n');
+
+    expectClean(`a ${one} b ${one} c`, 'a <redacted> b <redacted> c');
+  });
+
+  it('redacts a block whose BEGIN line a control sequence splits', () => {
+    const text = `-----BEGIN PRIVATE\u001b[0m KEY-----\n${body}\n-----END PRIVATE KEY-----`;
+
+    expectRedacted(text, body);
+  });
+
+  it('keeps an sk- key behind a control sequence hidden next to a block', () => {
+    const line = redactedLine({ text: `\u001b[${SK_KEY} ${block('PRIVATE KEY', '\n')}` });
+
+    expect(line).not.toContain(body);
+    expect(line).not.toContain('synthetic0000000000');
+  });
+
+  it('redacts such text once', () => {
+    for (const text of [block('PRIVATE KEY', '\n'), `-----BEGIN PRIVATE KEY-----\n${body}`]) {
+      for (const clean of allSinks(text).slice(0, 2)) {
+        expect(safeDiagnosticText(clean)).toBe(clean);
+      }
+    }
+  });
+
+  it.each(['CERTIFICATE', 'PUBLIC KEY', 'RSA PUBLIC KEY'])('keeps a %s block', (label) => {
+    const text = block(label, ' ');
+
+    expectClean(text, text);
+  });
+});
+
+describe('redaction of an announced key behind an assignment that takes the announcing word', () => {
+  it.each([
+    `privateKey: api_key ${SYNTHETIC}`,
+    `access_key=apikey ${SYNTHETIC}`,
+    `access_key%3Dapi-key\t${SYNTHETIC}`,
+    `private_key: Basic ${SYNTHETIC}`,
+    `token: apikey ${SYNTHETIC}`,
+    `private_key: basic api_key ${SYNTHETIC}`,
+    `private_key%3Dapikey ${SYNTHETIC}://`,
+    `private_key: apikey ${SYNTHETIC}%3D`,
+    `private_key: apikey abc${SYNTHETIC}api_key: `,
+    `private_key:secretbasic =${SYNTHETIC}`,
+    `private_key: Bearer: ${SYNTHETIC}`,
+    `access-key://bearer "${SYNTHETIC}"`,
+    `accesskey%3Dbearer: ${SYNTHETIC}`,
+  ])('leaves no credential of %j', (text) => {
+    expectRedacted(text, SYNTHETIC);
+  });
+
+  it('leaves a value glued to Bearer to the assignment in front of it', () => {
+    expectRedacted(`password%3Dbearer:secret;${SYNTHETIC}`, SYNTHETIC);
+  });
+
+  it('does not take a separator for the announced key', () => {
+    expectRedacted(`token=apikey\n=${SYNTHETIC}!words9`, SYNTHETIC, 'words9');
+  });
+
+  it('keeps a word that is no key', () => {
+    expectClean('private_key: apikey missing', 'private_key: <redacted> missing');
+  });
+
+  it.each([
+    `token: apikey MyApiToken: ${SYNTHETIC}`,
+    `token: apikey password= ${SYNTHETIC}`,
+    `token: apikey x1yBearer ${SYNTHETIC}`,
+    `token: Bearer: password: ${SYNTHETIC}`,
+  ])('keeps the head of what follows in %j', (text) => {
+    expectRedacted(text, SYNTHETIC);
+  });
+});
+
+describe('redaction around a PEM key block that hides no other credential', () => {
+  it('redacts the whole string of a header pair that the block is part of', () => {
+    const text = `key-----BEGIN PRIVATE KEY-----a name: Cookie ${SYNTHETIC}`;
+
+    expectClean(text, '<redacted>');
+  });
+
+  it.each([
+    ['a header name', `Authorization:`],
+    ['a cookie name', `Cookie:`],
+    ['a quoted assignment', `password="`],
+  ])('does not end a block that holds %s', (_shape, head) => {
+    const text = `-----BEGIN PRIVATE KEY-----a ${head}-----END PRIVATE KEY----- ${SYNTHETIC}`;
+
+    expectClean(text, '<redacted>');
   });
 });

@@ -5,15 +5,22 @@ const CREDENTIAL_NAME_RE = /(?:authorization|cookie)$/i;
 const API_KEY_NAME = String.raw`api[_-]?key`;
 /**
  * The names whose assigned value is a credential. `secret` also with `key` or
- * `access_key` behind it, as in `AWS_SECRET_ACCESS_KEY`; no other suffix, so
- * that `max_tokens` or `password_policy` are not names.
+ * `access_key` behind it, as in `AWS_SECRET_ACCESS_KEY`, and `access_key` also
+ * with `id` (`AWS_ACCESS_KEY_ID`); no other suffix, so that `max_tokens` or
+ * `password_policy` are not names.
  */
-const ASSIGNMENT_NAME = String.raw`(?:${API_KEY_NAME}|token|secret(?:(?:[_-]?access)?[_-]?key)?|password)`;
+const ASSIGNMENT_NAME = String.raw`(?:${API_KEY_NAME}|token|secret(?:(?:[_-]?access)?[_-]?key)?|access[_-]?key(?:[_-]?id)?|private[_-]?key|password)`;
 /**
  * A property of a debug record whose string value is a credential: an
  * assignment name, possibly behind a prefix (`client_secret`, `accessToken`).
  */
 const SECRET_PROPERTY_RE = new RegExp(`${ASSIGNMENT_NAME}$`, 'i');
+/** Properties that end in `token` but hold a progress or page marker. */
+const MARKER_TOKEN_NAMES: ReadonlySet<string> = new Set([
+  'progressToken',
+  'nextToken',
+  'pageToken',
+]);
 /** The properties that name a header in a name/value pair, and those that hold its value. */
 const PAIR_NAME_KEY_RE = /^(?:name|key|header)$/i;
 const PAIR_VALUE_KEY_RE = /^values?$/i;
@@ -89,6 +96,10 @@ const ASSIGNMENT_RE = new RegExp(
     String.raw`(?:(?:(?<=${QUOTED_NAME}\s*[=:])|(?<=${QUOTED_NAME})(?=\s*[=:]))\s*[^ \r\n]+)*`,
   'gi'
 );
+/** The first line of a PEM private key block; the group is the words in front of `PRIVATE KEY`. */
+const KEY_BLOCK_BEGIN_RE = /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----/g;
+/** A header or assignment name; key data holds none. */
+const KEY_BLOCK_NAME_RE = new RegExp(`authorization|cookie|${ASSIGNMENT_NAME}`, 'i');
 /** Provider-style secret keys (`sk-…`). */
 const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
 /**
@@ -96,10 +107,24 @@ const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
  * are the backslashes in front of the quote and the quote.
  */
 const QUOTED_VALUE_HEAD_RE = new RegExp(String.raw`${QUOTED_NAME}\s*[=:]\s*(\\*)(["'])`, 'gi');
-/** Stands for a space of a quoted value while {@link ASSIGNMENT_RE} runs; no text holds it. */
+/**
+ * Stands for a space of a quoted value while {@link ASSIGNMENT_RE} runs; no
+ * input holds it ({@link withoutJoinedSpace}).
+ */
 const JOINED_SPACE = '\uffff';
+/** The characters of a value behind a URL-encoded separator, up to a quote. */
+const ENCODED_VALUE = String.raw`[^&\s"'\\<]+`;
 /** An assignment whose separator is URL-encoded; the value ends in front of the next parameter. */
-const ENCODED_ASSIGNMENT_RE = new RegExp(String.raw`(${ASSIGNMENT_NAME}%3D)[^&\s"'\\<]+`, 'gi');
+const ENCODED_ASSIGNMENT_RE = new RegExp(`(${ASSIGNMENT_NAME}%3D)${ENCODED_VALUE}`, 'gi');
+/**
+ * What is left of an encoded value behind a `'` that more value characters
+ * follow, also when the value starts with it. A `'` at the end stays: it closes
+ * a quoted URL.
+ */
+const ENCODED_QUOTED_REST_RE = new RegExp(
+  `(${ASSIGNMENT_NAME}%3D)(?:${REDACTED})?(?:'+${ENCODED_VALUE})+`,
+  'gi'
+);
 /** The words that announce a credential behind whitespace only. */
 const KEY_ANNOUNCER = String.raw`(?:${API_KEY_NAME}|basic)`;
 /**
@@ -110,11 +135,37 @@ const ANNOUNCED_KEY_RE = new RegExp(
   String.raw`(${KEY_ANNOUNCER}\s+)(?!${BEARER_VALUE_CHAR}*${KEY_ANNOUNCER}\s)(${BEARER_VALUE})`,
   'gi'
 );
-/** `Bearer: x`, `Bearer "x"`, which {@link BEARER_RE} does not see. */
-const PUNCTUATED_BEARER_RE = new RegExp(
-  String.raw`(Bearer(?::[ \t]*(?:\\*["'])?|[ \t]+\\*["']))${BEARER_VALUE}`,
+/** A word that heads a value behind a separator: a header or assignment name, `Bearer`. */
+const HEAD_WORD = String.raw`(?:authorization|cookie|bearer|${ASSIGNMENT_NAME})`;
+/** `Bearer` up to a value that {@link BEARER_RE} does not see, as in `Bearer: x`, `Bearer "x"`. */
+const PUNCTUATED_BEARER = String.raw`Bearer(?::[ \t]*(?:\\*["'])?|[ \t]+\\*["'])`;
+/**
+ * {@link PUNCTUATED_BEARER} with a space or quote in front of the value; a
+ * glued value belongs to whatever takes the word.
+ */
+const SEPARATED_BEARER = String.raw`Bearer(?::(?:[ \t]+(?:\\*["'])?|\\*["'])|[ \t]+\\*["'])`;
+/**
+ * The word that announces a value and that value, if the value is a whole word
+ * and not the head of what follows it. A `=` behind an API key name is a
+ * separator, not a value. {@link redactAssignedValues} takes these in front of
+ * {@link ASSIGNMENT_RE}.
+ */
+const ASSIGNED_VALUE_RE = new RegExp(
+  String.raw`(${KEY_ANNOUNCER}\s+|${SEPARATED_BEARER})` +
+    String.raw`(?!(?<=${API_KEY_NAME}\s+)=|${BEARER_VALUE_CHAR}*(?:${KEY_ANNOUNCER}\s|bearer\s|${ASSIGNMENT_HEAD}))` +
+    String.raw`(${BEARER_VALUE})(?!${BEARER_VALUE_CHAR})` +
+    String.raw`(?!(?<=${HEAD_WORD})(?:\\*["'])?\s*(?:[=:]|%3D)(?=[\s=]*[^\s=]))`,
   'gi'
 );
+/** Text that ends in the value of an assignment, or in announcing words behind that value. */
+const ASSIGNED_WORD_RE = new RegExp(
+  String.raw`${QUOTED_NAME}\s*(?:[=:]|%3D)\s*\S*(?:(?<=${KEY_ANNOUNCER})\s+\S*${KEY_ANNOUNCER})*$`,
+  'i'
+);
+/** More than a name, a separator and an announcing word take. */
+const ASSIGNED_WORD_WINDOW = 100;
+/** {@link PUNCTUATED_BEARER} and its value. */
+const PUNCTUATED_BEARER_RE = new RegExp(`(${PUNCTUATED_BEARER})${BEARER_VALUE}`, 'gi');
 /** The part of a URL in front of the `@` of its authority; scheme and host stay. */
 const URL_CREDENTIALS_RE = /:\/\/[^\s/?#"]+@/g;
 
@@ -127,6 +178,8 @@ const CREDENTIAL_HEAD_WORDS = [
   'secret',
   'password',
   'api[_-]?key',
+  'access[_-]?key',
+  'private[_-]?key',
   'sk-',
   'name',
   'key',
@@ -281,6 +334,51 @@ function looksLikeKey(value: string): boolean {
   return value.length >= 8 && /[0-9+/=]|[a-z][A-Z]/.test(value);
 }
 
+/**
+ * The text with every PEM private key block replaced, up to its END line or to
+ * the end of the text if there is none. It runs in front of every other shape:
+ * they would take the words of a BEGIN line for a value. A block that holds a
+ * header or assignment name has no END line to trust, because what the name
+ * redacts may lie behind it.
+ */
+function redactKeyBlocks(text: string): string {
+  // a header pair hides the whole string; a replaced block could break it up
+  if (HEADER_PAIR_TEXT_RE.test(text)) return REDACTED;
+  let clean = '';
+  let copied = 0;
+  KEY_BLOCK_BEGIN_RE.lastIndex = 0;
+  for (let begin = KEY_BLOCK_BEGIN_RE.exec(text); begin; begin = KEY_BLOCK_BEGIN_RE.exec(text)) {
+    const endLine = `-----END ${begin[1] ?? ''}PRIVATE KEY-----`;
+    const bodyStart = KEY_BLOCK_BEGIN_RE.lastIndex;
+    const end = text.indexOf(endLine, bodyStart);
+    const ends = end >= 0 && !KEY_BLOCK_NAME_RE.test(text.slice(bodyStart, end));
+    clean += text.slice(copied, begin.index) + REDACTED;
+    copied = ends ? end + endLine.length : text.length;
+    KEY_BLOCK_BEGIN_RE.lastIndex = copied;
+  }
+  return clean + text.slice(copied);
+}
+
+/**
+ * A value announced by a word that is itself the value of an assignment, as in
+ * `private_key: apikey x` or `private_key: Bearer: x`: the assignment would
+ * take the word and leave `x`. An announced key still has to look like one.
+ */
+function redactAssignedValues(text: string): string {
+  return text.replace(
+    ASSIGNED_VALUE_RE,
+    (match, announcer: string, value: string, offset: number) => {
+      const isBearer = /^bearer/i.test(announcer);
+      const wordLength = isBearer ? 'bearer'.length : announcer.trimEnd().length;
+      const start = Math.max(0, offset - ASSIGNED_WORD_WINDOW);
+      const upToWord = text.slice(start, offset + wordLength);
+      return (isBearer || looksLikeKey(value)) && ASSIGNED_WORD_RE.test(upToWord)
+        ? `${announcer}${REDACTED}`
+        : match;
+    }
+  );
+}
+
 /** Headers, `Bearer` values, assignments, `sk-` keys and header pairs. */
 function redactEstablishedShapes(text: string): string {
   if (HEADER_PAIR_TEXT_RE.test(text)) return REDACTED;
@@ -291,13 +389,14 @@ function redactEstablishedShapes(text: string): string {
       value === undefined ? match : `Bearer ${REDACTED}`
     )
     .replace(BEARER_RE, `Bearer ${REDACTED}`);
-  return redactAssignments(withoutBearer).replace(SK_KEY_RE, REDACTED);
+  return redactAssignments(redactAssignedValues(withoutBearer)).replace(SK_KEY_RE, REDACTED);
 }
 
 /**
  * Encoded assignments, announced keys, punctuated `Bearer` values and URL
  * credentials. It runs on the result of {@link redactEstablishedShapes} and only
- * redacts more of it.
+ * redacts more of it. The quoted rest of an encoded value comes last, so that
+ * it cannot take the word that announces a key.
  */
 function redactFurtherShapes(text: string): string {
   return (
@@ -309,12 +408,18 @@ function redactFurtherShapes(text: string): string {
       // behind the announced keys, so that `Bearer: apikey x` keeps its `apikey`
       .replace(PUNCTUATED_BEARER_RE, `$1${REDACTED}`)
       .replace(URL_CREDENTIALS_RE, `://${REDACTED}@`)
+      .replace(ENCODED_QUOTED_REST_RE, `$1${REDACTED}`)
   );
 }
 
 /** The credential patterns shared by the screen, the error record and the debug log. */
 function redactCredentials(text: string): string {
-  return redactFurtherShapes(redactEstablishedShapes(text));
+  return redactFurtherShapes(redactEstablishedShapes(redactKeyBlocks(text)));
+}
+
+/** `text` without {@link JOINED_SPACE}, which would come out of the redaction as a space. */
+function withoutJoinedSpace(text: string): string {
+  return text.replaceAll(JOINED_SPACE, '\ufffd');
 }
 
 /**
@@ -329,7 +434,7 @@ export function safeDiagnosticText(
   text: string,
   control: ControlReplacement = shownAsQuestionMark
 ): string {
-  return redactCredentials(withoutTerminalControls(text, control));
+  return redactCredentials(withoutTerminalControls(withoutJoinedSpace(text), control));
 }
 
 function withoutSecrets(text: string, secrets: ReadonlySet<string>): string {
@@ -348,12 +453,13 @@ function withoutSecrets(text: string, secrets: ReadonlySet<string>): string {
  * cannot bring up a string in which the removal has cut the head of another
  * credential. Secrets are looked for before that removal, which can take the
  * start of a secret for part of an ANSI sequence, and after it, which joins a
- * secret that a sequence splits.
+ * secret that a sequence splits. Key blocks are looked for twice for the same
+ * reason; one that is whole does not decide about the removal.
  */
 function redactText(text: string, secrets: ReadonlySet<string>): string {
-  const hidden = withoutSecrets(text, secrets);
+  const hidden = redactKeyBlocks(withoutJoinedSpace(withoutSecrets(text, secrets)));
   const readable = withoutTerminalControls(hidden, droppedExceptWhitespace);
-  const clean = redactEstablishedShapes(withoutSecrets(readable, secrets));
+  const clean = redactEstablishedShapes(redactKeyBlocks(withoutSecrets(readable, secrets)));
   if (clean !== readable) return redactFurtherShapes(clean);
   const kept = redactEstablishedShapes(hidden);
   if (kept !== hidden) return redactFurtherShapes(kept);
@@ -361,29 +467,39 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   return further === readable ? redactFurtherShapes(hidden) : further;
 }
 
-/** Whether `holder` is a header pair naming a credential header, and `key` holds its value. */
-function isCredentialPairValue(holder: object, key: string): boolean {
-  return (
-    PAIR_VALUE_KEY_RE.test(key) &&
-    Object.entries(holder).some(
-      ([name, header]) =>
-        PAIR_NAME_KEY_RE.test(name) && typeof header === 'string' && CREDENTIAL_NAME_RE.test(header)
-    )
+/** Whether `name` is one whose string value is a credential. */
+function isSecretName(name: string): boolean {
+  return SECRET_PROPERTY_RE.test(name) && !MARKER_TOKEN_NAMES.has(name);
+}
+
+/**
+ * Whether `holder` is a name/value pair (a header, an environment variable)
+ * with a credential name, and `key` holds its value.
+ */
+function isCredentialPairValue(holder: object, key: string, value: unknown): boolean {
+  if (!PAIR_VALUE_KEY_RE.test(key)) return false;
+  const isText = typeof value === 'string' || Array.isArray(value);
+  return Object.entries(holder).some(
+    ([property, name]) =>
+      PAIR_NAME_KEY_RE.test(property) &&
+      typeof name === 'string' &&
+      (CREDENTIAL_NAME_RE.test(name) || (isText && isSecretName(name)))
   );
 }
 
 /** Whether the property's own name says that its value is a credential. */
 function isCredentialProperty(name: string, value: unknown): boolean {
   if (CREDENTIAL_NAME_RE.test(name)) return true;
-  return typeof value === 'string' && SECRET_PROPERTY_RE.test(name);
+  return typeof value === 'string' && isSecretName(name);
 }
 
 /**
  * `JSON.stringify` of a debug-log record with credentials redacted on a best
  * effort basis (AGENTS.md §15): registered `secrets`, the value of every
- * property or header pair named `…authorization` or `…cookie`, the string value
- * of every property whose name ends in an assignment name, and in any string
- * what {@link redactCredentials} finds. It works on the record, not on
+ * property or name/value pair named `…authorization` or `…cookie`, the string
+ * value of every property or pair whose name ends in an assignment name
+ * ({@link MARKER_TOKEN_NAMES} excepted), and in any string what
+ * {@link redactCredentials} finds. It works on the record, not on
  * the serialised line, where escaping hides these forms. It prefers redacting
  * too much; the record itself is not changed.
  */
@@ -391,7 +507,8 @@ export function stringifyRedactedRecord(record: object, secrets: ReadonlySet<str
   return JSON.stringify(record, function (this: object, key: string, value: unknown): unknown {
     // an omitted property stays omitted
     if (value === undefined) return value;
-    if (isCredentialProperty(key, value) || isCredentialPairValue(this, key)) return REDACTED;
+    if (isCredentialProperty(key, value) || isCredentialPairValue(this, key, value))
+      return REDACTED;
     if (typeof value === 'string') return redactText(value, secrets);
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
     // a replacer cannot rename a property: copy the object if a name holds a credential

@@ -48,6 +48,12 @@ Semantic Versioning.
   when `x` looks like a key, `Bearer: x` and `Bearer "x"`, and, in the debug
   logs, the string value of a property named like an assignment
   (`{ api_key: "x" }`).
+- It also covers `access_key`, `access_key_id` and `private_key` (and their
+  `-` and camel-case spellings), PEM private key blocks, a `'` inside an
+  encoded value, a value announced behind a word that an assignment takes
+  (`token: apikey x`), and, in the debug logs, name/value pairs with a
+  credential name (`x-api-key`, `GITHUB_TOKEN`). `progressToken`, `nextToken`
+  and `pageToken` are not treated as credentials.
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic
   (40,000 characters without a space took 1.5 s), and so was removing
   unterminated terminal title sequences.

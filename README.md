@@ -459,20 +459,26 @@ to anything under Vibe's own directory.
   of textual `…authorization` and `Cookie`/`Set-Cookie` headers; `Bearer <token>`,
   `Bearer: <token>` and `Bearer "<token>"`; assignments (with `=`, `:` or an
   encoded `%3D`) of `token`, `secret`, `secret_key`, `secret_access_key`,
-  `password` and `api_key`, also written with `-` or without a separator and
-  behind a prefix (`client_secret`, `accessToken`, `AWS_SECRET_ACCESS_KEY`); a
+  `password`, `api_key`, `access_key`, `access_key_id` and `private_key`, also
+  written with `-` or without a separator and behind a prefix (`client_secret`,
+  `accessToken`, `AWS_SECRET_ACCESS_KEY`); PEM private key blocks, up to their
+  END line or to the end of the text; a
   quoted value is redacted up to its closing quote, or to the end of the line if
   there is none; `apikey x`, `api_key x` and `Basic x` when `x` looks like a key
   (at least 8 characters with a digit, `+`, `/`, `=` or a lower-case letter
   directly followed by an upper-case one); the part of a URL in front of the
-  `@` (`scheme://<redacted>@host`); and `sk-` keys. A string containing a textual
+  `@` (`scheme://<redacted>@host`), unless it holds a space, `"` or a raw `/`,
+  `?` or `#` (a password with one of these is not recognised unless it is
+  URL-encoded); and `sk-` keys. A string containing a textual
   name/value pair for one of those headers is redacted as a whole. Debug logs
   also redact the bridge's own MCP bearer tokens, the value of a property or
-  name/value header pair named `…authorization` or `…cookie`, and the string
-  value of a property whose name ends in one of the assignment names above
-  (`{ api_key: "…" }`, `accessToken`). Other spellings of a credential (for
-  example `access_key=…`, `private_key=…`, `token x`, or `apikey` followed by a
-  tab or line break in an error record, which drops those), and any other secret
+  name/value pair named `…authorization` or `…cookie`, and the string value of a
+  property or name/value pair (headers, environment variables) whose name ends
+  in one of the assignment names above (`{ api_key: "…" }`, `accessToken`;
+  `progressToken`, `nextToken` and `pageToken` are kept). Other spellings of a
+  credential (for example `token x`, a name/value pair with such a name written
+  as text inside a string, or `apikey` followed by a tab or line break in an
+  error record, which drops those), and any other secret
   in a prompt, in tool input or output or in Vibe's stderr, are logged as they
   are, so check a log before sharing it. It can also redact more than the
   credential, for example the line after a header whose value is a single word
