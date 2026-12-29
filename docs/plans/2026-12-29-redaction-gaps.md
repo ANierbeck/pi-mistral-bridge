@@ -23,7 +23,8 @@ rules stay with the debug log.
 
 1. Shared patterns, case-insensitive: header values, `Bearer <token>`,
    `token`/`secret`/`password`/`api_key` assignments, `sk-` keys, textual
-   header pairs.
+   header pairs. An assignment is also found inside escaped JSON, with its
+   quotes behind any number of backslashes, as for headers.
 2. An ANSI sequence or control characters directly behind `Bearer`/`Basic` or
    directly before `sk-` separate words; elsewhere they are removed as before.
    The debug log changes a string only when something in it is redacted.

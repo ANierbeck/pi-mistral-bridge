@@ -339,6 +339,12 @@ function allSinks(text: string): string[] {
 
 const SK_KEY = 'sk-synthetic0000000000';
 
+/** A JSON assignment of the credential with `backslashes` in front of every quote. */
+function escapedAssignment(name: string, backslashes: number): string {
+  const quote = '\\'.repeat(backslashes) + '"';
+  return `{${quote}${name}${quote}:${quote}${CREDENTIAL}${quote}}`;
+}
+
 describe('redaction of credential shapes on screen, in an error record and in the debug log', () => {
   it.each([
     ['Basic on the next line', `Authorization: Basic\n${CREDENTIAL}`],
@@ -353,6 +359,13 @@ describe('redaction of credential shapes on screen, in an error record and in th
     ['a password= assignment', `PASSWORD=${CREDENTIAL}`],
     ['a secret: assignment', `client_secret: ${CREDENTIAL}`],
     ['an api_key= assignment', `MISTRAL_API_KEY=${CREDENTIAL}`],
+    ['a token in escaped JSON', `{\\"token\\":\\"${CREDENTIAL}\\"}`],
+    ['a password in escaped JSON', `{\\"password\\":\\"${CREDENTIAL}\\"}`],
+    ['a secret in escaped JSON', `{\\"secret\\":\\"${CREDENTIAL}\\"}`],
+    ['an api_key in escaped JSON', `{\\"api_key\\":\\"${CREDENTIAL}\\"}`],
+    ['a token in JSON escaped three times', escapedAssignment('token', 7)],
+    ['a password in JSON escaped three times', escapedAssignment('password', 7)],
+    ['an api_key in JSON escaped four times', escapedAssignment('api_key', 15)],
     ['lower-case bearer', `got bearer ${CREDENTIAL}`],
     ['BEL as the only separator behind Bearer', `got Bearer\u0007${CREDENTIAL}`],
     ['ANSI as the only separator behind Bearer', `got Bearer\u001b[31m${CREDENTIAL}`],
@@ -449,6 +462,8 @@ describe('redaction of large input stays linear', () => {
       ['one long word', repeated('a')],
       ['a- repeated', repeated('a-')],
       ['token repeated', repeated('token')],
+      ['backslashes behind token', 'token' + repeated('\\')],
+      ['token and a backslash repeated', repeated('token\\')],
       ['cookie repeated', repeated('cookie')],
       ['control characters', repeated('\u0007')],
       ['control characters behind Bearer', 'Bearer' + repeated('\u0007')],

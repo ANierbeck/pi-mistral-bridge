@@ -31,11 +31,12 @@ const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 /**
  * `token=…`, `api_key: …`, `password=…`; a prefix such as `MISTRAL_` or a quote
- * around the name does not hide it. The value ends at a space or a line end.
- * `Bearer` values are left to {@link BEARER_RE}.
+ * around the name, behind any number of backslashes, does not hide it. The
+ * value ends at a space or a line end. `Bearer` values are left to
+ * {@link BEARER_RE}.
  */
 const ASSIGNMENT_RE =
-  /(api[_-]?key|token|secret|password)(["']?\s*[=:]\s*)(?!\s|<redacted>|Bearer\s)[^ \r\n]+/gi;
+  /(api[_-]?key|token|secret|password)((?:\\*["'])?\s*[=:]\s*)(?!\s|<redacted>|Bearer\s)[^ \r\n]+/gi;
 /** Provider-style secret keys (`sk-…`). */
 const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
 
