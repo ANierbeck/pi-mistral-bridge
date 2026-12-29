@@ -56,11 +56,26 @@ the parallel redaction PR owns those files.
 
 ## Tasks
 
-- [ ] Add red-first provider tests and kill mutants 2172-2174 and
-  2231-2233/2235 with individual hand mutations.
-- [ ] Add a red-first transcript test and kill mutant 2419.
-- [ ] Add the two redaction modules to `stryker.config.json` and update
+- [x] Add red-first provider tests and kill mutants 2172-2174 and
+  2231-2233/2235 with individual hand mutations. (2026-12-29: 2172-2174,
+  2231 and 2233 killed by individual hand mutations, red evidence in the
+  commit body. 2232 and 2235 verified NOT observable through public
+  behavior — their hand mutations survive the whole provider suite: 2232,
+  because the terminal error push already completes the pi-ai event stream
+  and the following `stream.end()` is redundant for the single-consumer
+  contract; 2235, because every `endDeadTurnError` path leaves the session
+  dirty, so `decideFlow` rebuilds before any delta decision could consult
+  the recorded prefix.)
+- [ ] Add a red-first transcript test and kill mutant 2419. (2026-12-29: the
+  briefed non-indicator thinking test is added and red-proven against the
+  thinking-return expression, but the report JSON locates 2419 at old L246
+  cols 56-58 — the `[]` in the WAIT_INDICATOR exclusion, not the
+  thinking-return line the table above describes. A hand mutation of that
+  actual equivalent survives all transcript tests; killing it needs an
+  indicator-exclusion content assertion. Owner decision pending.)
+- [x] Add the two redaction modules to `stryker.config.json` and update
   `test/mutation-nightly-config.test.ts`.
-- [ ] Run typecheck, lint, format:check, vitest, coverage with unchanged
-  thresholds, and build.
+- [x] Run typecheck, lint, format:check, vitest, coverage with unchanged
+  thresholds, and build. (2026-12-29: all green — 20 files / 1238 tests,
+  coverage 95.22/89.5/93.53/96.9 with thresholds unchanged, build exit 0.)
 - [ ] Controller review, push, PR, CI and review-endpoint checks.
