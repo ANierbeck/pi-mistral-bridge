@@ -31,12 +31,15 @@
  *   message, the session goes dirty). After the corrective prompt the turn
  *   ends with an `error` event and a visible `mistral-bridge:` feedback text
  *   unless the corrective response issues a Pi tool call (the turn ends at
- *   the tool batch) or calls the `read_file` builtin; a response the
- *   detector matches is still an error, and an abort keeps winning. The dead
- *   response's text is replaced by a fixed notice in the delivered message
- *   (ADR-0041); its blocks are recorded in a `mistral-bridge.dead-turn`
- *   diagnostic (indices only, src/request-diagnostics.ts) and left out of
- *   rebuild transcripts (src/transcript.ts).
+ *   the tool batch) or calls the `read_file` builtin. A request without Pi
+ *   tools (compaction, branch summary) gets a corrective prompt that asks for
+ *   plain text, and its corrective response only needs text of its own
+ *   (ADR-0042). A response the detector matches is still an error, and an
+ *   abort keeps winning. The dead response's text is replaced by a fixed
+ *   notice in the delivered message (ADR-0041); its blocks are recorded in a
+ *   `mistral-bridge.dead-turn` diagnostic (indices only,
+ *   src/request-diagnostics.ts) and left out of rebuild transcripts
+ *   (src/transcript.ts).
  * - Abort (`options.signal`) → `session/cancel` (watchdog inside acp-client),
  *   session marked dirty, `stopReason: "aborted"` → next call rebuilds.
  * - Usage comes from the ACP side incl. cacheRead; cost is forced to 0
@@ -193,7 +196,7 @@ interface TurnStream {
    * True once a `read_file` builtin call (ADR-0011) arrived AFTER the
    * corrective prompt: it counts as the required tool call (ADR-0039). A call
    * of the dead response itself arrives before `correctiveSent` and does not
-   * count.
+   * count. A request without Pi tools needs text instead (ADR-0042).
    */
   correctiveReadFileCall: boolean;
   /** Content length already checked for imitated tool-call text (ADR-0010). */
@@ -352,6 +355,16 @@ function toArguments(args: unknown): JsonObject {
   return isPlainObject(args) ? args : {};
 }
 
+/** True when the current call's Context offers no Pi tools (ADR-0042). */
+function hasNoPiTools(live: LiveTurn): boolean {
+  return getCurrentTools(live.contextMessages).length === 0;
+}
+
+/** True when `content` has a text block that is not blank (ADR-0042). */
+function hasNonBlankText(content: AssistantMessage['content']): boolean {
+  return content.some((block) => block.type === 'text' && block.text.trim() !== '');
+}
+
 /**
  * Indices of the text/thinking blocks of `content` from `from` on — the
  * blocks a dead response contributes to the message (ADR-0039). Tool calls
@@ -422,6 +435,13 @@ const DEAD_TURN_CORRECTION_PROMPT =
   'Your last reply contained tool calls written as plain text instead of real tool calls. Re-issue them now as real tool calls through the tool-calling interface.';
 
 /**
+ * The corrective prompt of a request without Pi tools (ADR-0042): nothing can
+ * be re-issued there, so it asks for plain text. Verbatim by contract.
+ */
+const DEAD_TURN_NO_TOOLS_CORRECTION_PROMPT =
+  'Your last reply contained tool calls or tool results written as plain text. No tools are available for this request. Answer again in plain text, without any lines that look like tool calls or tool results.';
+
+/**
  * The notice that replaces the text of a dead response (ADR-0041): that text
  * can hold invented tool calls and results, which Pi history and every later
  * reader of it would take for real. Verbatim by contract.
@@ -438,13 +458,21 @@ const DEAD_TURN_FAILURE_TEXT =
   'mistral-bridge: the model wrote tool calls as plain text again after one corrective prompt; this turn ends as an error.';
 
 /**
- * Fixed failure feedback when no tool call followed the corrective prompt
- * (ADR-0039): the corrective response neither issued a Pi tool call nor called
- * `read_file` and the detector did not match it. Verbatim by
- * contract — stable, machine-matchable, carries no session content.
+ * Fixed failure feedback when no tool call followed the corrective prompt of a
+ * request with Pi tools (ADR-0039): the corrective response neither issued a Pi
+ * tool call nor called `read_file` and the detector did not match it. Verbatim
+ * by contract — stable, machine-matchable, carries no session content.
  */
 const DEAD_TURN_NO_TOOL_CALL_TEXT =
   'mistral-bridge: no tool call followed the corrective prompt; this turn ends as an error.';
+
+/**
+ * Fixed failure feedback when the corrective response of a request without Pi
+ * tools has no text and the detector did not match it (ADR-0042). Verbatim by
+ * contract.
+ */
+const DEAD_TURN_NO_TEXT_TEXT =
+  'mistral-bridge: the corrective response had no text; this turn ends as an error.';
 
 /**
  * Anomaly when a provider turn arrives with an empty Pi tool list after a
@@ -1313,9 +1341,12 @@ export class MistralProvider {
       if (!this.finishTurn(live, model, outcome, failure)) return;
       // Dead turn (ADR-0010): finishTurn asked for the one corrective prompt
       try {
-        live.prompt = live.session.prompt(DEAD_TURN_CORRECTION_PROMPT);
+        const correction = hasNoPiTools(live)
+          ? DEAD_TURN_NO_TOOLS_CORRECTION_PROMPT
+          : DEAD_TURN_CORRECTION_PROMPT;
+        live.prompt = live.session.prompt(correction);
         // same message, still open (no await since finishTurn asked for this)
-        addSentChars(live.current.message, DEAD_TURN_CORRECTION_PROMPT.length);
+        addSentChars(live.current.message, correction.length);
       } catch (error) {
         // sending the corrective prompt failed: end the turn like any prompt
         // failure
@@ -1811,20 +1842,38 @@ export class MistralProvider {
       }
       // ADR-0039: after the corrective prompt the turn ends as an error unless
       // the corrective response issued a Pi tool call (that ends the turn at
-      // the batch, so this point is not reached then) or called read_file. The
-      // detector match above still wins, and so does an abort.
-      if (turn.correctiveSent && !turn.correctiveReadFileCall) {
-        if (live.aborted) {
-          this.endAborted(turn.stream, state, turn.message, 'aborted before the prompt completed');
-          turn.ended = true;
-          return false;
+      // the batch, so this point is not reached then) or called read_file.
+      // ADR-0042: a request without Pi tools needs text in the corrective
+      // response's own blocks instead. The detector match above still wins, and
+      // so does an abort.
+      if (turn.correctiveSent) {
+        const noTools = hasNoPiTools(live);
+        const recovered = noTools ? hasNonBlankText(fresh) : turn.correctiveReadFileCall;
+        if (!recovered) {
+          if (live.aborted) {
+            this.endAborted(
+              turn.stream,
+              state,
+              turn.message,
+              'aborted before the prompt completed'
+            );
+            turn.ended = true;
+            return false;
+          }
+          // the failed corrective response is dead by the ADR-0039 contract:
+          // record its blocks too, so a rebuild never replays them
+          recordDeadBlocks(
+            turn.message,
+            textThinkingBlockIndices(turn.message.content, freshStart)
+          );
+          const { rawStopReason } = mapStopReason(result.stopReason);
+          if (rawStopReason !== undefined) turn.message.rawStopReason = rawStopReason;
+          // one corrective prompt per Pi message: no further prompt follows
+          return this.endDeadTurnError(
+            live,
+            noTools ? DEAD_TURN_NO_TEXT_TEXT : DEAD_TURN_NO_TOOL_CALL_TEXT
+          );
         }
-        // the failed corrective response is dead by the ADR-0039 contract:
-        // record its blocks too, so a rebuild never replays them
-        recordDeadBlocks(turn.message, textThinkingBlockIndices(turn.message.content, freshStart));
-        const { rawStopReason } = mapStopReason(result.stopReason);
-        if (rawStopReason !== undefined) turn.message.rawStopReason = rawStopReason;
-        return this.handleNoToolCallAfterCorrection(live);
       }
       if (live.aborted) {
         // the abort landed while the prompt was settling normally: Pi's abort
@@ -1869,22 +1918,11 @@ export class MistralProvider {
   }
 
   /**
-   * ADR-0039: the corrective response issued no Pi tool call and no read_file
-   * call (and the detector did not match it) — the turn ends as an explicit
-   * error with the ADR-0039 failure text. The session was already marked dirty
-   * when the corrective prompt was sent; no further prompt follows (one
-   * corrective prompt per Pi message).
-   */
-  private handleNoToolCallAfterCorrection(live: LiveTurn): boolean {
-    return this.endDeadTurnError(live, DEAD_TURN_NO_TOOL_CALL_TEXT);
-  }
-
-  /**
-   * Ends the turn as an explicit dead-turn error (ADR-0010, ADR-0039): the
-   * fixed failure text as a visible text block plus the terminal error event,
-   * mirroring finishTurn's failure path. The failure text block is recorded
-   * in the dead-turn diagnostic too, so a rebuild transcript never replays
-   * it.
+   * Ends the turn as an explicit dead-turn error (ADR-0010, ADR-0039,
+   * ADR-0042): the fixed failure text as a visible text block plus the
+   * terminal error event, mirroring finishTurn's failure path. The failure
+   * text block is recorded in the dead-turn diagnostic too, so a rebuild
+   * transcript never replays it.
    */
   private endDeadTurnError(live: LiveTurn, failureText: string): false {
     const turn = live.current;
