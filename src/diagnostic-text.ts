@@ -39,6 +39,11 @@ const ASSIGNMENT_NAME = String.raw`(?:api[_-]?key|token|secret|password)`;
 /** An assignment name, optionally closed by a quote behind any number of backslashes. */
 const QUOTED_NAME = String.raw`${ASSIGNMENT_NAME}(?:\\*["'])?`;
 const BEARER_VALUE = String.raw`[A-Za-z0-9._~+/=-]+`;
+/**
+ * A name that heads an assignment: something other than `=` and space follows
+ * the separator. Without it, the `=` closes a value that ends in a name.
+ */
+const ASSIGNMENT_HEAD = String.raw`${QUOTED_NAME}\s*[=:](?=[\s=]*[^\s=])`;
 /** A word that names the value behind it, as in `Bearer token x` or `Bearer Bearer x`. */
 const BEARER_LABEL = String.raw`(?:bearer|${ASSIGNMENT_NAME})(?!\s*[=:])\s+(?:\\*["'])?`;
 /**
@@ -48,7 +53,7 @@ const BEARER_LABEL = String.raw`(?:bearer|${ASSIGNMENT_NAME})(?!\s*[=:])\s+(?:\\
  */
 const LABELLED_BEARER_RE = new RegExp(
   String.raw`Bearer\s+(?:${BEARER_LABEL})+` +
-    String.raw`((?![A-Za-z0-9._~+/=-]*(?:${QUOTED_NAME}\s*[=:]|bearer\s))${BEARER_VALUE})?`,
+    String.raw`((?![A-Za-z0-9._~+/=-]*(?:${ASSIGNMENT_HEAD}|bearer\s))${BEARER_VALUE})?`,
   'gi'
 );
 /**
@@ -57,7 +62,7 @@ const LABELLED_BEARER_RE = new RegExp(
  * whole (`access_token`), so that a credential ending in `token` stays redacted.
  */
 const BEARER_RE = new RegExp(
-  String.raw`Bearer\s+(?!(?:[A-Za-z]+[_-])*${QUOTED_NAME}\s*[=:])${BEARER_VALUE}`,
+  String.raw`Bearer\s+(?!(?:[A-Za-z]+[_-])*${ASSIGNMENT_HEAD})${BEARER_VALUE}`,
   'gi'
 );
 /**
@@ -75,16 +80,43 @@ const ASSIGNMENT_RE = new RegExp(
 /** Provider-style secret keys (`sk-…`). */
 const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
 
+/** The words a credential pattern starts with. */
+const CREDENTIAL_HEAD_WORDS = [
+  'authorization',
+  'cookie',
+  'bearer',
+  'token',
+  'secret',
+  'password',
+  'api[_-]?key',
+  'sk-',
+  'name',
+  'key',
+  'header',
+];
+/** {@link CREDENTIAL_HEAD_WORDS} in any case; the `i` flag would widen the final characters. */
+const CREDENTIAL_HEAD = CREDENTIAL_HEAD_WORDS.join('|').replace(
+  /[a-z]/g,
+  (letter) => `[${letter}${letter.toUpperCase()}]`
+);
+/** The characters that end a control sequence for `stripVTControlCharacters`. */
+const CONTROL_FINAL = String.raw`[\dA-PR-TZcf-nq-uy=><~]`;
 /**
  * An ANSI escape sequence: a title sequence with its terminator or a control
  * sequence, with the final characters of `stripVTControlCharacters`. That
  * function is not used because it is quadratic on unterminated title sequences.
  * Unlike there, a title does not span another escape character: of a title
  * without a terminator, or with an escape inside, only the introducer is
- * removed, as a control sequence, and the rest stays.
+ * removed, as a control sequence, and the rest stays. Where that sequence would
+ * take the first letter of a credential head as its final character, the
+ * introducer ends in front of the letter: `headAhead` says where that is.
  */
-const ANSI_SEQUENCE = String.raw`(?:\u001b\][^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|[\u001b\u009b][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~])`;
-const ANSI_RE = new RegExp(ANSI_SEQUENCE, 'g');
+const ansiSequence = (headAhead: string): string =>
+  String.raw`(?:\u001b\][^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)|\u001b\][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?(?=${headAhead})|[\u001b\u009b][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?${CONTROL_FINAL})`;
+const HEAD_AHEAD = `(?=${CONTROL_FINAL})(?:${CREDENTIAL_HEAD})`;
+const ANSI_SEQUENCE = ansiSequence(HEAD_AHEAD);
+/** For a matched run on its own, where the head behind an introducer is cut off. */
+const ANSI_IN_RUN_RE = new RegExp(ansiSequence(`${HEAD_AHEAD}|$`), 'g');
 // C0 and C1 control characters, DEL included.
 const CONTROL_CHAR = String.raw`[\u0000-\u001f\u007f-\u009f]`;
 const CONTROL_CHAR_RE = new RegExp(CONTROL_CHAR, 'g');
@@ -111,7 +143,7 @@ function withoutTerminalControls(text: string, control: ControlReplacement): str
   let before = '';
   let copied = 0;
   return text.replace(CONTROL_RUN_RE, (run: string, offset: number) => {
-    const controls = run.replace(ANSI_RE, '');
+    const controls = run.replace(ANSI_IN_RUN_RE, '');
     const end = offset + run.length;
     before = (before + text.slice(copied, offset)).slice(-6);
     copied = end;

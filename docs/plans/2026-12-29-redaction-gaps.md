@@ -1,7 +1,7 @@
 # Redaction misses credentials Implementation Plan
 
-- **Status:** in progress (2026-12-29): design agreed by the owner, implemented;
-  mutation check, review and PR open. Blocks release 0.6.1.
+- **Status:** in progress (2026-12-29): design agreed by the owner, implemented,
+  mutation check and review done; PR open. Blocks release 0.6.1.
 - **Problem:** Best-effort redaction misses 11 reproducible credential shapes
   (screen text, error records, debug log), and the `token=` pattern is
   quadratic: 40,000 characters without a space take 1.5 s.
@@ -30,7 +30,11 @@ rules stay with the debug log.
    or `Basic`; elsewhere they are removed as before. ANSI sequences end in at
    least the characters `stripVTControlCharacters` accepts. The debug log
    changes a string only when something in it is redacted; a credential inside
-   a title or link sequence is redacted in the string as it is.
+   a title or link sequence is redacted in the string as it is. Of an
+   unterminated title sequence in front of a credential head (`authorization`,
+   `cookie`, `bearer`, `token`, `secret`, `password`, `api_key`, `sk-`, `name`,
+   `key`, `header`) only the introducer is removed, so the head keeps its first
+   letter.
 3. An authorization or cookie value also takes the next non-blank line when the
    line ends in `Bearer`, `Basic`, `Digest`, `Token`, `ApiKey`, an assignment
    name, `=` or `:`, so that a later head on a redacted line does not leave its
@@ -45,13 +49,38 @@ rules stay with the debug log.
 6. `Bearer` also takes the value behind label words (`Bearer Bearer x`,
    `Bearer token x`, `Bearer password "x"`): `bearer`, `token`, `secret`,
    `password`, `api_key`. A name followed by `=` or `:`, also a prefixed one
-   such as `access_token:`, is kept and left to the assignment rule. Not
-   covered: other words between `Bearer` and the value (`Bearer token is x`,
-   `Bearer access token x`), `Bearer: x`, `Bearer "x"`, and `Basic x` outside
-   an authorization or cookie header.
+   such as `access_token:`, is kept and left to the assignment rule when
+   something other than `=` and space follows the separator; otherwise the `=`
+   belongs to the value (`Bearer dev-secret==`).
 
 Over-redaction is accepted. A secret without a recognisable name or prefix
 stays unrecognised.
+
+## Known gaps
+
+Not covered, with `x` for the credential:
+
+- Other words between `Bearer` and the value (`Bearer token is x`,
+  `Bearer access token x`), `Bearer: x`, `Bearer "x"`, and `Basic x` outside an
+  authorization or cookie header.
+- A `token`, `secret`, `password` or `api_key` structured property in a debug
+  record (`{ api_key: "x" }`); only text assignments are redacted.
+- A Bearer value ending in a name and `=` with text behind it
+  (`Bearer dev-secret= next`, also a closing quote as in
+  `{"h":"Bearer dev-secret="}`): the name stays, what follows is redacted.
+- Another unterminated sequence directly before a head (`ESC [Bearer x`,
+  `ESC (token=x`) takes its first letter on screen and in error records; the
+  debug log redacts the string as it is.
+- An unterminated title sequence before the scheme word `Basic` or `Digest`
+  still takes its first letter: `Authorization: y ESC ]Basic` with `x` on the
+  next line leaves `x` on screen and in the debug log.
+- A control character or sequence behind a word ending in `Bearer`/`Basic`, or
+  before `sk-`, separates words and can split a value (`sk-Basic ESC [31m x`,
+  `Bearer BEL Basic` with `x` on the next line).
+- Since an introducer in front of a head now keeps the head, adversarial input
+  that combines several such introducers with the two rules above can leak
+  where the mangled head was redacted before (27 leaking input/sink pairs in
+  1,500,000 random inputs).
 
 ## Tasks
 
@@ -81,4 +110,6 @@ stays unrecognised.
 - [x] `npm run typecheck`, `npm run lint`, `npm run format:check`,
       `npm run test:coverage`, `npm run build`.
 - [x] Commit `fix:`.
-- [ ] Mutation check by someone else than the test author, review, PR.
+- [x] Mutation check by someone else than the test author: done (2026-12-29).
+- [x] Final review: done (2026-12-29), its Minor findings are closed.
+- [ ] PR.

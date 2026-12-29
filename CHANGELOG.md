@@ -34,7 +34,9 @@ Semantic Versioning.
   `Cookie` and `Set-Cookie` headers, header pairs with an unquoted name,
   lower-case `bearer`, a value behind words such as `Bearer token …`,
   `Bearer token: …` or `Bearer Bearer …`, and control characters or an ANSI
-  sequence as the only separator behind `Bearer`/`Basic` or before `sk-`. The debug logs now also
+  sequence as the only separator behind `Bearer`/`Basic` or before `sk-`, and a
+  credential head behind an unterminated terminal title sequence, which lost its
+  first letter. The debug logs now also
   redact `token`/`secret`/`password`/`api_key` assignments and `sk-` keys. More
   text than the credential can be redacted.
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic

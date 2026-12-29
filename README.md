@@ -461,9 +461,13 @@ to anything under Vibe's own directory.
   keys. A string containing a textual name/value pair for one of those headers is
   redacted as a whole. Debug logs also redact the bridge's own MCP bearer tokens
   and the value of a property or name/value header pair named `…authorization`
-  or `…cookie`. Other spellings of a credential, and any other secret in a
-  prompt, in tool input or output or in Vibe's stderr, are logged as they are, so
-  check a log before sharing it. It can also redact more than the credential, for
+  or `…cookie`. The `token`, `secret`, `password` and `api_key` rule covers
+  assignments written in text only: a structured property with one of those
+  names (for example `{ api_key: "…" }`) is logged as it is, unless another rule
+  recognises its value; only authorization and cookie property names are
+  replaced. Other spellings of a credential, and any other secret in a prompt,
+  in tool input or output or in Vibe's stderr, are logged as they are, so check
+  a log before sharing it. It can also redact more than the credential, for
   example the line after a header whose value is a single word. They hold
   full prompts and tool I/O, so the bridge creates
   its log files owner-only (mode `0600`) and a log directory it creates `0700`. A
