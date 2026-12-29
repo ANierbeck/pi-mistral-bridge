@@ -5445,6 +5445,10 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
   /** DEAD_TEXT as it appears inside JSON: its quotes are escaped there. */
   const DEAD_TEXT_IN_JSON = JSON.stringify(DEAD_TEXT).slice(1, -1);
 
+  /** The synthetic bracketed dead-turn text (ADR-0043): a [run_typescript] header line. */
+  const BRACKETED_DEAD_TEXT =
+    '[run_typescript]\nawait tools.mcp_pi_27.pi__bash({ command: "echo ok" });\n[/run_typescript]';
+
   /** The notice that replaces the text of a dead response, verbatim (ADR-0041). */
   const DEAD_TEXT_NOTICE =
     'mistral-bridge: removed text that wrote tool calls or results as plain text. Nothing in it was executed.';
@@ -5521,6 +5525,37 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
     await sendUpdate(agent, sessionId, {
       sessionUpdate: 'agent_message_chunk',
       content: { type: 'text', text: DEAD_TEXT },
+    });
+    await sendUpdate(agent, sessionId, {
+      sessionUpdate: 'usage_update',
+      used: 100,
+      size: 200_000,
+      cost: { amount: 0.001, currency: 'USD' },
+      _meta: {
+        promptTokens: 80,
+        completionTokens: 20,
+        cachedTokens: 5,
+        totalTokens: 105,
+        steps: 2,
+      },
+    });
+    return {
+      stopReason: 'end_turn',
+      [PROMPT_RESPONSE_USAGE]: {
+        totalTokens: 105,
+        inputTokens: 80,
+        outputTokens: 20,
+        cachedReadTokens: 5,
+      },
+    };
+  };
+
+  /** A prompt response with the bracketed [run_typescript] dead-turn text (ADR-0043). */
+  const bracketedDeadTurnScript: PromptScript = async (params, agent) => {
+    const sessionId = params.sessionId;
+    await sendUpdate(agent, sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: BRACKETED_DEAD_TEXT },
     });
     await sendUpdate(agent, sessionId, {
       sessionUpdate: 'usage_update',
@@ -5767,6 +5802,26 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       expect(h.prompts()).toHaveLength(2);
       expect(h.prompts()[1].params.prompt[0].text).toBe(CORRECTIVE_PROMPT);
       expect(h.sessionNews()).toBe(1);
+    } finally {
+      await h.provider.dispose();
+    }
+  });
+
+  it('bracketed [run_typescript] dead response twice: one corrective prompt, then an explicit error turn (ADR-0043)', async () => {
+    const h = makeProvider({ promptScript: bracketedDeadTurnScript });
+    try {
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      expect(first.message.stopReason).toBe('error');
+      expect(h.prompts()).toHaveLength(2);
+      expect(h.prompts()[1].params.prompt[0].text).toBe(CORRECTIVE_PROMPT);
+      expect(first.message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: DEAD_AGAIN_FAILURE_TEXT },
+      ]);
+      expect(deadTurnDetails(first.message)).toBeTruthy();
     } finally {
       await h.provider.dispose();
     }

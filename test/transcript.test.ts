@@ -575,6 +575,43 @@ describe('findImitatedToolCallText: run_typescript header (dead-turn detection, 
       ])
     ).toBe(false);
   });
+
+  it('flags an exact line-initial [run_typescript] header with code and a closing tag (ADR-0043)', () => {
+    const text =
+      '[run_typescript]\nawait tools.mcp_pi_27.pi__bash({ command: "echo ok" });\n[/run_typescript]';
+    expect(findImitatedToolCallText([{ type: 'text', text }])).toBe(true);
+  });
+
+  it('flags indented, blockquoted, trailing-whitespace and CRLF [run_typescript] headers (ADR-0043)', () => {
+    expect(findImitatedToolCallText([{ type: 'text', text: '   [run_typescript]' }])).toBe(true);
+    expect(findImitatedToolCallText([{ type: 'text', text: '> [run_typescript]' }])).toBe(true);
+    expect(findImitatedToolCallText([{ type: 'text', text: '> > [run_typescript]' }])).toBe(true);
+    expect(findImitatedToolCallText([{ type: 'text', text: '[run_typescript] \t' }])).toBe(true);
+    expect(findImitatedToolCallText([{ type: 'text', text: '[run_typescript]\r\ncode\r\n' }])).toBe(
+      true
+    );
+  });
+
+  it('does not flag mid-line or extended-line [run_typescript] mentions (ADR-0043)', () => {
+    expect(
+      findImitatedToolCallText([{ type: 'text', text: 'Use [run_typescript] for this.' }])
+    ).toBe(false);
+    expect(findImitatedToolCallText([{ type: 'text', text: '[run_typescript] is a tool.' }])).toBe(
+      false
+    );
+    expect(findImitatedToolCallText([{ type: 'text', text: 'see [run_typescript] above' }])).toBe(
+      false
+    );
+  });
+
+  it('never flags a bracketed [run_typescript] header alongside a real tool call (ADR-0043)', () => {
+    expect(
+      findImitatedToolCallText([
+        { type: 'text', text: '[run_typescript]' },
+        { type: 'toolCall', id: 'c', name: 'bash', arguments: {} },
+      ])
+    ).toBe(false);
+  });
 });
 
 describe('renderTranscript: dead-turn diagnostic (ADR-0039)', () => {

@@ -487,15 +487,15 @@ const IMITATED_TRANSCRIPT_MARKER_PATTERN =
   /^[ \t]*(?:>[ \t]*)*--- past tool (?:call|result) pi__[A-Za-z0-9_.-]+/m;
 
 /**
- * A line that is exactly `--- run_typescript ---` (leading whitespace and
- * markdown blockquote prefixes allowed, trailing whitespace or CR too, nothing
- * else on the line) — a header
- * shape models produced when imitating a tool call as text (ADR-0039). Plain
+ * A line that is exactly `--- run_typescript ---` or `[run_typescript]`
+ * (leading whitespace and markdown blockquote prefixes allowed, trailing
+ * whitespace or CR too, nothing else on the line) — header shapes models
+ * produced when imitating a tool call as text (ADR-0039, ADR-0043). Plain
  * `tools.mcp_…` code lines stay undetected: they occur in legitimate
  * explanations.
  */
 const IMITATED_RUN_TYPESCRIPT_HEADER_PATTERN =
-  /^[ \t]*(?:>[ \t]*)*--- run_typescript ---[ \t\r]*$/m;
+  /^[ \t]*(?:>[ \t]*)*(?:--- run_typescript ---|\[run_typescript\])[ \t\r]*$/m;
 
 /** A line-initial `[bridge record]` head (ADR-0040), optionally markdown-blockquoted. */
 const IMITATED_BRIDGE_RECORD_PATTERN = /^[ \t]*(?:>[ \t]*)*\[bridge record\]/m;
@@ -505,8 +505,8 @@ const IMITATED_BRIDGE_RECORD_PATTERN = /^[ \t]*(?:>[ \t]*)*\[bridge record\]/m;
  * `toolCall` block, but its text starts a line with tool-call-shaped text
  * (`[tool <name> {…}]`), with a `[bridge record]` head (ADR-0040) or one of
  * the former transcript markers (`--- past tool call/result pi__<name>`), both
- * optionally blockquoted, or with a `--- run_typescript ---` header line
- * (ADR-0039) — the model wrote a tool
+ * optionally blockquoted, or with a `--- run_typescript ---` or
+ * `[run_typescript]` header line (ADR-0039, ADR-0043) — the model wrote a tool
  * call (or a whole past-tool record) as literal text instead of calling it.
  * A response with at least one real toolCall block is never dead: such text
  * can then be quoted text.
