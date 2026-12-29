@@ -55,6 +55,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0039](0039-dead-turn-recovery-needs-a-tool-call.md) | After the corrective prompt a dead turn is only recovered by a tool call (amends ADR-0010, ADR-0012) | Accepted (2026-12-27) | Partially amended by [0041](0041-dead-response-text-is-replaced-by-a-notice.md) (the text of a matched response no longer stays visible) |
 | [0040](0040-past-tool-calls-are-bridge-records.md) | Past tool calls are replayed as bridge records (amends ADR-0010, ADR-0012) | Accepted (2026-12-27) | — |
 | [0041](0041-dead-response-text-is-replaced-by-a-notice.md) | A dead response's text is replaced by a notice (amends ADR-0010, ADR-0039) | Accepted (2026-12-28) | — |
+| [0042](0042-dead-turn-recovery-in-a-request-without-tools.md) | A request without tools recovers from a dead turn with plain text (amends ADR-0010, ADR-0039) | Proposed (2026-12-29) | — |
 
 ## Template
 
