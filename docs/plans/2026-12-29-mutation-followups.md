@@ -30,10 +30,11 @@ section 1).
 | Heartbeat keep-alive indicator exclusion in a rebuild | 2419: the `[]` in `return []` to `["Stryker was here"]` | `renderAssistant` in `src/transcript.ts:246`: `if (block.thinking === WAIT_INDICATOR_TEXT) return [];` |
 
 The IDs and replacements above come from the `5160b8c` report; PR #140
-shifted `provider.ts`. The worker must locate the equivalent current
-expressions and confirm each mutation against the current source before using
-it as red evidence. Mutants marked "documented equivalent" are explicitly not
-red-proven; their disposition and evidence are recorded under "Open decisions".
+shifted `provider.ts`. The equivalent current expressions were located and
+confirmed against the current source before being used as red evidence.
+Mutants marked "documented equivalent" (2232 and 2235) are explicitly not
+red-proven; their disposition and evidence are recorded under
+"Open decisions".
 
 The abort test must use a corrective response that reaches the
 `!recovered` branch without a detector match; an abort after a second dead
@@ -66,8 +67,10 @@ files.
 
 ## Verified against
 
-- main `c28fdec` (PR #140 merged), with current code anchors read in
-  `src/provider.ts`, `src/transcript.ts` and their tests.
+- Branch originally based on main `c28fdec` (PR #140 merged), with code
+  anchors read in `src/provider.ts`, `src/transcript.ts` and their tests;
+  the final tree is merge commit `2e6b84e` integrating origin/main `8312cde`
+  (PR #141, redaction shapes).
 - Nightly run 52495784251, report
   `/tmp/mut-report.4kQKy2/mutation-report-1/mutation/mutation.json`, based on
   `5160b8c`; mutant IDs and replacements were extracted from that JSON.
@@ -116,6 +119,7 @@ files.
 - [x] Add the two redaction modules to `stryker.config.json` and update
   `test/mutation-nightly-config.test.ts`.
 - [x] Run typecheck, lint, format:check, vitest, coverage with unchanged
-  thresholds, and build. (2026-12-29: all green — 20 files / 1238 tests,
-  coverage 95.22/89.5/93.53/96.9 with thresholds unchanged, build exit 0.)
+  thresholds, and build. (Final merged tree `2e6b84e`, measured on Node
+  26.15.1 and Node 22.24.0: all six gates exit 0 — 20 files / 1648 tests,
+  coverage 95.36/89.67/93.7/97.01 with thresholds unchanged.)
 - [ ] Controller review, push, PR, CI and review-endpoint checks.
