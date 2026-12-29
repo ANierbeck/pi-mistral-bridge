@@ -376,6 +376,20 @@ describe('redaction of credential shapes on screen, in an error record and in th
     ['a pair with an unquoted header name', `{ name: Authorization, value: Basic ${CREDENTIAL} }`],
     ['a quoted Cookie pair', `{"name":"Cookie","value":"session=${CREDENTIAL}"}`],
     ['an unquoted Set-Cookie pair', `key: Set-Cookie, value: session=${CREDENTIAL}`],
+    ['a value behind Bearer token:', `Invalid Bearer token: ${CREDENTIAL}`],
+    ['a value behind Bearer token', `Bearer token ${CREDENTIAL}`],
+    ['a value behind a spaced Bearer token =', `Bearer token = ${CREDENTIAL}`],
+    ['a quoted value behind Bearer token', `Bearer token "${CREDENTIAL}"`],
+    ['a quoted value behind Bearer token=', `Bearer token="${CREDENTIAL}"`],
+    ['a value behind a doubled Bearer', `Bearer Bearer ${CREDENTIAL}`],
+    ['a value behind a prefixed Bearer label', `Bearer access_token: ${CREDENTIAL}`],
+    ['a value behind two Bearer labels', `Bearer token password: ${CREDENTIAL}`],
+    ['a value behind a quoted name after Bearer token', `Bearer token "password": ${CREDENTIAL}`],
+    ['an assignment behind a doubled Bearer', `Bearer Bearer token:!${CREDENTIAL}`],
+    ['a Bearer value that ends in an assignment name', `Bearer ${CREDENTIAL}token: expired`],
+    ['a name glued to a word behind Bearer token', `Bearer token x.password: ${CREDENTIAL}`],
+    ['a glued Bearer behind Bearer token', `Bearer token x.Bearer ${CREDENTIAL}`],
+    ['a third Bearer before an assignment name', `Bearer Bearer Bearer ${CREDENTIAL}api_key="`],
   ])('leaves no credential of %s', (_shape, text) => {
     for (const clean of allSinks(text)) {
       expect(clean).not.toContain(CREDENTIAL);
@@ -604,6 +618,12 @@ describe('redaction of large input stays linear', () => {
       ['assignments ending in the next name', 'token=' + repeated('token=\n')],
       ['assignment names on spaced lines', 'token=' + repeated('token =\n')],
       ['title sequences holding a token', repeated('\u001b]0;token=a\u0007')],
+      ['Bearer repeated', repeated('Bearer ')],
+      ['Bearer token: repeated', repeated('Bearer token: ')],
+      ['labels behind Bearer', 'Bearer ' + repeated('token ')],
+      ['one long label word behind Bearer', 'Bearer ' + repeated('token')],
+      ['spaces behind a Bearer label', 'Bearer token' + repeated(' ') + '!'],
+      ['labels before a name glued to a word', repeated('Bearer ') + 'x.token: y'],
     ])('handles %s in under 2 s', (_shape, text) => {
       const started = performance.now();
 

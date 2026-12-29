@@ -42,6 +42,13 @@ rules stay with the debug log.
    around the header name. `Cookie` and `Set-Cookie` are treated like
    `Authorization`, also as property and pair names.
 5. Every pattern is linear on large input.
+6. `Bearer` also takes the value behind label words (`Bearer Bearer x`,
+   `Bearer token x`, `Bearer password "x"`): `bearer`, `token`, `secret`,
+   `password`, `api_key`. A name followed by `=` or `:`, also a prefixed one
+   such as `access_token:`, is kept and left to the assignment rule. Not
+   covered: other words between `Bearer` and the value (`Bearer token is x`,
+   `Bearer access token x`), `Bearer: x`, `Bearer "x"`, and `Basic x` outside
+   an authorization or cookie header.
 
 Over-redaction is accepted. A secret without a recognisable name or prefix
 stays unrecognised.

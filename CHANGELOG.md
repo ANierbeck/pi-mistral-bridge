@@ -32,8 +32,9 @@ Semantic Versioning.
   `token=` on the next line, a tab inside a `token=` value,
   `token`/`secret`/`password`/`api_key` assignments inside escaped JSON,
   `Cookie` and `Set-Cookie` headers, header pairs with an unquoted name,
-  lower-case `bearer`, and control characters or an ANSI sequence as the only
-  separator behind `Bearer`/`Basic` or before `sk-`. The debug logs now also
+  lower-case `bearer`, a value behind words such as `Bearer token …`,
+  `Bearer token: …` or `Bearer Bearer …`, and control characters or an ANSI
+  sequence as the only separator behind `Bearer`/`Basic` or before `sk-`. The debug logs now also
   redact `token`/`secret`/`password`/`api_key` assignments and `sk-` keys. More
   text than the credential can be redacted.
 - Redaction is linear on large input. Before, the `token=` pattern was quadratic

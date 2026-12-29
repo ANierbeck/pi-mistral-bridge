@@ -34,11 +34,32 @@ const VALUE_CONTINUES_RE = /(?:bearer|basic|digest|token|api[_-]?key|secret|pass
 const REDACTED_VALUE_RE = /^(?:\\*["'])?<redacted>(?:\\*["'])?,?$/;
 /** An authorization value that is one `Bearer` token and nothing else. */
 const BEARER_ONLY_VALUE_RE = /^Bearer\s+(?:[A-Za-z0-9._~+/=-]+|<redacted>)\s*$/i;
-const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 /** The names whose assigned value is a credential. */
 const ASSIGNMENT_NAME = String.raw`(?:api[_-]?key|token|secret|password)`;
 /** An assignment name, optionally closed by a quote behind any number of backslashes. */
 const QUOTED_NAME = String.raw`${ASSIGNMENT_NAME}(?:\\*["'])?`;
+const BEARER_VALUE = String.raw`[A-Za-z0-9._~+/=-]+`;
+/** A word that names the value behind it, as in `Bearer token x` or `Bearer Bearer x`. */
+const BEARER_LABEL = String.raw`(?:bearer|${ASSIGNMENT_NAME})(?!\s*[=:])\s+(?:\\*["'])?`;
+/**
+ * The value behind label words. A word that holds an assignment head or ends in
+ * `Bearer` is not one: the rules below need it. The value is optional so that a
+ * chain of labels is scanned once.
+ */
+const LABELLED_BEARER_RE = new RegExp(
+  String.raw`Bearer\s+(?:${BEARER_LABEL})+` +
+    String.raw`((?![A-Za-z0-9._~+/=-]*(?:${QUOTED_NAME}\s*[=:]|bearer\s))${BEARER_VALUE})?`,
+  'gi'
+);
+/**
+ * `Bearer x`. A name that heads an assignment (`Bearer token: x`) is left to
+ * {@link ASSIGNMENT_RE}, which takes its value. The word has to be a name as a
+ * whole (`access_token`), so that a credential ending in `token` stays redacted.
+ */
+const BEARER_RE = new RegExp(
+  String.raw`Bearer\s+(?!(?:[A-Za-z]+[_-])*${QUOTED_NAME}\s*[=:])${BEARER_VALUE}`,
+  'gi'
+);
 /**
  * `token=…`, `api_key: …`, `password=…`; a prefix such as `MISTRAL_` or a quote
  * around the name, behind any number of backslashes, does not hide it. The
@@ -148,6 +169,9 @@ function redactCredentials(text: string): string {
     // headers first, so that no pattern below can consume a header name and
     // leave the credential behind it
     redactHeaderValues(text)
+      .replace(LABELLED_BEARER_RE, (match, value: string | undefined) =>
+        value === undefined ? match : `Bearer ${REDACTED}`
+      )
       .replace(BEARER_RE, `Bearer ${REDACTED}`)
       .replace(ASSIGNMENT_RE, `$1$2${REDACTED}`)
       .replace(SK_KEY_RE, REDACTED)
