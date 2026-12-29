@@ -156,11 +156,13 @@ const SEPARATED_BEARER = String.raw`Bearer(?::(?:[ \t]+(?:\\*["'])?|\\*["'])|[ \
  * The word that announces a value and that value, if the value is a whole word
  * and not the head of what follows it. A `=` behind an API key name is a
  * separator, not a value. {@link redactAssignedValues} takes these in front of
- * {@link ASSIGNMENT_RE}.
+ * {@link ASSIGNMENT_RE}. The `=` is tested in front of its lookbehind: the
+ * other way round the lookbehind reads the white space back at every position
+ * the announcer gives up, which is quadratic on Node 22.
  */
 const ASSIGNED_VALUE_RE = new RegExp(
   String.raw`(${KEY_ANNOUNCER}\s+|${SEPARATED_BEARER})` +
-    String.raw`(?!(?<=${API_KEY_NAME}\s+)=|${BEARER_VALUE_CHAR}*(?:${KEY_ANNOUNCER}\s|bearer\s|${ASSIGNMENT_HEAD}))` +
+    String.raw`(?!=(?<=${API_KEY_NAME}\s+=)|${BEARER_VALUE_CHAR}*(?:${KEY_ANNOUNCER}\s|bearer\s|${ASSIGNMENT_HEAD}))` +
     String.raw`(${BEARER_VALUE})(?!${BEARER_VALUE_CHAR})` +
     String.raw`(?!(?<=${HEAD_WORD})(?:\\*["'])?\s*(?:[=:]|%3D)(?=[\s=]*[^\s=]))`,
   'gi'

@@ -729,6 +729,33 @@ describe('redaction of large input stays linear', () => {
   });
 });
 
+/**
+ * A lookbehind over white space that runs before anything cheaper is quadratic
+ * on Node 22 (Node 26 hides it). The size lets such a pattern fail in seconds.
+ */
+describe('redaction of white space behind an announcing word stays linear', () => {
+  const size = 100_000;
+
+  it.each([
+    ['spaces behind apikey', 'apikey' + ' '.repeat(size) + '!'],
+    ['spaces behind Basic', 'Basic' + ' '.repeat(size) + '!'],
+    ['spaces behind Bearer:', 'Bearer:' + ' '.repeat(size) + '!'],
+    ['tabs behind Bearer:', 'Bearer:' + '\t'.repeat(size) + '!'],
+  ])(
+    'handles %s in under 1 s per sink',
+    (_shape, text) => {
+      for (const redact of [safeDiagnosticText, sanitiseMessage, (t: string) => redacted({ t })]) {
+        const started = performance.now();
+
+        redact(text);
+
+        expect(performance.now() - started).toBeLessThan(1000);
+      }
+    },
+    60_000
+  );
+});
+
 // docs/plans/2026-12-29-redaction-shapes.md, one block per row of its table.
 
 const SYNTHETIC = 'synthetic0token0123';

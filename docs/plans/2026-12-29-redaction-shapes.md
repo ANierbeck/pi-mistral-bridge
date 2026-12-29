@@ -226,3 +226,18 @@ Every leak was attributed by switching off one change at a time:
 Not idempotent: debug log only, with terminal controls, 4 and 3; all are not
 idempotent in `a4ab9a2` either.
 
+
+## Quadratic look-behind on Node 22
+
+CI (Node 22) cancelled the coverage run after 9 minutes; Node 26 passed the
+same tests in seconds. The cause was the `apikey =` exception in
+`ASSIGNED_VALUE_RE`, added in `a4ab9a2`: `(?<=api[_-]?key\s+)=` ran the
+look-behind before the `=` test, at every position the announcer's white space
+backtracks through, and each run read that white space back. On Node 22.24.0,
+80,000 spaces took 1.7 s behind `apikey` and 3.6 s behind `Basic` or
+`Bearer:` per redaction; on Node 26.15.1 under 2 ms, so only Node 22 shows it.
+Coverage instrumentation makes no difference.
+
+The `=` is now tested first: `=(?<=api[_-]?key\s+=)`. Old and new output were
+identical on 1,000,000 random strings on Node 26 and 300,000 on Node 22. A
+load test must run on the oldest supported Node to count.
