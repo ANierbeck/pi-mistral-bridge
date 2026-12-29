@@ -181,7 +181,7 @@ const URL_CREDENTIALS_RE = /:\/\/[^\s/?#"]+@/g;
  * An environment variable that holds a credential, by its upper-case name, or
  * the header `x-api-key`. Narrow on purpose: `token` or `TOKEN_URL` is none.
  */
-const PAIR_CREDENTIAL_NAME = String.raw`(?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|${anyCase('x-api-key')})`;
+const PAIR_CREDENTIAL_NAME = String.raw`(?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD)|${anyCase('x-api-key')})`;
 /** White space, also as written in an escaped string. */
 const PAIR_SPACE = String.raw`(?:\s|\\+[nrt])*`;
 /**

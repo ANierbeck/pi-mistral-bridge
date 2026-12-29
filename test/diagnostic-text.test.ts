@@ -1333,6 +1333,8 @@ describe('redaction of a name/value pair written as text', () => {
     'AWS_SECRET_ACCESS_KEY',
     'AWS_ACCESS_KEY',
     'SSH_PRIVATE_KEY',
+    'STRIPE_SECRET_KEY',
+    'DJANGO_SECRET_KEY',
     'DB_PASSWORD',
     'PGPASSWORD',
     'TOKEN',

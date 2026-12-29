@@ -36,10 +36,11 @@ debug record) in `src/diagnostic-text.ts`. `x` stands for the credential.
 
 Row 15 is narrow on purpose. The name (property `name`, `key` or `header`) is an
 upper-case environment variable name ending in `API_KEY`, `TOKEN`, `SECRET`,
-`ACCESS_KEY` (so `SECRET_ACCESS_KEY` too), `PRIVATE_KEY` or `PASSWORD`, or the
-header `x-api-key` in any case, and the `value` field follows directly. A quoted
-value is redacted up to its closing quote, an unquoted one to the end of its
-line. `"name":"token"`, JSON schemas, `TOKEN_URL` and `MAX_TOKENS` stay.
+`SECRET_KEY`, `ACCESS_KEY` (so `SECRET_ACCESS_KEY` too), `PRIVATE_KEY` or
+`PASSWORD`, or the header `x-api-key` in any case, and the `value` field follows
+directly. A quoted value is redacted up to its closing quote, an unquoted one to
+the end of its line. `"name":"token"`, JSON schemas, `TOKEN_URL` and
+`MAX_TOKENS` stay.
 authorization and cookie pairs still redact the whole string.
 
 Row 8 keeps closing punctuation: a `'` followed only by `)]}>,;.:!?` up to a
@@ -126,6 +127,8 @@ Follow-up:
   another field between them, `values`, a name in lower or mixed case, `APIKEY`,
   an unquoted value on the line below `value:`, and the lines of a YAML block
   scalar (`value: |`; only the `|` is redacted).
+- Diff or line-numbered output such as `+- name: DB_PASSWORD\n+  value: synthetic0`
+  is not matched, because the marker stands between name and `value`.
 - An unquoted value of row 15 takes the rest of its line, so a flow mapping
   (`{ name: DB_PASSWORD, value: x, a: 1 }`) loses what follows `x`; in an error
   record, which drops line breaks, the rest of the message goes.

@@ -467,8 +467,8 @@ to anything under Vibe's own directory.
   `accessToken`, `AWS_SECRET_ACCESS_KEY`); PEM and PGP private key blocks, up to
   their END line or to the end of the text; the `value` of a name/value pair
   written as text (JSON or YAML), when the name is an upper-case variable name
-  ending in `API_KEY`, `TOKEN`, `SECRET`, `ACCESS_KEY`, `PRIVATE_KEY` or
-  `PASSWORD`, or is `x-api-key`, and `value` follows directly; a
+  ending in `API_KEY`, `TOKEN`, `SECRET`, `SECRET_KEY`, `ACCESS_KEY`,
+  `PRIVATE_KEY` or `PASSWORD`, or is `x-api-key`, and `value` follows directly; a
   quoted value is redacted up to its closing quote, or to the end of the line if
   there is none; `apikey x`, `api_key x` and `Basic x` when `x` looks like a key
   (at least 8 characters with a digit, `+`, `/`, `=` or a lower-case letter
