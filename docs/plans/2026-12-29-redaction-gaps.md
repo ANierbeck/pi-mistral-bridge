@@ -77,10 +77,12 @@ Not covered, with `x` for the credential:
 - A control character or sequence behind a word ending in `Bearer`/`Basic`, or
   before `sk-`, separates words and can split a value (`sk-Basic ESC [31m x`,
   `Bearer BEL Basic` with `x` on the next line).
-- Since an introducer in front of a head now keeps the head, adversarial input
-  that combines several such introducers with the two rules above can leak
-  where the mangled head was redacted before (27 leaking input/sink pairs in
-  1,500,000 random inputs).
+- Accepted (2026-12-29): compared with `0f09781`, 27 input/sink pairs in
+  1,500,000 fuzz inputs leak where they did not before. Cause: adversarial
+  combinations of unterminated introducers with the separator rule above, which
+  a head that keeps its first letter now reaches. Example:
+  `token==ESC ]0;sk-,x` was redacted as a whole and now keeps `sk-,x`. A single
+  introducer in front of a head is fixed.
 
 ## Tasks
 
