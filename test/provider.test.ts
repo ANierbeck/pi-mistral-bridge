@@ -6579,6 +6579,37 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
       expect(h.sessionNews()).toBe(1);
     });
 
+    it('recovers with plain text when an earlier turn of the session offered Pi tools', async () => {
+      const h = makeProvider({
+        promptScript: async (params, agent, fake) =>
+          fake.promptCount === 2
+            ? recordLinesScript(params, agent, fake)
+            : healthyTurnScript(params, agent, fake),
+      });
+      onTestFinished(() => h.provider.dispose());
+      const first = await collectStream(
+        h.provider.streamSimple(MODEL, contextOf([user('hi')]), { sessionId: 'pi-1' })
+      );
+      const { message } = await collectStream(
+        h.provider.streamSimple(
+          MODEL,
+          contextOf([user('hi'), first.message, user('summarize')], []),
+          { sessionId: 'pi-1' }
+        )
+      );
+
+      expect(h.prompts()).toHaveLength(3);
+      expect(h.prompts()[2].params.prompt).toEqual([
+        { type: 'text', text: NO_TOOLS_CORRECTIVE_PROMPT },
+      ]);
+      expect(message.stopReason).toBe('stop');
+      expect(message.errorMessage).toBeUndefined();
+      expect(message.content).toEqual([
+        { type: 'text', text: DEAD_TEXT_NOTICE },
+        { type: 'text', text: 'recovered answer' },
+      ]);
+    });
+
     it('ends with the ADR-0010 failure text when the corrective response still writes record lines', async () => {
       const h = makeProvider({ promptScript: recordLinesScript });
       onTestFinished(() => h.provider.dispose());

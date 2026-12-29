@@ -26,7 +26,9 @@ None.
 
 ## Tasks
 
-- [ ] Red tests in `test/provider.test.ts` (dead-turn describe block).
-- [ ] Implementation in `src/provider.ts`, module comment.
-- [ ] README, CHANGELOG, ADR index.
-- [ ] Gates, review, PR.
+- [x] Red tests in `test/provider.test.ts` (dead-turn describe block).
+- [x] Implementation in `src/provider.ts`, module comment.
+- [x] ADR index.
+- [ ] README, CHANGELOG.
+- [x] Gates.
+- [ ] Review, PR.
