@@ -5871,6 +5871,9 @@ describe('MistralProvider.streamSimple: dead-turn corrective retry (ADR-0010, AD
     const h = makeProvider({
       promptScript: async (params, agent, fake) => {
         if (fake.promptCount === 1) return deadTurnScript(params, agent, fake);
+        // The helper's 'recovered answer' text is deliberately non-recovering
+        // under ADR-0039: with Pi tools available, no tool call follows, so
+        // this corrective response must still end in the terminal error.
         return healthyTurnScript(params, agent, fake);
       },
     });
