@@ -536,7 +536,7 @@ describe('redaction behind terminal control sequences', () => {
     }
   });
 
-  it('leaves an introducer alone in front of a letter that no sequence would take', () => {
+  it('removes only the control sequence of an unterminated link and keeps the text behind it', () => {
     expect(safeDiagnosticText('a \u001b]8;;password')).toBe('a ;;password');
   });
 

@@ -114,4 +114,5 @@ Not covered, with `x` for the credential:
 - [x] Commit `fix:`.
 - [x] Mutation check by someone else than the test author: done (2026-12-29).
 - [x] Final review: done (2026-12-29), its Minor findings are closed.
-- [ ] PR.
+- [x] Delta review of `0f09781..c51a1bc`: nothing Critical or Important (2026-12-29).
+- [x] PR.
