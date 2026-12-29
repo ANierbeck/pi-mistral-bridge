@@ -2,8 +2,11 @@
 
 ## Status
 
-In progress (2026-12-29). The owner approved this plan and ADR-0043 on
-2026-12-29. The documentation commit precedes the red-first implementation.
+Done (2026-12-29). The owner approved this plan and ADR-0043 on 2026-12-29.
+Tasks 1-5 are complete: documentation in `c2608e0`, red-first tests and fix in
+`bc1c17f` (red evidence in its body), gates green on Node 26.15.1 and Node
+22.24.0 with 20 files / 1653 tests and unchanged coverage. Task 6 (review and
+pull request) is tracked on the pull request. Not released.
 
 ## Problem
 
@@ -18,7 +21,7 @@ no dead-text replacement and no dead-turn diagnostic ran. Evidence and limits:
 Extend the existing run-typescript header pattern with one exact alternative,
 `[run_typescript]`, using the same line boundaries as the dash form. Keep the
 corrective flow unchanged and prove it with detector and provider regression
-tests. Record the detector semantics in Proposed ADR-0043.
+tests. Record the detector semantics in ADR-0043.
 
 ## Open decisions
 

@@ -26,6 +26,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- A response that wrote a tool call as text under a line that is exactly
+  `[run_typescript]` is now detected as a dead turn and gets the corrective
+  prompt, like the `--- run_typescript ---` form. Before, it ended as a normal
+  turn and nothing ran (ADR-0043).
 - A dead turn in a request without Pi tools (compaction, branch summary) can
   recover: the corrective prompt asks for a plain-text answer instead of tool
   calls. Before, such a request always ended as an error unless the model
