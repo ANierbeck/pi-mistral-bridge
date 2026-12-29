@@ -58,9 +58,12 @@ existing dash expression zero times. Evidence and limits are in
 
 - The observed bracketed shape now enters the existing corrective flow instead
   of being delivered silently.
-- A healthy tool-less answer that quotes an exact `[run_typescript]` line costs
-  one corrective turn; a second matching answer ends as an error. This
-  false-positive exposure is accepted, as in ADR-0012 and ADR-0039.
+- A healthy answer that quotes an exact `[run_typescript]` line has its text
+  replaced by the notice (ADR-0041) and gets one corrective prompt. In a request
+  with Pi tools it then ends as an error unless a tool call or `read_file`
+  follows (ADR-0039). Without Pi tools it ends as an error if the second answer
+  is empty or matches again (ADR-0042). This false-positive exposure is
+  accepted.
 - The change does not prevent the model's initial confusion and does not detect
   other imitation spellings. The trigger remains outside this ADR.
 - Further detector semantics changes require another new ADR.

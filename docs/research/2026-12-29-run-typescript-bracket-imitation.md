@@ -31,9 +31,10 @@ trailing prose were not detected, and any real tool call suppressed detection.
 
 - The affected session has no bridge error record on 2026-12-29. This is
   consistent with a detector miss, not with a logged bridge exception.
-- A `provider-tool-set-changed` warning at 13:24:06 UTC belongs to the bridge
-  session, not to the affected session (26 versus 0 occurrences in the two
-  session files when checked). It is not evidence for this incident.
+- A `provider-tool-set-changed` warning at 13:24:06 UTC belongs to another Pi
+  session of the same day, not to the affected one (when checked, that warning
+  name occurred 26 times in the other session file and not at all in the
+  affected one). It is not evidence for this incident.
 - Two empty aborted assistant messages at 15:42:46 and 15:42:51 UTC during
   roughly 711k-character rebuilds are a separate observation. The abort origin
   is not recorded; they are not counted as the same incident.
@@ -43,11 +44,12 @@ trailing prose were not detected, and any real tool call suppressed detection.
 
 ## Code path
 
-`src/transcript.ts` defines the run-typescript header pattern only for a line
-exactly `--- run_typescript ---`. `findImitatedToolCallText` returns false
-when a real tool call exists and otherwise tests the four imitation patterns.
-`src/provider.ts` calls it on the fresh content blocks; a match would replace
-the dead text, record the dead blocks and enter the one-corrective-prompt flow.
+At `f35aa98`, `src/transcript.ts` defined the run-typescript header pattern
+only for a line exactly `--- run_typescript ---`. `findImitatedToolCallText`
+returned false when a real tool call existed and otherwise tested the four
+imitation patterns. `src/provider.ts` calls it on the fresh content blocks; a
+match replaces the dead text, records the dead blocks and enters the
+one-corrective-prompt flow.
 Because this shape did not match, none of that ran.
 
 ADR-0039 added the dash header and explicitly notes that chasing every spelling
