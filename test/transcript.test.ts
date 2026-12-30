@@ -27,6 +27,7 @@ import {
   renderTranscript,
   transcriptBudgetChars,
 } from '../src/transcript.ts';
+import { timeBudgetMs } from './helpers/time-budget.ts';
 
 const ts = 1_700_000_000_000;
 
@@ -1195,7 +1196,7 @@ describe('renderTranscript: Unicode format characters before a forged header (0.
     const run = unit.repeat(Math.ceil(100_000 / unit.length));
     const started = performance.now();
     const rendered = renderTranscript([user(`${run}prose`)]);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(timeBudgetMs(500));
     expect(rendered).toBe(`[user]\n${run}prose`);
   });
 });
