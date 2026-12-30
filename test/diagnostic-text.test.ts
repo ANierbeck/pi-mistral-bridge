@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { safeDiagnosticText, stringifyRedactedRecord } from '../src/diagnostic-text.ts';
 import { sanitiseMessage } from '../src/error-log.ts';
+import { timeBudgetMs } from './helpers/time-budget.ts';
 
 /** The line a debug sink writes for `record`. */
 function redactedLine(record: object, secrets: ReadonlySet<string> = new Set()): string {
@@ -247,7 +248,7 @@ describe('debug record redaction of large adversarial input (no catastrophic bac
 
     redactedLine({ text });
 
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
   });
 });
 
@@ -329,7 +330,7 @@ describe('safeDiagnosticText redaction of the whole Authorization value', () => 
 
     safeDiagnosticText('authorization:' + '\n'.repeat(500_000));
 
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
   });
 });
 
@@ -724,7 +725,7 @@ describe('redaction of large input stays linear', () => {
 
       redact(text);
 
-      expect(performance.now() - started).toBeLessThan(2000);
+      expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
     });
   });
 });
@@ -749,7 +750,7 @@ describe('redaction of white space behind an announcing word stays linear', () =
 
         redact(text);
 
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(performance.now() - started).toBeLessThan(timeBudgetMs(1000));
       }
     },
     60_000
@@ -1032,7 +1033,7 @@ describe('redaction of large input of the new shapes stays linear', () => {
 
         redact(text);
 
-        expect(performance.now() - started).toBeLessThan(2000);
+        expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
       },
       10_000
     );
@@ -1043,7 +1044,7 @@ describe('redaction of large input of the new shapes stays linear', () => {
 
     redactedLine({ [repeated('secret_')]: 'x' });
 
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
   });
 });
 
@@ -1469,7 +1470,7 @@ describe('redaction of large input of text name/value pairs stays linear', () =>
 
         redact(text);
 
-        expect(performance.now() - started).toBeLessThan(2000);
+        expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
       },
       10_000
     );
