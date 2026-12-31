@@ -568,11 +568,11 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   const asItIs = redactFurtherShapes(hidden);
   const pairsBehindControls = redactNamedValues(readable);
   const asItIsPairs = redactNamedValues(asItIs);
-  // a pair that controls split decides when the as-it-is text cannot see it,
-  // even if the as-it-is text changed for an independent reason (a title URL)
-  return pairsBehindControls !== readable && asItIsPairs === asItIs
-    ? pairsBehindControls
-    : asItIsPairs;
+  // a pair that controls split, which the as-it-is text cannot see
+  if (pairsBehindControls === readable || asItIsPairs !== asItIs) return asItIsPairs;
+  // when the as-it-is text redacts something else (a title URL), neither text
+  // hides everything
+  return asItIs === hidden ? pairsBehindControls : REDACTED;
 }
 
 /** Whether `name` is one whose string value is a credential. */

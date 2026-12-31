@@ -966,6 +966,19 @@ describe('redaction of a name/value pair split by control sequences (docs/plans/
   });
 });
 
+describe('redaction of a split pair next to another credential (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 regression)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announced = ['cred', '0value', '123'].join('');
+  const splitName = ' name: TOK\u0007' + 'EN value: ' + ['pair', 'value'].join('');
+
+  it('leaves no credential of an announced key behind a vertical tab in the debug log', () => {
+    const line = redactedLine({ text: ['api', 'key'].join('') + '\u000b' + announced + splitName });
+
+    expect(line).not.toContain(announced);
+    expect(line).not.toContain(['pair', 'value'].join(''));
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
