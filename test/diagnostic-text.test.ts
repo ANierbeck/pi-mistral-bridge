@@ -937,6 +937,13 @@ describe('redaction of a quoted value around an inner separator (docs/plans/2026
   ])('keeps the text behind a quoted value that ends in a name and a full stop: %s', (text) => {
     expectClean(text, ['pass', 'word'].join('') + '=<redacted> then more');
   });
+
+  // without a closing quote, the last character of a line opens no nested value
+  it('keeps the line behind an unterminated quoted value with an inner assignment', () => {
+    const text = outerHead + 'a ' + innerHead + '=x\nsecond line';
+
+    expect(safeDiagnosticText(text)).toBe(['pass', 'word'].join('') + '=<redacted>\nsecond line');
+  });
 });
 
 describe('redaction of an announced key whose value ends in a Bearer head (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2)', () => {
@@ -952,6 +959,11 @@ describe('redaction of an announced key whose value ends in a Bearer head (docs/
 
   it('redacts everything from the announced value on', () => {
     expectClean(text, announcer + ' <redacted>');
+  });
+
+  // a bare `Bearer` is no announced key, so the text behind its value stays
+  it('keeps the text behind a Bearer head whose word is no key', () => {
+    expectClean(announcer + ' Bearer: abc then more', announcer + ' Bearer: <redacted> then more');
   });
 });
 
