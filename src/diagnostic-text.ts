@@ -114,6 +114,17 @@ const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
  */
 const QUOTED_VALUE_HEAD_RE = new RegExp(String.raw`${QUOTED_NAME}\s*[=:]\s*(\\*)(["'])`, 'gi');
 /**
+ * The text behind a quote that ends in an assignment head: the quote opens a
+ * nested value, it does not close the enclosing one. Only the last
+ * {@link ASSIGNMENT_HEAD_WINDOW} characters are tested, the names are bounded.
+ */
+const ENDS_WITH_ASSIGNMENT_HEAD_RE = new RegExp(
+  String.raw`${ASSIGNMENT_NAME}(?:\\*["'])?\s*[:=.]\s*\\*$`,
+  'i'
+);
+/** How far behind a quote {@link ENDS_WITH_ASSIGNMENT_HEAD_RE} looks. */
+const ASSIGNMENT_HEAD_WINDOW = 50;
+/**
  * Stands for a space of a quoted value while {@link ASSIGNMENT_RE} runs; no
  * input holds it ({@link withoutJoinedSpace}).
  */
@@ -328,7 +339,15 @@ function quotedValueEnd(text: string, start: number, quote: string, escapes: num
   for (let index = start; index < text.length; index++) {
     const char = text[index];
     if (char === '\n' || char === '\r') return index;
-    if (char === quote && backslashes % (2 * escapes + 2) === escapes) return index + 1;
+    if (char === quote && backslashes % (2 * escapes + 2) === escapes) {
+      // a quote behind an assignment head opens a nested value, it does not close this one
+      const windowStart = Math.max(start, index - ASSIGNMENT_HEAD_WINDOW);
+      if (ENDS_WITH_ASSIGNMENT_HEAD_RE.test(text.slice(windowStart, index))) {
+        backslashes = 0;
+        continue;
+      }
+      return index + 1;
+    }
     backslashes = char === '\\' ? backslashes + 1 : 0;
   }
   return text.length;

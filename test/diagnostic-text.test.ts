@@ -852,6 +852,25 @@ describe('redaction of a quoted value with spaces (row 4)', () => {
   });
 });
 
+describe('redaction of a nested quoted assignment (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+  const oneLine = 'password="a ' + innerHead + '="b ' + leaked + ' c"';
+  const multiLine = 'password="a\n' + innerHead + '="b ' + leaked + ' c"';
+
+  it.each([
+    ['one line', oneLine],
+    ['multi-line', multiLine],
+  ])('leaves no credential of the %s nested assignment', (_shape, text) => {
+    expectRedacted(text, leaked);
+  });
+
+  it('redacts the whole outer quoted value of the one-line shape', () => {
+    expectClean(oneLine, 'password=<redacted>');
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
