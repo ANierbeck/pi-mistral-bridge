@@ -360,14 +360,14 @@ function runStart(text: string, start: number, end: number, char: RegExp): numbe
 
 /**
  * Whether the text from `start` up to the quote at `end` ends in an assignment
- * head: a name, optionally closed by a quote behind backslashes, a separator,
+ * head: a name, optionally closed by a quote behind backslashes, `:` or `=`,
  * then white space and backslashes, all padding of any length. The quote at
  * `end` then opens a nested value, it does not close the enclosing one.
  */
 function endsWithAssignmentHead(text: string, start: number, end: number): boolean {
   const padding = runStart(text, start, end, BACKSLASH_RE);
   const separator = runStart(text, start, padding, SPACE_RE) - 1;
-  if (separator < start || !':=.'.includes(text.charAt(separator))) return false;
+  if (separator < start || !':='.includes(text.charAt(separator))) return false;
   let nameEnd = runStart(text, start, separator, SPACE_RE);
   if (nameEnd > start && `"'`.includes(text.charAt(nameEnd - 1)))
     nameEnd = runStart(text, start, nameEnd - 1, BACKSLASH_RE);

@@ -920,6 +920,25 @@ describe('redaction of padding in front of a nested quote stays linear', () => {
   });
 });
 
+describe('redaction of a quoted value around an inner separator (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="';
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+
+  it('leaves no credential of a value behind an inner colon', () => {
+    expectRedacted(outerHead + 'a ' + innerHead + ':"b ' + leaked + ' c"', leaked);
+  });
+
+  // a full stop separates no name from a value: ordinary messages end in one
+  it.each([
+    outerHead + 'Reset your ' + ['pass', 'word'].join('') + '." then more',
+    outerHead + 'Missing ' + innerHead + '." then more',
+  ])('keeps the text behind a quoted value that ends in a name and a full stop: %s', (text) => {
+    expectClean(text, ['pass', 'word'].join('') + '=<redacted> then more');
+  });
+});
+
 describe('redaction of an announced key whose value ends in a Bearer head (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2)', () => {
   // built from parts so the pre-push secret scan sees no credential literal
   const announcer = ['api', 'key'].join('');
