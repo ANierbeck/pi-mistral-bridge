@@ -890,6 +890,24 @@ describe('redaction of an announced key whose value ends in a Bearer head (docs/
   });
 });
 
+describe('redaction of a name/value pair split by control sequences (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const titleUrl = '\u001b]0;https://u:' + ['synthetic', '0pw'].join('') + '@host.invalid\u0007';
+  const splitName = ' name: DB_\u001b[1m' + ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const text = titleUrl + splitName + ' value: ' + leaked;
+
+  it('leaves no credential of the pair value in the debug log', () => {
+    const line = redactedLine({ text });
+    expect(line).not.toContain(leaked);
+    expect(line).toContain('<redacted>');
+  });
+
+  it('leaves no credential on any sink', () => {
+    expectRedacted(text, leaked, ['synthetic', '0pw'].join(''));
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
