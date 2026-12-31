@@ -1476,3 +1476,141 @@ describe('redaction of large input of text name/value pairs stays linear', () =>
     );
   });
 });
+
+// docs/plans/2026-12-31-redaction-mutation-gaps.md: one test per row of its
+// tables, each red under the mutant it names in docs/research.
+
+describe('redaction rules a mutation could open (credentials stay hidden)', () => {
+  it('takes the next line behind a header value that only starts with <redacted>', () => {
+    expectClean(`Authorization: <redacted>abc\n${SYNTHETIC}`, 'Authorization: <redacted>');
+  });
+
+  it.each([
+    [`?TOKEN%3D'${SYNTHETIC}`, '?TOKEN%3D<redacted>'],
+    [
+      `?password%3Da'${SYNTHETIC}&token%3Db'${SYNTHETIC}`,
+      '?password%3D<redacted>&token%3D<redacted>',
+    ],
+  ])('redacts every quoted rest of an encoded value in any case: %j', (text, expected) => {
+    expectClean(text, expected);
+  });
+
+  it.each([
+    [
+      `password: apikey clientSecret%3D${SYNTHETIC}`,
+      'password: <redacted> clientSecret%3D<redacted>',
+    ],
+    [`private_key: Bearer: secret%3D${SYNTHETIC}`, 'private_key: <redacted> secret%3D<redacted>'],
+  ])(
+    'does not take an announced word that heads an encoded assignment as a value: %j',
+    (text, expected) => {
+      expectClean(text, expected);
+    }
+  );
+
+  it.each([
+    ['a written \\n', `value: ${SYNTHETIC}\\nnext`, 'value: <redacted>\\nnext'],
+    ['a written \\r', `value: ${SYNTHETIC}\\rnext`, 'value: <redacted>\\rnext'],
+    ['past a written \\t', `value: ab\\t${SYNTHETIC}\\nnext`, 'value: <redacted>\\nnext'],
+  ])(
+    'redacts an unquoted value of an escaped pair up to the end of its line, %s',
+    (_end, rest, expected) => {
+      expectClean(`name: DB_PASSWORD\\n${rest}`, `name: DB_PASSWORD\\n${expected}`);
+    }
+  );
+
+  it('removes every ANSI sequence of one run', () => {
+    expectClean(`to\u001b[1m\u001b[0mken=${SYNTHETIC}`, 'token=<redacted>');
+  });
+
+  it.each([
+    ['a line feed', '\n'],
+    ['a carriage return', '\r'],
+  ])('ends an unterminated quoted pair value at %s and keeps the text behind it', (_end, end) => {
+    const text = `name: DB_PASSWORD, value: "${SYNTHETIC}${end}keep this"`;
+    const expected = `name: DB_PASSWORD, value: "<redacted>${end}keep this"`;
+
+    expect(safeDiagnosticText(text)).toBe(expected);
+    expect(redacted({ text })).toEqual({ text: expected });
+  });
+
+  it('closes a quoted value that ends in an escaped backslash at its quote', () => {
+    expectClean(
+      `password="synthetic0\\\\" token="a ${SYNTHETIC} b"`,
+      'password=<redacted> token=<redacted>'
+    );
+  });
+
+  it('hides the whole string when a replaced key block completes a header pair', () => {
+    const block = ['-----BEGIN ', 'PRIVATE KEY-----a-----END ', 'PRIVATE KEY-----'].join('');
+
+    expectClean(`name: Cookie${block} ${SYNTHETIC}`, '<redacted>');
+  });
+
+  it('keeps no trailing character of an unterminated quoted pair value', () => {
+    expectClean(`name: DB_PASSWORD, value: "${SYNTHETIC}`, 'name: DB_PASSWORD, value: "<redacted>');
+  });
+
+  it('keeps the head of an assignment that removing controls would cut, next to a pair', () => {
+    const text = `\u001b[secret%3D${SYNTHETIC} name: DB_PASSWORD value: pairvalue0123`;
+
+    expect(redacted({ text })).toEqual({
+      text: '\u001b[secret%3D<redacted> name: DB_PASSWORD value: <redacted>',
+    });
+  });
+});
+
+describe('redaction that hides nothing it should keep', () => {
+  it('keeps properties that only contain cookie or authorization in their name', () => {
+    const record = { cookiePolicy: 'lax', authorizationUrl: 'https://host.invalid' };
+
+    expect(redacted(record)).toEqual(record);
+  });
+
+  it.each([
+    { hostname: 'Authorization', value: 'plain' },
+    { nameSpace: 'Authorization', value: 'plain' },
+    { name: 'Authorization', defaultValue: 'plain' },
+    { name: 'Authorization', valueType: 'plain' },
+    { description: 'Authorization', value: 'plain' },
+  ])('keeps %j, which is no name/value pair', (record) => {
+    expect(redacted(record)).toEqual(record);
+  });
+
+  it('keeps an omitted credential property omitted when another name is redacted', () => {
+    const record = { 'synthetic-secret-1': 1, authorization: undefined };
+
+    expect(redactedLine(record, new Set(['synthetic-secret-1']))).toBe('{"<redacted>":1}');
+  });
+
+  it('changes nothing for an empty registered secret', () => {
+    expect(redactedLine({ text: 'ab' }, new Set(['']))).toBe('{"text":"ab"}');
+  });
+
+  it.each([
+    [`Authorization: x Bearer ${SYNTHETIC}`, 'Authorization: <redacted>'],
+    [`Authorization: Bearer ${SYNTHETIC}, x`, 'Authorization: <redacted>'],
+    [`Authorization: Bearer  ${SYNTHETIC}`, 'Authorization: Bearer <redacted>'],
+    [`Authorization: Bearer ${SYNTHETIC}  `, 'Authorization: Bearer <redacted>'],
+  ])('names the Bearer scheme only for a value of that one token: %j', (text, expected) => {
+    expectClean(text, expected);
+  });
+
+  it.each(['Authorization:', 'cookie='])('keeps the empty header value of %j empty', (text) => {
+    expectClean(text, text);
+  });
+
+  it('keeps the text behind a key block when a name stands only outside it', () => {
+    const block = ['-----BEGIN ', 'PRIVATE KEY-----a-----END ', 'PRIVATE KEY-----'].join('');
+
+    expectClean(`${block} keep the token count`, '<redacted> keep the token count');
+  });
+
+  it('keeps a tab on screen', () => {
+    expect(safeDiagnosticText('a\tb')).toBe('a\tb');
+  });
+
+  it('adds no space behind basic when a space is there already', () => {
+    expect(safeDiagnosticText('basic \u0007x')).toBe('basic ?x');
+  });
+});
