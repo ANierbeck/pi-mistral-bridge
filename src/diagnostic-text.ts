@@ -14,10 +14,11 @@ const API_KEY_NAME = String.raw`api[_-]?key`;
  */
 const ASSIGNMENT_NAME = String.raw`(?:${API_KEY_NAME}|token|secret(?:(?:[_-]?access)?[_-]?key)?|access[_-]?key(?:[_-]?id)?|private[_-]?key|password)`;
 /**
- * A property of a debug record whose string value is a credential: an
- * assignment name, possibly behind a prefix (`client_secret`, `accessToken`).
+ * A text that ends in an assignment name, possibly behind a prefix
+ * (`client_secret`, `accessToken`): a property of a debug record whose string
+ * value is a credential, or the name in an assignment head.
  */
-const SECRET_PROPERTY_RE = new RegExp(`${ASSIGNMENT_NAME}$`, 'i');
+const ENDS_WITH_ASSIGNMENT_NAME_RE = new RegExp(`${ASSIGNMENT_NAME}$`, 'i');
 /** Properties that end in `token` but hold a progress or page marker. */
 const MARKER_TOKEN_NAMES: ReadonlySet<string> = new Set([
   'progressToken',
@@ -113,17 +114,10 @@ const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
  * are the backslashes in front of the quote and the quote.
  */
 const QUOTED_VALUE_HEAD_RE = new RegExp(String.raw`${QUOTED_NAME}\s*[=:]\s*(\\*)(["'])`, 'gi');
-/**
- * The text in front of a quote that ends in an assignment head: the quote opens
- * a nested value, it does not close the enclosing one. Only the last
- * {@link ASSIGNMENT_HEAD_WINDOW} characters are tested, the names are bounded.
- */
-const ENDS_WITH_ASSIGNMENT_HEAD_RE = new RegExp(
-  String.raw`${ASSIGNMENT_NAME}(?:\\*["'])?\s*[:=.]\s*\\*$`,
-  'i'
-);
-/** How far behind a quote {@link ENDS_WITH_ASSIGNMENT_HEAD_RE} looks. */
-const ASSIGNMENT_HEAD_WINDOW = 50;
+/** More than the longest assignment name takes. */
+const ASSIGNMENT_NAME_WINDOW = 20;
+const BACKSLASH_RE = /\\/;
+const SPACE_RE = /\s/;
 /**
  * Stands for a space of a quoted value while {@link ASSIGNMENT_RE} runs; no
  * input holds it ({@link withoutJoinedSpace}).
@@ -354,6 +348,34 @@ function quotedValueEnd(text: string, start: number, quote: string, escapes: num
 }
 
 /**
+ * Where the run of characters that match `char` and end at `end` starts, not in
+ * front of `start`. Walked back by hand: a pattern anchored at the end only is
+ * quadratic.
+ */
+function runStart(text: string, start: number, end: number, char: RegExp): number {
+  let index = end;
+  while (index > start && char.test(text.charAt(index - 1))) index--;
+  return index;
+}
+
+/**
+ * Whether the text from `start` up to the quote at `end` ends in an assignment
+ * head: a name, optionally closed by a quote behind backslashes, a separator,
+ * then white space and backslashes, all padding of any length. The quote at
+ * `end` then opens a nested value, it does not close the enclosing one.
+ */
+function endsWithAssignmentHead(text: string, start: number, end: number): boolean {
+  const padding = runStart(text, start, end, BACKSLASH_RE);
+  const separator = runStart(text, start, padding, SPACE_RE) - 1;
+  if (separator < start || !':=.'.includes(text.charAt(separator))) return false;
+  let nameEnd = runStart(text, start, separator, SPACE_RE);
+  if (nameEnd > start && `"'`.includes(text.charAt(nameEnd - 1)))
+    nameEnd = runStart(text, start, nameEnd - 1, BACKSLASH_RE);
+  const inFront = text.slice(Math.max(start, nameEnd - ASSIGNMENT_NAME_WINDOW), nameEnd);
+  return ENDS_WITH_ASSIGNMENT_NAME_RE.test(inFront);
+}
+
+/**
  * The text with the spaces of every quoted assignment value replaced by
  * {@link JOINED_SPACE}, so that {@link ASSIGNMENT_RE} takes the value as a whole.
  * Where the closing quote of a value opens a nested one, the end of the value is
@@ -367,8 +389,7 @@ function joinQuotedValues(text: string): string {
     const [, escapes = '', quote = ''] = head;
     const start = QUOTED_VALUE_HEAD_RE.lastIndex;
     const end = quotedValueEnd(text, start, quote, escapes.length);
-    const inFront = text.slice(Math.max(start, end - 1 - ASSIGNMENT_HEAD_WINDOW), end - 1);
-    if (text[end - 1] === quote && ENDS_WITH_ASSIGNMENT_HEAD_RE.test(inFront))
+    if (text[end - 1] === quote && endsWithAssignmentHead(text, start, end - 1))
       return joined + text.slice(copied, start) + REDACTED;
     joined += text.slice(copied, start) + text.slice(start, end).replaceAll(' ', JOINED_SPACE);
     copied = end;
@@ -585,7 +606,7 @@ function holdsPairBehindControls(text: string): boolean {
 
 /** Whether `name` is one whose string value is a credential. */
 function isSecretName(name: string): boolean {
-  return SECRET_PROPERTY_RE.test(name) && !MARKER_TOKEN_NAMES.has(name);
+  return ENDS_WITH_ASSIGNMENT_NAME_RE.test(name) && !MARKER_TOKEN_NAMES.has(name);
 }
 
 /**

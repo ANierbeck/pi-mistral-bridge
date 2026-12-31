@@ -871,6 +871,55 @@ describe('redaction of a nested quoted assignment (docs/plans/2026-12-31-redacti
   });
 });
 
+describe('redaction of a nested quoted assignment with long padding (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="a ';
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+  const rest = '"b ' + leaked + ' c"';
+  const spaces = ' '.repeat(60);
+
+  it.each([
+    ['spaces behind the separator', innerHead + '=' + spaces],
+    ['spaces in front of the separator', innerHead + spaces + '='],
+    ['backslashes behind the separator', innerHead + '=' + '\\'.repeat(60)],
+    ['backslashes and spaces behind the separator', innerHead + '=' + spaces + '\\'.repeat(60)],
+    ['backslashes in front of the name quote', innerHead + '\\'.repeat(59) + '"='],
+    ['spaces behind the name quote', innerHead + '\\"' + spaces + '='],
+  ])('leaves no credential behind %s', (_shape, inner) => {
+    expectRedacted(outerHead + inner + rest, leaked);
+  });
+});
+
+describe('redaction of padding in front of a nested quote stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="a ';
+  const innerHead = ['tok', 'en'].join('');
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text)],
+    ['in an error record', (text: string) => sanitiseMessage(text)],
+    ['in the debug log', (text: string) => redactedLine({ text })],
+  ])('%s', (_sink, redact) => {
+    it.each([
+      ['spaces behind the separator', outerHead + innerHead + '=' + repeated(' ') + '"b'],
+      ['spaces in front of the separator', outerHead + innerHead + repeated(' ') + '="b'],
+      ['backslashes behind the separator', outerHead + innerHead + '=' + repeated('\\') + '"b'],
+      ['backslashes in front of the name quote', innerHead + repeated('\\') + '\\"="b'],
+      ['padding without a head', outerHead + repeated(' ') + '"b'],
+      ['many padded quoted values', repeated(outerHead + innerHead + '=    "b ')],
+    ])('handles %s in under 2 s', (_shape, text) => {
+      const started = performance.now();
+
+      redact(text);
+
+      expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
+    });
+  });
+});
+
 describe('redaction of an announced key whose value ends in a Bearer head (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2)', () => {
   // built from parts so the pre-push secret scan sees no credential literal
   const announcer = ['api', 'key'].join('');
