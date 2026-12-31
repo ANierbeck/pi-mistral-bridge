@@ -583,7 +583,9 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   const clean = redactEstablishedShapes(redactKeyBlocks(withoutSecrets(readable, secrets)));
   if (clean !== readable) return redactNamedValues(redactFurtherShapes(clean));
   const kept = redactEstablishedShapes(hidden);
-  if (kept !== hidden) return redactNamedValues(redactFurtherShapes(kept));
+  // a title sequence can hold the shape; a split pair is not seen as it is
+  if (kept !== hidden)
+    return holdsSplitPair(hidden) ? REDACTED : redactNamedValues(redactFurtherShapes(kept));
   const further = redactFurtherShapes(readable);
   if (further !== readable) return redactNamedValues(further);
   const asItIs = redactFurtherShapes(hidden);
@@ -594,13 +596,17 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   // only pairs are redacted: what is left without the controls hides all of them
   if (asItIs === hidden) return pairsBehindControls;
   // something else is redacted too (a title URL), which only the as-it-is text
-  // hides; if a pair that controls split is left in it, neither text hides all
-  return holdsPairBehindControls(asItIsPairs) ? REDACTED : asItIsPairs;
+  // hides; with a pair that controls split, neither text hides all
+  return holdsSplitPair(hidden) ? REDACTED : asItIsPairs;
 }
 
-/** Whether `text`, without its terminal controls, holds a pair value that is not redacted. */
-function holdsPairBehindControls(text: string): boolean {
-  const readable = withoutTerminalControls(text, droppedExceptWhitespace);
+/**
+ * Whether `text` holds a name/value pair that shows only without its terminal
+ * controls. It is asked of the text as it was: the redaction of another shape
+ * can take the head of such a pair.
+ */
+function holdsSplitPair(text: string): boolean {
+  const readable = withoutTerminalControls(redactNamedValues(text), droppedExceptWhitespace);
   return redactNamedValues(readable) !== readable;
 }
 

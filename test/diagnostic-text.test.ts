@@ -1080,6 +1080,43 @@ describe('redaction of split and visible name/value pairs together (docs/plans/2
   });
 });
 
+describe('redaction of a split pair behind a title sequence with an assigned credential (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const assigned = ['tok', 'en'].join('') + '=abc';
+  const password = ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const split = 'name: DB_\u001b[1m' + password + ' value: ' + leaked;
+  const title = (content: string): string => '\u001b]0;' + content + '\u0007';
+  const debugText = (text: string): unknown => (redacted({ text }) as { text: unknown }).text;
+
+  it.each([
+    ['an assignment', assigned],
+    ['a Bearer value', 'Bearer abc'],
+    ['an sk- key', 'sk-' + 'synthetic000000'],
+  ])('redacts the whole debug string for a title holding %s and a split pair', (_shape, held) => {
+    expect(debugText(title(held) + ' ' + split)).toBe('<redacted>');
+  });
+
+  // as it is, the assignment rule takes the head of the pair with its value
+  it('redacts the whole debug string for a split pair glued to a title assignment', () => {
+    expect(debugText(title(assigned) + split)).toBe('<redacted>');
+  });
+
+  it.each([
+    ['nothing behind it', '', ''],
+    [
+      'a visible pair',
+      ' name: DB_' + password + ' value: ' + leaked,
+      ' name: DB_' + password + ' value: <redacted>',
+    ],
+  ])('keeps a title holding an assignment with %s', (_shape, behind, expected) => {
+    // the assignment takes the BEL of the title with its value
+    expect(debugText(title(assigned) + behind)).toBe(
+      '\u001b]0;' + ['tok', 'en'].join('') + '=<redacted>' + expected
+    );
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
