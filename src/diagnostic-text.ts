@@ -146,21 +146,26 @@ const ENCODED_QUOTED_REST_RE = new RegExp(
 );
 /** The words that announce a credential behind whitespace only. */
 const KEY_ANNOUNCER = String.raw`(?:${API_KEY_NAME}|basic)`;
-/** A word that heads a value behind a separator: a header or assignment name, `Bearer`. */
-const HEAD_WORD = String.raw`(?:authorization|cookie|bearer|${ASSIGNMENT_NAME})`;
 /**
  * `apikey x`, `Basic x`. A value that ends in an announcing word is not one, so
- * that the word can announce what follows it. A value that heads what follows
- * (a credential head word behind a separator) is not one either, so that the
- * head survives for the punctuated-Bearer pass.
+ * that the word can announce what follows it.
  */
 const ANNOUNCED_KEY_RE = new RegExp(
-  String.raw`(${KEY_ANNOUNCER}\s+)(?!${BEARER_VALUE_CHAR}*${KEY_ANNOUNCER}\s)(${BEARER_VALUE})` +
-    String.raw`(?!${BEARER_VALUE_CHAR})(?!(?<=${HEAD_WORD})(?:\\*["'])?\s*(?:[=:]|%3D)(?=[\s=]*[^\s=]))`,
+  String.raw`(${KEY_ANNOUNCER}\s+)(?!${BEARER_VALUE_CHAR}*${KEY_ANNOUNCER}\s)(${BEARER_VALUE})`,
   'gi'
 );
+/** A word that heads a value behind a separator: a header or assignment name, `Bearer`. */
+const HEAD_WORD = String.raw`(?:authorization|cookie|bearer|${ASSIGNMENT_NAME})`;
 /** `Bearer` up to a value that {@link BEARER_RE} does not see, as in `Bearer: x`, `Bearer "x"`. */
 const PUNCTUATED_BEARER = String.raw`Bearer(?::[ \t]*(?:\\*["'])?|[ \t]+\\*["'])`;
+/**
+ * An announced value that ends in the `Bearer` of a punctuated value, as in
+ * `apikey xBearer: y`: {@link ANNOUNCED_KEY_RE} takes the head of `y` with it.
+ */
+const ANNOUNCED_BEARER_HEAD_RE = new RegExp(
+  String.raw`(${KEY_ANNOUNCER}\s+)(${BEARER_VALUE_CHAR}*(?=${PUNCTUATED_BEARER}${BEARER_VALUE_CHAR})Bearer)`,
+  'gi'
+);
 /**
  * {@link PUNCTUATED_BEARER} with a space or quote in front of the value; a
  * glued value belongs to whatever takes the word.
@@ -444,6 +449,18 @@ function redactEstablishedShapes(text: string): string {
 }
 
 /**
+ * Where an announced key would take the head of a `Bearer` value, everything
+ * from the announced key on is redacted.
+ */
+function redactSwallowedBearerHead(text: string): string {
+  for (const match of text.matchAll(ANNOUNCED_BEARER_HEAD_RE)) {
+    const [, announcer = '', value = ''] = match;
+    if (looksLikeKey(value)) return text.slice(0, match.index + announcer.length) + REDACTED;
+  }
+  return text;
+}
+
+/**
  * Encoded assignments, announced keys, punctuated `Bearer` values and URL
  * credentials. It runs on the result of {@link redactEstablishedShapes} and only
  * redacts more of it. The quoted rest of an encoded value comes last, so that
@@ -451,8 +468,7 @@ function redactEstablishedShapes(text: string): string {
  */
 function redactFurtherShapes(text: string): string {
   return (
-    text
-      .replace(ENCODED_ASSIGNMENT_RE, `$1${REDACTED}`)
+    redactSwallowedBearerHead(text.replace(ENCODED_ASSIGNMENT_RE, `$1${REDACTED}`))
       .replace(ANNOUNCED_KEY_RE, (match, announcer: string, value: string) =>
         looksLikeKey(value) ? `${announcer}${REDACTED}` : match
       )

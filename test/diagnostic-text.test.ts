@@ -882,11 +882,8 @@ describe('redaction of an announced key whose value ends in a Bearer head (docs/
     expectRedacted(text, leaked);
   });
 
-  it('keeps the Bearer head and redacts its value', () => {
-    for (const clean of allSinks(text)) {
-      expect(clean).not.toContain(leaked);
-      expect(clean).toContain('<redacted>');
-    }
+  it('redacts everything from the announced value on', () => {
+    expectClean(text, announcer + ' <redacted>');
   });
 });
 
@@ -913,6 +910,41 @@ describe('redaction behind a nested assigned value (docs/plans/2026-12-31-redact
     ['a quoted pair value', nested + 'name: TOKEN value: " ' + value + '"'],
   ])('leaves no credential of %s', (_shape, text) => {
     expectRedacted(text, value);
+  });
+});
+
+describe('redaction of an announced value that ends in a credential head word (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2 regressions)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announced = ['secret', '99'].join('');
+  const following = ['pass', 'Word1'].join('');
+  const announcer = ['api', 'key'].join('');
+  const tokenHead = ['tok', 'en'].join('');
+
+  it.each([
+    [
+      'an assignment name glued to the value',
+      `${announcer} ${announced}${tokenHead}: ${following}`,
+    ],
+    ['an assignment name on the next line', `basic ${announced}\n${announcer}:${following}`],
+    ['Bearer: behind a tab', `${announcer} ${announced}\tBEARER: ${following}`],
+    [
+      'Bearer: in front of a pair name',
+      `${announcer} ${announced}Bearer: name: TOKEN value: ${following}`,
+    ],
+  ])('leaves no credential in front of or behind %s', (_shape, text) => {
+    expectRedacted(text, announced, following);
+  });
+
+  // the error record drops line breaks, which glues the words to each other
+  it('leaves no credential of glued lines behind a second Bearer head', () => {
+    const quoted = ['synthetic', '0'].join('');
+    const lines = [
+      `\u001b[1mBasic\u001b[31m${following}`,
+      'BEARER: secret',
+      `bearer "${quoted}`,
+      'Bearer "cookie',
+    ];
+    expectRedacted(lines.join('\n'), following, quoted);
   });
 });
 
