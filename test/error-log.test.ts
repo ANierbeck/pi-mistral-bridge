@@ -133,6 +133,21 @@ describe('createFileErrorSink', () => {
     ]);
   });
 
+  it('rate-limits by the time since the last notification, not by the clock value', () => {
+    const dir = tmpDir('error-notify-epoch');
+    let clock = Date.UTC(2026, 10, 28, 12);
+    const notify = vi.fn();
+    const sink = createFileErrorSink({ dir, pid: PID, notify, now: () => clock });
+    const event = { severity: 'error', category: 'ask-vibe', message: 'failed' } as const;
+    sink(event);
+    clock += 30_000;
+    sink(event);
+    expect(notify).toHaveBeenCalledTimes(1);
+    clock += 30_000; // the default 60 s interval has passed
+    sink(event);
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
   it('honours a custom notifyIntervalMs', () => {
     let clock = 0;
     const notify = vi.fn();
@@ -350,6 +365,19 @@ describe('errorNameOf', () => {
     const symbols = new Error('x');
     symbols.name = '--- !!! ---';
     expect(errorNameOf(symbols)).toBe('Error');
+  });
+});
+
+describe('errorNameOf bounds', () => {
+  const named = (name: string): Error => Object.assign(new Error('synthetic'), { name });
+
+  it('records a name that does not start with an identifier as Error', () => {
+    expect(errorNameOf(named('1SyntheticError'))).toBe('Error');
+    expect(errorNameOf(named(' SyntheticError'))).toBe('Error');
+  });
+
+  it('cuts a name to 40 characters', () => {
+    expect(errorNameOf(named('A'.repeat(50)))).toBe('A'.repeat(40));
   });
 });
 
