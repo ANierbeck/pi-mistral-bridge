@@ -568,11 +568,19 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   const asItIs = redactFurtherShapes(hidden);
   const pairsBehindControls = redactNamedValues(readable);
   const asItIsPairs = redactNamedValues(asItIs);
-  // a pair that controls split, which the as-it-is text cannot see
-  if (pairsBehindControls === readable || asItIsPairs !== asItIs) return asItIsPairs;
-  // when the as-it-is text redacts something else (a title URL), neither text
-  // hides everything
-  return asItIs === hidden ? pairsBehindControls : REDACTED;
+  // no pair shows without the controls
+  if (pairsBehindControls === readable) return asItIsPairs;
+  // only pairs are redacted: what is left without the controls hides all of them
+  if (asItIs === hidden) return pairsBehindControls;
+  // something else is redacted too (a title URL), which only the as-it-is text
+  // hides; if a pair that controls split is left in it, neither text hides all
+  return holdsPairBehindControls(asItIsPairs) ? REDACTED : asItIsPairs;
+}
+
+/** Whether `text`, without its terminal controls, holds a pair value that is not redacted. */
+function holdsPairBehindControls(text: string): boolean {
+  const readable = withoutTerminalControls(text, droppedExceptWhitespace);
+  return redactNamedValues(readable) !== readable;
 }
 
 /** Whether `name` is one whose string value is a credential. */

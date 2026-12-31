@@ -979,6 +979,39 @@ describe('redaction of a split pair next to another credential (docs/plans/2026-
   });
 });
 
+describe('redaction of split and visible name/value pairs together (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const titleUrl = '\u001b]0;https://u:' + ['synthetic', '0pw'].join('') + '@host.invalid\u0007';
+  const cleanTitle = '\u001b]0;https://<redacted>@host.invalid\u0007';
+  const password = ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const first = 'name: TOKEN value: ' + 'aaa';
+  const split = 'name: DB_\u001b[1m' + password + ' value: ' + leaked;
+  const debugText = (text: string): unknown => (redacted({ text }) as { text: unknown }).text;
+
+  it('redacts a split pair behind a visible one in the debug log', () => {
+    expect(debugText(first + '\n' + split)).toBe(
+      'name: TOKEN value: <redacted>\nname: DB_' + password + ' value: <redacted>'
+    );
+  });
+
+  it('redacts the whole debug string for a title URL, a visible and a split pair', () => {
+    expect(debugText(titleUrl + first + '\n' + split)).toBe('<redacted>');
+  });
+
+  it.each([
+    ['unquoted', 'aaa', 'bbb'],
+    ['quoted', '"aaa"', '"bbb"'],
+  ])('keeps a title URL next to visible %s pairs', (_shape, one, two) => {
+    const pairs = (left: string, right: string): string =>
+      'name: TOKEN value: ' + left + '\nname: API_KEY value: ' + right;
+
+    expect(debugText(titleUrl + pairs(one, two))).toBe(
+      cleanTitle + pairs(one.replace('aaa', '<redacted>'), two.replace('bbb', '<redacted>'))
+    );
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
