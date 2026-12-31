@@ -146,16 +146,19 @@ const ENCODED_QUOTED_REST_RE = new RegExp(
 );
 /** The words that announce a credential behind whitespace only. */
 const KEY_ANNOUNCER = String.raw`(?:${API_KEY_NAME}|basic)`;
-/**
- * `apikey x`, `Basic x`. A value that ends in an announcing word is not one, so
- * that the word can announce what follows it.
- */
-const ANNOUNCED_KEY_RE = new RegExp(
-  String.raw`(${KEY_ANNOUNCER}\s+)(?!${BEARER_VALUE_CHAR}*${KEY_ANNOUNCER}\s)(${BEARER_VALUE})`,
-  'gi'
-);
 /** A word that heads a value behind a separator: a header or assignment name, `Bearer`. */
 const HEAD_WORD = String.raw`(?:authorization|cookie|bearer|${ASSIGNMENT_NAME})`;
+/**
+ * `apikey x`, `Basic x`. A value that ends in an announcing word is not one, so
+ * that the word can announce what follows it. A value that heads what follows
+ * (a credential head word behind a separator) is not one either, so that the
+ * head survives for the punctuated-Bearer pass.
+ */
+const ANNOUNCED_KEY_RE = new RegExp(
+  String.raw`(${KEY_ANNOUNCER}\s+)(?!${BEARER_VALUE_CHAR}*${KEY_ANNOUNCER}\s)(${BEARER_VALUE})` +
+    String.raw`(?!${BEARER_VALUE_CHAR})(?!(?<=${HEAD_WORD})(?:\\*["'])?\s*(?:[=:]|%3D)(?=[\s=]*[^\s=]))`,
+  'gi'
+);
 /** `Bearer` up to a value that {@link BEARER_RE} does not see, as in `Bearer: x`, `Bearer "x"`. */
 const PUNCTUATED_BEARER = String.raw`Bearer(?::[ \t]*(?:\\*["'])?|[ \t]+\\*["'])`;
 /**

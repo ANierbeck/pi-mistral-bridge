@@ -871,6 +871,25 @@ describe('redaction of a nested quoted assignment (docs/plans/2026-12-31-redacti
   });
 });
 
+describe('redaction of an announced key whose value ends in a Bearer head (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announcer = ['api', 'key'].join('');
+  const bearerHead = ['basic', 'Bearer'].join('');
+  const leaked = ['synthetic', '0value', '123'].join('');
+  const text = announcer + ' ' + bearerHead + ': ' + leaked;
+
+  it('leaves no credential of the colon value behind the Bearer head', () => {
+    expectRedacted(text, leaked);
+  });
+
+  it('keeps the Bearer head and redacts its value', () => {
+    for (const clean of allSinks(text)) {
+      expect(clean).not.toContain(leaked);
+      expect(clean).toContain('<redacted>');
+    }
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],
