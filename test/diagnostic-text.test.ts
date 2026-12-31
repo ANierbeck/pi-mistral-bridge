@@ -890,6 +890,32 @@ describe('redaction of an announced key whose value ends in a Bearer head (docs/
   });
 });
 
+describe('redaction behind a nested assigned value (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 regressions)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announcer = ['api', 'key'].join('');
+  const innerHead = ['tok', 'en'].join('');
+  const value = ['key', 'Value0'].join('');
+  const nested = 'password="a ' + innerHead + '=" ';
+
+  it.each([
+    [
+      'a quoted Bearer behind a tab',
+      'password="' +
+        value +
+        ' ' +
+        announcer +
+        '="' +
+        announcer +
+        ' Bearer"\tBEARER "' +
+        value +
+        '"',
+    ],
+    ['a quoted pair value', nested + 'name: TOKEN value: " ' + value + '"'],
+  ])('leaves no credential of %s', (_shape, text) => {
+    expectRedacted(text, value);
+  });
+});
+
 describe('redaction of a name/value pair split by control sequences (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3)', () => {
   // built from parts so the pre-push secret scan sees no credential literal
   const titleUrl = '\u001b]0;https://u:' + ['synthetic', '0pw'].join('') + '@host.invalid\u0007';

@@ -114,8 +114,8 @@ const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
  */
 const QUOTED_VALUE_HEAD_RE = new RegExp(String.raw`${QUOTED_NAME}\s*[=:]\s*(\\*)(["'])`, 'gi');
 /**
- * The text behind a quote that ends in an assignment head: the quote opens a
- * nested value, it does not close the enclosing one. Only the last
+ * The text in front of a quote that ends in an assignment head: the quote opens
+ * a nested value, it does not close the enclosing one. Only the last
  * {@link ASSIGNMENT_HEAD_WINDOW} characters are tested, the names are bounded.
  */
 const ENDS_WITH_ASSIGNMENT_HEAD_RE = new RegExp(
@@ -342,15 +342,7 @@ function quotedValueEnd(text: string, start: number, quote: string, escapes: num
   for (let index = start; index < text.length; index++) {
     const char = text[index];
     if (char === '\n' || char === '\r') return index;
-    if (char === quote && backslashes % (2 * escapes + 2) === escapes) {
-      // a quote behind an assignment head opens a nested value, it does not close this one
-      const windowStart = Math.max(start, index - ASSIGNMENT_HEAD_WINDOW);
-      if (ENDS_WITH_ASSIGNMENT_HEAD_RE.test(text.slice(windowStart, index))) {
-        backslashes = 0;
-        continue;
-      }
-      return index + 1;
-    }
+    if (char === quote && backslashes % (2 * escapes + 2) === escapes) return index + 1;
     backslashes = char === '\\' ? backslashes + 1 : 0;
   }
   return text.length;
@@ -359,6 +351,8 @@ function quotedValueEnd(text: string, start: number, quote: string, escapes: num
 /**
  * The text with the spaces of every quoted assignment value replaced by
  * {@link JOINED_SPACE}, so that {@link ASSIGNMENT_RE} takes the value as a whole.
+ * Where the closing quote of a value opens a nested one, the end of the value is
+ * unknown: everything from the value on is redacted.
  */
 function joinQuotedValues(text: string): string {
   let joined = '';
@@ -368,6 +362,9 @@ function joinQuotedValues(text: string): string {
     const [, escapes = '', quote = ''] = head;
     const start = QUOTED_VALUE_HEAD_RE.lastIndex;
     const end = quotedValueEnd(text, start, quote, escapes.length);
+    const inFront = text.slice(Math.max(start, end - 1 - ASSIGNMENT_HEAD_WINDOW), end - 1);
+    if (text[end - 1] === quote && ENDS_WITH_ASSIGNMENT_HEAD_RE.test(inFront))
+      return joined + text.slice(copied, start) + REDACTED;
     joined += text.slice(copied, start) + text.slice(start, end).replaceAll(' ', JOINED_SPACE);
     copied = end;
     // no character is scanned twice
