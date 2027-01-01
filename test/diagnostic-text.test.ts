@@ -374,7 +374,14 @@ describe('redaction of credential shapes on screen, in an error record and in th
     ['a Cookie header', `Cookie: session=${CREDENTIAL}`],
     ['a Set-Cookie header', `Set-Cookie: session=${CREDENTIAL}; HttpOnly`],
     ['a cookie value that ends in =', `Cookie: session=\n${CREDENTIAL}`],
-    ['a pair with an unquoted header name', `{ name: Authorization, value: Basic ${CREDENTIAL} }`],
+    [
+      'a pair with an unquoted header name, covered by the Basic announcer',
+      `{ name: Authorization, value: Basic ${CREDENTIAL} }`,
+    ],
+    // Announcer-free pairs with a short non-key value: no announcer word masks
+    // them, so only the HEADER_PAIR_TEXT_RE short-circuit redacts them.
+    ['an announcer-free name: Authorization pair', 'name: Authorization, value: xyz'],
+    ['an announcer-free key: Cookie pair', 'key: Cookie, value: xyz'],
     ['a quoted Cookie pair', `{"name":"Cookie","value":"session=${CREDENTIAL}"}`],
     ['an unquoted Set-Cookie pair', `key: Set-Cookie, value: session=${CREDENTIAL}`],
     ['a value behind Bearer token:', `Invalid Bearer token: ${CREDENTIAL}`],
