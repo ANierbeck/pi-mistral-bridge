@@ -601,9 +601,9 @@ to anything under Vibe's own directory.
   types the bridge imports from Pi are identical to 1.11.0. No CLI load or live
   turn was part of this check; the two 0.6.0 runs used Pi 1.11.0, and the later
   0.6.1 run went through Pi 1.12.0.
-- Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
-  of 2026-12-12 used 2.9.1, the 0.4.0 run of that day 2.13.2),
-  `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+- Bundled `@agentclientprotocol/sdk` 2.16.1 (unit suite and build; the paid run
+  of the 3.2.3 alignment (2026-12-12) used 2.12.1, the 0.4.0 run of that day
+  2.13.2), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 
