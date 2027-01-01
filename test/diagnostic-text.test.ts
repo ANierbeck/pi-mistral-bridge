@@ -347,6 +347,15 @@ function escapedAssignment(name: string, backslashes: number): string {
   return `{${quote}${name}${quote}:${quote}${CREDENTIAL}${quote}}`;
 }
 
+/**
+ * Announcer-free pairs with a short non-key value: no announcer word masks
+ * them, so only the HEADER_PAIR_TEXT_RE short-circuit redacts them.
+ */
+const ANNOUNCER_FREE_PAIRS: [string, string][] = [
+  ['an announcer-free name: Authorization pair', 'name: Authorization, value: xyz'],
+  ['an announcer-free key: Cookie pair', 'key: Cookie, value: xyz'],
+];
+
 describe('redaction of credential shapes on screen, in an error record and in the debug log', () => {
   it.each([
     ['Basic on the next line', `Authorization: Basic\n${CREDENTIAL}`],
@@ -378,10 +387,7 @@ describe('redaction of credential shapes on screen, in an error record and in th
       'a pair with an unquoted header name, covered by the Basic announcer',
       `{ name: Authorization, value: Basic ${CREDENTIAL} }`,
     ],
-    // Announcer-free pairs with a short non-key value: no announcer word masks
-    // them, so only the HEADER_PAIR_TEXT_RE short-circuit redacts them.
-    ['an announcer-free name: Authorization pair', 'name: Authorization, value: xyz'],
-    ['an announcer-free key: Cookie pair', 'key: Cookie, value: xyz'],
+    ...ANNOUNCER_FREE_PAIRS,
     ['a quoted Cookie pair', `{"name":"Cookie","value":"session=${CREDENTIAL}"}`],
     ['an unquoted Set-Cookie pair', `key: Set-Cookie, value: session=${CREDENTIAL}`],
     ['a value behind Bearer token:', `Invalid Bearer token: ${CREDENTIAL}`],
@@ -404,6 +410,19 @@ describe('redaction of credential shapes on screen, in an error record and in th
       expect(clean).toContain('<redacted>');
     }
   });
+
+  // Sourcery follow-up on PR #151: the shared test above only asserts the absence
+  // of CREDENTIAL, so for an announcer-free pair it could pass with the pair value
+  // still visible. Exact output proves the whole pair, `xyz` included, is redacted
+  // in every sink: screen, error record and debug log.
+  it.each(ANNOUNCER_FREE_PAIRS)(
+    'redacts the whole %s, pair value included, in every sink',
+    (_shape, text) => {
+      expect(safeDiagnosticText(text)).toBe('<redacted>');
+      expect(sanitiseMessage(text)).toBe('<redacted>');
+      expect(redactedLine({ text })).toBe('{"text":"<redacted>"}');
+    }
+  );
 
   it.each([
     ['BEL', `key\u0007${SK_KEY}`],
