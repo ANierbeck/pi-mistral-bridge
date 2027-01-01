@@ -1,7 +1,8 @@
 // The Pi devDependency stays on the installed Pi version (AGENTS.md §10), and
-// that release pins minimatch exactly. The audit fix therefore lives in a
-// package.json override, which an alignment round could drop unnoticed
-// (docs/research/2027-01-01-dependency-audit.md).
+// that release pins minimatch exactly. The audit fixes therefore live in the
+// lock file and package.json overrides, which an alignment round could drop
+// unnoticed (docs/research/2027-01-01-dependency-audit.md). These tests guard
+// every locked minimatch and @isaacs/nonrecursive-glob-match copy.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +30,19 @@ describe('package.json overrides', () => {
     for (const version of versions) {
       const [major, minor, patch] = version.split('.').map(Number);
       expect(major > 11 || (major === 11 && (minor > 0 || patch >= 25)), version).toBe(true);
+    }
+  });
+
+  it('keeps every locked @isaacs/nonrecursive-glob-match copy at or above 1.1.11', () => {
+    // GHSA-69rp-mmxg-f33g is fixed in 1.1.11.
+    const versions = lockedVersions('@isaacs/nonrecursive-glob-match');
+    expect(versions.length).toBeGreaterThan(0);
+    for (const version of versions) {
+      const [major, minor, patch] = version.split('.').map(Number);
+      expect(
+        major > 1 || (major === 1 && (minor > 1 || (minor === 1 && patch >= 11))),
+        version
+      ).toBe(true);
     }
   });
 });

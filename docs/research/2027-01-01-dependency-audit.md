@@ -1,18 +1,42 @@
 # Dependency audit, 2027-01-01
 
 Evaluation of the open `npm audit` findings and Dependabot alert #8
-(AGENTS.md §10). Checked against commit `1c2ced0`, Node 26.15.1, npm 11.21.3,
-pi 1.12.0 (installed) and the pi devDependencies at 1.12.0.
+(AGENTS.md §10). Base for the findings: commit `1c2ced0`. Dependency
+after-state described below: commit `8c5f756` (`c8806a5` introduced the fixes;
+`8c5f756` moved minimatch 11.0.33 → 11.0.31 and glob-match 1.1.15 → 1.1.14).
+`npm audit` was re-run after that move at 2027-01-01T09:02:05Z: 0
+vulnerabilities, exit 0. Later docs-/test-only follow-up commits do not change
+the dependency after-state; the verification report records the final HEAD.
+Checked with Node 26.15.1, npm 11.21.3, pi 1.12.0 (installed) and the pi
+devDependencies at 1.12.0.
 
 ## Result
 
-All findings are in development dependencies only. `@earendil-works/pi-coding-agent`
-is also a `peerDependency` of the published package (`>=1.10.0`), so an install
-that resolves this peer gets the affected packages through the host's own tree
-(1.12.0 depends on exactly `minimatch` `11.0.13`), which this repository's lock
-and `overrides` do not change. All findings in this repository's install are
-fixed by an in-range lock refresh of `ws` and two exact `overrides` pins. No
-finding is left as accepted risk. No alert was dismissed or changed on GitHub.
+All findings in **this repository's install** are in development dependencies
+only; none is bundled into `dist/`. This is not a statement about a consumer's
+host tree. The published package declares peerDependencies on
+`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` (`>=1.10.0`),
+`@earendil-works/pi-tui` and `typebox`. The host resolves those peers, and this
+repository's root `overrides` do not propagate to consumers.
+
+Verified peer/host-tree reachability:
+
+- `@earendil-works/pi-coding-agent` 1.12.0 depends on exactly `minimatch`
+  `11.0.13`. A host installing that release without its own override therefore
+  gets an exact vulnerable pin, not a range that could resolve to a patched
+  version. A host whose pi release resolves `minimatch` `>=11.0.25` is not
+  affected by these minimatch advisories; only a pi release can change the exact
+  pin.
+- `@earendil-works/pi-ai` 1.12.0 → `@google/genai` 3.6.1 → `ws` `^8.21.0`
+  is a real regular-dependency chain. The host's resolved `ws` version determines
+  exposure. `openai`, also a pi-ai dependency, lists `ws` only as an optional
+  peer dependency.
+- `@earendil-works/pi-tui` 1.12.0 and `typebox` bring no affected package in
+  the inspected registry metadata and this repository's lock tree.
+
+All findings in this repository's install are fixed by an in-range lock refresh
+of `ws` and two exact `overrides` pins. No finding is left as accepted risk. No
+alert was dismissed or changed on GitHub.
 
 ## `npm audit` before and after
 
@@ -104,7 +128,8 @@ or removed, and none moved down.
 | `brace-expansion` (hoisted) | 5.1.0 | 5.1.6 | `minimatch` 11.0.31 requires `^5.1.6` |
 
 `package.json` gains the two override pins. `test/package-overrides.test.ts`
-fails if any locked `minimatch` copy is older than 11.0.25.
+fails if any locked `minimatch` copy is older than 11.0.25 or any locked
+`@isaacs/nonrecursive-glob-match` copy is older than 1.1.11.
 
 ## Version choice
 
@@ -113,9 +138,12 @@ instead of the newest releases, 11.0.33 and 1.1.15:
 
 - Both are at or above the advisory floors (`minimatch` 11.0.25, glob-match
   1.1.11).
-- The npm registry shows both as published by GitHub Actions with SLSA
-  provenance (`https://slsa.dev/provenance/v1`), the same as the newer ones.
-  The attestation signatures were not verified here.
+- The npm registry advertises SLSA provenance attestations (`predicateType`
+  `https://slsa.dev/provenance/v1`) for both pinned releases and both newer
+  ones. Commands, exact timestamps and attestation URLs are recorded in
+  `docs/research/2027-01-01-npm-metadata.md`. The attestation signatures were
+  not verified, and the inspected metadata does not establish the publisher, so
+  no GitHub Actions publisher claim is made.
 - They are a few days older than the publications of 2026-12-31: 11.0.31 is
   from 2026-12-29 and 1.1.14 from 2026-12-28.
 
