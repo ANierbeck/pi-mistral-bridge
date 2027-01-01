@@ -78,8 +78,10 @@
     "vitest": "^5.1.1"
   },
   "overrides": {
+    "minimatch": "11.0.31",
+    "@isaacs/nonrecursive-glob-match": "1.1.14",
     "@stryker-mutator/core": {
-      "minimatch": "^11.0.13",
+      "minimatch": "11.0.31",
       "typed-rest-client": "2.3.0"
     }
   },
