@@ -181,6 +181,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * The file path of a tool call input. Vibe serializes effect inputs by alias
  * (ProtocolModel `to_camel` with `serialize_by_alias=True`, dumped by_alias),
  * so the wire key is `filePath`; `file_path` is kept as a fallback.
+ * Verified against vibe-acp 3.2.3 and 3.2.10 source; see
+ * docs/research/2027-01-01-askvibe-rawinput-wire-keys.md.
  */
 function extractFilePath(rawInput: Record<string, unknown>): string | undefined {
   for (const key of ['filePath', 'file_path']) {
@@ -194,11 +196,21 @@ function extractFilePath(rawInput: Record<string, unknown>): string | undefined 
 function permissionPreview(rawInput: unknown): string {
   if (!isPlainObject(rawInput)) return '';
   const parts: string[] = [];
-  for (const key of ['command', 'file_path', 'path', 'pattern']) {
-    // The file path is read via extractFilePath: Vibe sends the alias
-    // `filePath` on the wire, `file_path` only as a fallback.
-    const value = key === 'file_path' ? extractFilePath(rawInput) : rawInput[key];
+  for (const key of ['command', 'path', 'pattern']) {
+    const value = rawInput[key];
     if (typeof value === 'string' && value.length > 0) parts.push(`${key}: ${value}`);
+  }
+  // File path: Vibe sends the camelCase alias `filePath` on the wire (verified
+  // against vibe-acp 3.2.3 and 3.2.10, see
+  // docs/research/2027-01-01-askvibe-rawinput-wire-keys.md); `file_path` is a
+  // defensive fallback. Label the preview with the key actually read; when both
+  // are present, show only `filePath`.
+  const wireValue = rawInput['filePath'];
+  const fallbackValue = rawInput['file_path'];
+  if (typeof wireValue === 'string' && wireValue.length > 0) {
+    parts.push(`filePath: ${wireValue}`);
+  } else if (typeof fallbackValue === 'string' && fallbackValue.length > 0) {
+    parts.push(`file_path: ${fallbackValue}`);
   }
   if (parts.length === 0) {
     const json = JSON.stringify(rawInput);

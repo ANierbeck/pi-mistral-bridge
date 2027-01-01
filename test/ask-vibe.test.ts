@@ -1366,7 +1366,7 @@ describe('ask_vibe rawInput wire keys (Vibe sends effect inputs by alias: filePa
       const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
       await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
       expect(ui.selectCalls).toHaveLength(1);
-      expect(ui.selectCalls[0].title).toContain('file_path: /tmp/wire-secret.ts');
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/wire-secret.ts');
     } finally {
       await h.manager.dispose();
     }
@@ -1392,6 +1392,67 @@ describe('ask_vibe rawInput wire keys (Vibe sends effect inputs by alias: filePa
     try {
       const result = await execAsk(h, { question: 'q' });
       expect(result.details.filesTouched).toEqual(['/tmp/primary.ts']);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('shows only one preview line when both filePath and file_path are present, labelled filePath', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-both',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: '/tmp/primary.ts', file_path: '/tmp/legacy.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-both');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/primary.ts');
+      expect(ui.selectCalls[0].title).not.toContain('file_path:');
+      expect(ui.selectCalls[0].title).not.toContain('/tmp/legacy.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('VERIFICATION: deduplicates the same path sent once as filePath and once as file_path in filesTouched', async () => {
+    // Prediction: this should pass immediately — collectFilePath already dedup
+    // via files.includes(filePath). This is a verification test, not red-first.
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/same-path.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't2',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { file_path: '/tmp/same-path.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/same-path.ts']);
     } finally {
       await h.manager.dispose();
     }
