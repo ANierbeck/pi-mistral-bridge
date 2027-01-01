@@ -192,13 +192,41 @@ function extractFilePath(rawInput: Record<string, unknown>): string | undefined 
   return undefined;
 }
 
+// C0 and C1 control characters, DEL, U+2028 and U+2029. Built with String.raw
+// and the RegExp constructor like src/diagnostic-text.ts so no-control-regex
+// stays quiet.
+const DISPLAY_CONTROL_CHAR_RE = new RegExp(
+  String.raw`[\u0000-\u001f\u007f-\u009f\u2028\u2029]`,
+  'g'
+);
+
+/**
+ * Display sanitiser for user-visible text that carries Vibe-controlled input
+ * (permission preview, files-touched list — Sourcery 5118952843): a requested
+ * path must not inject raw control characters into the UI. Newline, tab and
+ * carriage return become the visible escapes \n, \t, \r; every other control
+ * character becomes \uXXXX. Used ONLY for display — rawInput,
+ * details.filesTouched and the dedup in collectFilePath keep the raw value,
+ * so no allow/deny or collection decision ever sees a sanitised string.
+ */
+function sanitizeDisplayText(value: string): string {
+  return value.replace(DISPLAY_CONTROL_CHAR_RE, (char) => {
+    if (char === '\n') return '\\n';
+    if (char === '\t') return '\\t';
+    if (char === '\r') return '\\r';
+    return '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0');
+  });
+}
+
 /** Short preview of a tool call's input for the permission dialog (command / paths / raw JSON, capped). */
 function permissionPreview(rawInput: unknown): string {
   if (!isPlainObject(rawInput)) return '';
   const parts: string[] = [];
   for (const key of ['command', 'path', 'pattern']) {
     const value = rawInput[key];
-    if (typeof value === 'string' && value.length > 0) parts.push(`${key}: ${value}`);
+    if (typeof value === 'string' && value.length > 0) {
+      parts.push(`${key}: ${sanitizeDisplayText(value)}`);
+    }
   }
   // File path: Vibe sends the camelCase alias `filePath` on the wire (verified
   // against vibe-acp 3.2.3 and 3.2.10, see
@@ -208,13 +236,18 @@ function permissionPreview(rawInput: unknown): string {
   const wireValue = rawInput['filePath'];
   const fallbackValue = rawInput['file_path'];
   if (typeof wireValue === 'string' && wireValue.length > 0) {
-    parts.push(`filePath: ${wireValue}`);
+    parts.push(`filePath: ${sanitizeDisplayText(wireValue)}`);
   } else if (typeof fallbackValue === 'string' && fallbackValue.length > 0) {
-    parts.push(`file_path: ${fallbackValue}`);
+    parts.push(`file_path: ${sanitizeDisplayText(fallbackValue)}`);
   }
   if (parts.length === 0) {
     const json = JSON.stringify(rawInput);
-    if (json) parts.push(json.length > 400 ? `${json.slice(0, 400)}…` : json);
+    if (json) {
+      // JSON.stringify escapes C0 controls already, but not DEL, C1 or
+      // U+2028/U+2029 — sanitise the fallback too.
+      const safe = sanitizeDisplayText(json);
+      parts.push(safe.length > 400 ? `${safe.slice(0, 400)}…` : safe);
+    }
   }
   return parts.length > 0 ? `\n${parts.join('\n')}` : '';
 }
@@ -240,7 +273,7 @@ function formatAnswer(
     : answer;
   if (files.length > 0) {
     if (text.length > 0 && !text.endsWith('\n')) text += '\n';
-    text += `\nFiles touched by Vibe:\n${files.map((f) => `- ${f}`).join('\n')}`;
+    text += `\nFiles touched by Vibe:\n${files.map((f) => `- ${sanitizeDisplayText(f)}`).join('\n')}`;
   }
   if (text.length === 0) text = '(vibe-acp returned no text answer)';
   return { text, truncated };
@@ -527,6 +560,12 @@ export class AskVibeManager {
     const session = proc.getSession(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
     const title = params.toolCall.title ?? info?.title ?? 'Vibe requests permission';
+    // A permission request can arrive without a preceding tool_call update, so
+    // no cached info exists (the issue-#91 shape — Sourcery 5118952846): fall
+    // back to the request's own rawInput so the preview still shows the path.
+    // permissionPreview reads the wire keys filePath first, file_path fallback
+    // — the same order as extractFilePath.
+    const previewRawInput = info === undefined ? params.toolCall.rawInput : info.rawInput;
     const allowOnce = pickOption(params.options, PERMISSION_OPTION_ALLOW_ONCE);
     const rejectOnce = pickOption(params.options, PERMISSION_OPTION_REJECT_ONCE);
     const selected = (option: acp.PermissionOption): acp.RequestPermissionResponse => ({
@@ -553,7 +592,7 @@ export class AskVibeManager {
     // so a pending dialog can never outlive the call: on abort Pi dismisses it.
     // No extra timeout is set — the signal already bounds the dialog to the call.
     const picked = await select(
-      `${title}${permissionPreview(info?.rawInput)}`,
+      `${title}${permissionPreview(previewRawInput)}`,
       labels,
       signal ? { signal } : undefined
     );

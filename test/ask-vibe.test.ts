@@ -1498,3 +1498,151 @@ describe('ask_vibe rawInput wire keys (Vibe sends effect inputs by alias: filePa
     }
   });
 });
+
+// ------------------------------------------- Sourcery review follow-ups (PR #153)
+// Findings 5118952843 (control characters in displayed paths) and 5118952846
+// (permission preview without cached tool-call info), plus the
+// decision-invariance guard for the display sanitiser.
+
+describe('ask_vibe review follow-ups: display sanitisation + preview fallback (Sourcery 5118952843/5118952846)', () => {
+  // A requested path with an embedded newline, tab, carriage return, terminal
+  // escape, DEL, a C1 control and U+2028 — the shape of Sourcery 5118952843.
+  const maliciousPath = '/tmp/report.ts\nFAKE\tallow\rall\u001b[0m\u007f\u0085\u2028';
+  const escapedPath = '/tmp/report.ts\\nFAKE\\tallow\\rall\\u001b[0m\\u007f\\u0085\\u2028';
+
+  /** True when `s` contains a raw C0/C1 control character, DEL, U+2028 or U+2029. */
+  const hasControlChars = (s: string): boolean =>
+    Array.from(s).some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+    });
+
+  it('Sourcery 5118952843: a path with newline + terminal-control characters never reaches the permission preview or files-touched output unescaped', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-evil',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: maliciousPath },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-evil');
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      const result = await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      const title = ui.selectCalls[0].title;
+      // the raw path (real newline, tab, ESC, DEL, C1, U+2028) must not appear verbatim
+      expect(title).not.toContain(maliciousPath);
+      // the escaped form is displayed instead
+      expect(title).toContain('filePath: ' + escapedPath);
+      // no raw C0/C1/DEL/U+2028/U+2029 outside the preview's own separator newlines
+      expect(hasControlChars(title.split('\n').join(''))).toBe(false);
+      // no raw newline from the path: only the one preview separator remains
+      expect(title.split('\n')).toHaveLength(2);
+      // files-touched output in the answer text
+      const text = result.content[0].text;
+      expect(text).toContain('Files touched by Vibe:');
+      expect(text).not.toContain(maliciousPath);
+      expect(text).toContain('- ' + escapedPath);
+      const filesSection = text.slice(text.indexOf('Files touched by Vibe:'));
+      expect(hasControlChars(filesSection.split('\n').join(''))).toBe(false);
+      expect(filesSection.split('\n')).toHaveLength(2);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('Sourcery 5118952846: a permission request without a preceding tool_call update shows the path from params.toolCall.rawInput', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      // NO tool_call update for these ids: the bridge has no cached info.
+      await requestPermission(fake, params.sessionId, 'tc-nocache', {
+        title: 'read_file',
+        rawInput: { filePath: '/tmp/no-cache.ts' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-nocache-legacy', {
+        title: 'read_file',
+        rawInput: { file_path: '/tmp/no-cache-legacy.ts' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(2);
+      // filePath first, file_path fallback — the wire-key order of extractFilePath
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/no-cache.ts');
+      expect(ui.selectCalls[1].title).toContain('file_path: /tmp/no-cache-legacy.ts');
+      // the decision still works without cached info
+      for (const r of h.fake.agents[0].permissionRequests) {
+        expect(r.response).toEqual({
+          outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+        });
+      }
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('decision invariance: the sanitised display keeps the raw path for logic and changes no allow/deny decision', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      for (const toolCallId of ['tc-evil-allow', 'tc-evil-reject']) {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId,
+          title: 'read_file',
+          status: 'pending',
+          rawInput: { filePath: maliciousPath },
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+        });
+        await requestPermission(fake, params.sessionId, toolCallId);
+      }
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      // first dialog: Allow once; second dialog: Reject once
+      let dialog = 0;
+      const ui = makeCtx({
+        hasUI: true,
+        pick: (o) => {
+          dialog += 1;
+          return dialog === 1 ? o[0] : o[o.length - 1];
+        },
+      });
+      const result = await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      const requests = h.fake.agents[0].permissionRequests;
+      expect(requests).toHaveLength(2);
+      // the allow/deny decisions are exactly the user's picks — the display
+      // sanitisation changed nothing
+      expect(requests[0].response).toEqual({
+        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      });
+      expect(requests[1].response).toEqual({
+        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      });
+      // the raw path is still what the logic sees: filesTouched keeps the RAW
+      // value (collection and dedup decide on raw strings, never display text)
+      expect(result.details.filesTouched).toEqual([maliciousPath]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});
