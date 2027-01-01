@@ -516,7 +516,9 @@ to anything under Vibe's own directory.
 - `vibe-acp` **3.2.3** (primary verification target): the release integration
   runs for 0.4.0, 0.5.1, 0.6.0 and 0.6.1 ran against it (`docs/research/`).
   Each of these runs has an entry below with its note and what it did and did
-  not cover. Behaviour of Vibe versions not listed here is unverified.
+  not cover. Behaviour of Vibe versions not listed here is unverified, apart
+  from limited observations explicitly cited in this README and the linked
+  research notes.
 - `vibe-acp` **3.1.4** (base ACP surface; 2.25.8 also exercised) —
   evidence and wire traces in
   [docs/research/2026-11-24-vibe-acp-surface.md](docs/research/2026-11-24-vibe-acp-surface.md).
@@ -547,8 +549,9 @@ to anything under Vibe's own directory.
   `reject_once` for a `read_file` outside the allowed prefixes, headless
   authentication with a Mistral account sign-in and the `initialize`
   identification. Not covered: Pi tools (none were offered), a forced token
-  refresh and the heartbeat, whose live check was inconclusive (tested against
-  the fake ACP agent).
+  refresh and the heartbeat. The live heartbeat check was inconclusive; the
+  unit tests against the in-process fake ACP agent are separate unit evidence
+  and do not make the live attempt conclusive.
 - `vibe-acp` **3.2.3** (2026-12-23): release 0.5.1 run
   ([run note](docs/research/2026-12-23-release-0-5-1-integration-run.md)): 3
   prompts on `devstral-small`, a script driving the ACP process, model discovery
