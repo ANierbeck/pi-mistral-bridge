@@ -411,12 +411,13 @@ describe('redaction of credential shapes on screen, in an error record and in th
     }
   });
 
-  // Sourcery follow-up on PR #151: the shared test above only asserts the absence
-  // of CREDENTIAL, so for an announcer-free pair it could pass with the pair value
-  // still visible. Exact output proves the whole pair, `xyz` included, is redacted
-  // in every sink: screen, error record and debug log.
+  // Sourcery follow-up on PR #151: the shared test above asserts only the absence
+  // of CREDENTIAL and the presence of the '<redacted>' marker, so for an
+  // announcer-free pair it could pass with the pair value still visible. Exact
+  // output proves the whole pair, `xyz` included, is redacted in every sink:
+  // screen, error record and debug log.
   it.each(ANNOUNCER_FREE_PAIRS)(
-    'redacts the whole %s, pair value included, in every sink',
+    'redacts %s completely, pair value included, in every sink',
     (_shape, text) => {
       expect(safeDiagnosticText(text)).toBe('<redacted>');
       expect(sanitiseMessage(text)).toBe('<redacted>');
