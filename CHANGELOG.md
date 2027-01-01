@@ -52,6 +52,11 @@ Semantic Versioning.
   `docs/research/2027-01-01-askvibe-rawinput-wire-keys.md`); no live ACP
   integration run was performed. Found during the provider-mode permission
   review.
+- AskVibe no longer shows raw control characters from Vibe-controlled text in
+  the permission dialog (title, option labels, preview), the files-touched list,
+  error texts and the result details: they appear as visible escapes. The
+  streamed answer is unchanged. A permission request without a preceding tool
+  call now shows the requested path in its preview.
 - An otherwise allowed provider-mode permission request whose options omit the
   wanted exact optionId is still answered `cancelled`, but no longer silently:
   exactly one sanitised error `permission-anomaly` record with constant text is

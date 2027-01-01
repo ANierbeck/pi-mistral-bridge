@@ -1645,4 +1645,177 @@ describe('ask_vibe review follow-ups: display sanitisation + preview fallback (S
       await h.manager.dispose();
     }
   });
+
+  // Newline, terminal escape and U+2028 in the other Vibe-controlled strings.
+  const evil = 'x\nFAKE\u001b[2J\u2028y';
+  const escaped = 'x\\nFAKE\\u001b[2J\\u2028y';
+
+  it('escapes control characters in the permission dialog title, from the request and from the cached tool_call', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-request-title', {
+        title: `request ${evil}`,
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-cached-title',
+        title: `cached ${evil}`,
+        status: 'pending',
+      });
+      await requestPermission(fake, params.sessionId, 'tc-cached-title');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls.map((c) => c.title)).toEqual([
+        `request ${escaped}`,
+        `cached ${escaped}`,
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  const evilOptions: acp.PermissionOption[] = [
+    { optionId: PERMISSION_OPTION_ALLOW_ONCE, name: `allow ${evil}`, kind: 'allow_once' },
+    { optionId: 'allow_always', name: `always ${evil}`, kind: 'allow_always' },
+    { optionId: PERMISSION_OPTION_REJECT_ONCE, name: `reject ${evil}`, kind: 'reject_once' },
+  ];
+
+  it('escapes control characters in the permission option labels', async () => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-labels', {}, evilOptions);
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].options).toEqual([
+        `allow ${escaped}`,
+        `always ${escaped} (this Pi session)`,
+        `reject ${escaped}`,
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { index: 0, optionId: PERMISSION_OPTION_ALLOW_ONCE },
+    { index: 1, optionId: PERMISSION_OPTION_ALLOW_ONCE }, // persisting → allow_once (ADR-0028)
+    { index: 2, optionId: PERMISSION_OPTION_REJECT_ONCE },
+  ])(
+    'picking shown label $index of options with control characters answers $optionId',
+    async ({ index, optionId }) => {
+      const script: PromptScript = async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'tc-pick', {}, evilOptions);
+        return { stopReason: 'end_turn' };
+      };
+      const h = makeHarness({ promptScript: script });
+      try {
+        const ui = makeCtx({ hasUI: true, pick: (o) => o[index] });
+        await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+        expect(h.fake.agents[0].permissionRequests[0].response).toEqual({
+          outcome: { outcome: 'selected', optionId },
+        });
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('escapes control characters in details.lastTool of progress updates and the result', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-last',
+        title: evil,
+        status: 'pending',
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const updates: Array<string | undefined> = [];
+      const result = await execAsk(
+        h,
+        { question: 'q' },
+        { onUpdate: (partial) => updates.push(partial.details.lastTool) }
+      );
+      expect(updates).toEqual([escaped]);
+      expect(result.details.lastTool).toBe(escaped);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error text of a failed prompt', async () => {
+    const h = makeHarness({
+      promptScript: async () => {
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: escaped }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error notice of an aborted call, but not in the partial answer', async () => {
+    const controller = new AbortController();
+    const h = makeHarness({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'line 1\nline 2' },
+        });
+        controller.abort();
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' }, { signal: controller.signal });
+      expect(result.content).toEqual([
+        { type: 'text', text: `${escaped}\n\nPartial answer:\n\nline 1\nline 2` },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error text of a failed session setup', async () => {
+    const h = makeHarness({
+      onSessionNew: async () => {
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: escaped }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in details.vibeModeId and details.modeNote', async () => {
+    const h = makeHarness({
+      promptScript: answerScript('ok'),
+      availableModes: [],
+      currentModeId: evil,
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.vibeModeId).toBe(escaped);
+      expect(result.details.modeNote).toContain(`"${escaped}"`);
+      expect(hasControlChars(result.details.modeNote)).toBe(false);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
 });

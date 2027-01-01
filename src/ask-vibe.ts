@@ -202,10 +202,12 @@ const DISPLAY_CONTROL_CHAR_RE = new RegExp(
 
 /**
  * Display sanitiser for user-visible text that carries Vibe-controlled input
- * (permission preview, files-touched list — Sourcery 5118952843): a requested
- * path must not inject raw control characters into the UI. Newline, tab and
- * carriage return become the visible escapes \n, \t, \r; every other control
- * character becomes \uXXXX. Used ONLY for display — rawInput,
+ * (permission dialog title, option labels and preview, files-touched list,
+ * error texts, `details.lastTool` / `vibeModeId` / `modeNote` — Sourcery
+ * 5118952843): Vibe must not inject raw control characters into the UI. The
+ * streamed answer is markdown content and is deliberately not passed through.
+ * Newline, tab and carriage return become the visible escapes \n, \t, \r; every
+ * other control character becomes \uXXXX. Used ONLY for display — rawInput,
  * details.filesTouched and the dedup in collectFilePath keep the raw value,
  * so no allow/deny or collection decision ever sees a sanitised string.
  */
@@ -445,11 +447,11 @@ export class AskVibeManager {
         // not actually set. With nothing advertised, the resolver echoes the
         // request as a last resort and set is false — report the session's
         // current mode (or an explicit unknown) instead.
-        details.vibeModeId = resolution.set
-          ? resolution.modeId
-          : (modes?.currentModeId ?? 'unknown');
+        details.vibeModeId = sanitizeDisplayText(
+          resolution.set ? resolution.modeId : (modes?.currentModeId ?? 'unknown')
+        );
         if (resolution.note) {
-          details.modeNote = resolution.note;
+          details.modeNote = sanitizeDisplayText(resolution.note);
           this.errorSink({
             severity: 'warning',
             category: 'ask-vibe',
@@ -483,7 +485,7 @@ export class AskVibeManager {
             });
           } else if (event.type === 'tool_call') {
             collectFilePath(event.toolCall.rawInput, details.filesTouched);
-            details.lastTool = event.toolCall.title ?? event.toolCall.name;
+            details.lastTool = sanitizeDisplayText(event.toolCall.title ?? event.toolCall.name);
             hooks.onUpdate?.({
               content: [{ type: 'text', text: previewText(answer) }],
               details: { ...details },
@@ -517,9 +519,8 @@ export class AskVibeManager {
         // After a user abort Vibe may also exit or fail the prompt instead of
         // settling it. The signal alone decides: 'aborted' (abort watchdog) is only
         // raised by session.cancel(), which runs only from onAbort above.
-        const text = hooks.signal?.aborted
-          ? abortedText(classified.message, answer, details)
-          : classified.message;
+        const notice = sanitizeDisplayText(classified.message);
+        const text = hooks.signal?.aborted ? abortedText(notice, answer, details) : notice;
         return { content: [{ type: 'text', text }], details, isError: true };
       } finally {
         hooks.signal?.removeEventListener('abort', onAbort);
@@ -531,7 +532,8 @@ export class AskVibeManager {
       // setup failures: disposed manager, dead child, failed session/new, …
       const classified = classifyAcpError(error);
       details.error = classified.kind;
-      return { content: [{ type: 'text', text: classified.message }], details, isError: true };
+      const text = sanitizeDisplayText(classified.message);
+      return { content: [{ type: 'text', text }], details, isError: true };
     } finally {
       this.uiState = { hasUI: false };
     }
@@ -584,15 +586,17 @@ export class AskVibeManager {
     if (grantKey !== undefined && this.sessionGrants.has(grantKey) && allowOnce) {
       return selected(allowOnce);
     }
-    // persisting options are labelled with what they really do here
-    const labels = params.options.map((o) =>
-      isPersistingOption(o) ? `${o.name} (this Pi session)` : o.name
-    );
+    // persisting options are labelled with what they really do here; the picked
+    // label is looked up in this same array, the answer carries the optionId
+    const labels = params.options.map((o) => {
+      const name = sanitizeDisplayText(o.name);
+      return isPersistingOption(o) ? `${name} (this Pi session)` : name;
+    });
     // The call's AbortSignal is passed through (Pi 1.6.0 ExtensionUIDialogOptions),
     // so a pending dialog can never outlive the call: on abort Pi dismisses it.
     // No extra timeout is set — the signal already bounds the dialog to the call.
     const picked = await select(
-      `${title}${permissionPreview(previewRawInput)}`,
+      `${sanitizeDisplayText(title)}${permissionPreview(previewRawInput)}`,
       labels,
       signal ? { signal } : undefined
     );

@@ -100,6 +100,8 @@ export interface FakeBehavior {
    * to advertise no modes; `omitModes` drops the whole `modes` field.
    */
   availableModes?: acp.SessionMode[] | undefined;
+  /** The `modes.currentModeId` of `session/new`; default 'ask'. */
+  currentModeId?: string | undefined;
   /** When true, the `session/new` response carries no `modes` field at all. */
   omitModes?: boolean | undefined;
   /** When set, the fake agent's initialize handler throws (start must not orphan the child). */
@@ -202,7 +204,7 @@ export function startFakeAgent(opts: FakeAgentOptions): FakeAgent {
       };
       if (!behavior.omitModes) {
         response.modes = {
-          currentModeId: 'ask',
+          currentModeId: behavior.currentModeId ?? 'ask',
           availableModes: behavior.availableModes ?? [
             { id: 'ask', name: 'Ask' },
             { id: 'accept-edits', name: 'Accept edits' },
