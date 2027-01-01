@@ -42,6 +42,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- AskVibe (ADR-0004) missed read paths in permission previews and the
+  changed-files list: Vibe serializes effect inputs by alias, so
+  `FileReadEffectInput.file_path` arrives on the wire as `filePath`, which the
+  rawInput readers in `src/ask-vibe.ts` did not recognize. Both now read
+  `filePath` first and fall back to `file_path`. Found during the provider-mode
+  permission review.
 - An otherwise allowed provider-mode permission request whose options omit the
   wanted exact optionId is still answered `cancelled`, but no longer silently:
   exactly one sanitised error `permission-anomaly` record with constant text is

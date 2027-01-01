@@ -1320,3 +1320,120 @@ describe('ask_vibe edge branches', () => {
     }
   });
 });
+
+describe('ask_vibe rawInput wire keys (Vibe sends effect inputs by alias: filePath primary, file_path fallback)', () => {
+  it('collects a read path sent with the camelCase wire key filePath into filesTouched and the answer', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/wire-read.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'read it' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/wire-read.ts']);
+      expect(result.content[0].text).toContain('/tmp/wire-read.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('shows the read path in the permission dialog preview when rawInput uses the wire key filePath', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-wire',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: '/tmp/wire-secret.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-wire');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      expect(ui.selectCalls[0].title).toContain('file_path: /tmp/wire-secret.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('prefers the wire key filePath over file_path when both are present', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/primary.ts', file_path: '/tmp/legacy.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/primary.ts']);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('keeps the file_path fallback and ignores tool calls with neither key', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'write_file',
+        status: 'in_progress',
+        rawInput: { file_path: '/tmp/legacy-fallback.ts', content: '...' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.write' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't2',
+        title: 'bash',
+        status: 'in_progress',
+        rawInput: { command: 'ls' }, // neither filePath nor file_path
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't3',
+        title: 'read',
+        status: 'in_progress',
+        rawInput: { path: '/tmp/preview-only.ts' }, // 'path' is preview-only, never collected
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/legacy-fallback.ts']);
+      expect(result.content[0].text).toContain('/tmp/legacy-fallback.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});

@@ -177,12 +177,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The file path of a tool call input. Vibe serializes effect inputs by alias
+ * (ProtocolModel `to_camel` with `serialize_by_alias=True`, dumped by_alias),
+ * so the wire key is `filePath`; `file_path` is kept as a fallback.
+ */
+function extractFilePath(rawInput: Record<string, unknown>): string | undefined {
+  for (const key of ['filePath', 'file_path']) {
+    const value = rawInput[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+  return undefined;
+}
+
 /** Short preview of a tool call's input for the permission dialog (command / paths / raw JSON, capped). */
 function permissionPreview(rawInput: unknown): string {
   if (!isPlainObject(rawInput)) return '';
   const parts: string[] = [];
   for (const key of ['command', 'file_path', 'path', 'pattern']) {
-    const value = rawInput[key];
+    // The file path is read via extractFilePath: Vibe sends the alias
+    // `filePath` on the wire, `file_path` only as a fallback.
+    const value = key === 'file_path' ? extractFilePath(rawInput) : rawInput[key];
     if (typeof value === 'string' && value.length > 0) parts.push(`${key}: ${value}`);
   }
   if (parts.length === 0) {
@@ -195,8 +210,8 @@ function permissionPreview(rawInput: unknown): string {
 /** Collects the file path of a tool call input (ADR-0004 changed-files list). */
 function collectFilePath(rawInput: unknown, files: string[]): void {
   if (!isPlainObject(rawInput)) return;
-  const filePath = rawInput['file_path'];
-  if (typeof filePath === 'string' && filePath.length > 0 && !files.includes(filePath)) {
+  const filePath = extractFilePath(rawInput);
+  if (filePath !== undefined && !files.includes(filePath)) {
     files.push(filePath);
   }
 }
