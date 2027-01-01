@@ -601,14 +601,15 @@ to anything under Vibe's own directory.
   types the bridge imports from Pi are identical to 1.11.0. No CLI load or live
   turn was part of this check; the two 0.6.0 runs used Pi 1.11.0, and the later
   0.6.1 run went through Pi 1.12.0.
-- Bundled `@agentclientprotocol/sdk` 2.16.1 (unit suite and build; the 0.4.0
-  run of 2026-12-12 used 2.13.2; the lockfile at `ce2a002` (3.2.3 alignment
-  paid run, 2026-12-12) resolves 2.12.1, and the lockfiles at the named
-  commits of the 3.2.1, 0.5.1, both 0.6.0, and 0.6.1 runs resolve 2.9.1
-  (3.2.1 run, `12c5ab8`) and 2.15.0 (0.5.1 run, `e2c35a3`; both 0.6.0
-  runs, `4187629` and `b961a8c`; 0.6.1 run, `a8b4b7b`) — the installed
-  `node_modules` tree was not recorded for the alignment run or those other
-  lockfile-only runs), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+- Bundled `@agentclientprotocol/sdk` 2.16.1 (unit suite and build; the
+  lockfile at `7c030c2` (0.4.0 run, 2026-12-12) resolves 2.13.2; the
+  lockfile at `ce2a002` (3.2.3 alignment paid run, 2026-12-12) resolves
+  2.12.1, and the lockfiles at the named commits of the 3.2.1, 0.5.1, both
+  0.6.0, and 0.6.1 runs resolve 2.9.1 (3.2.1 run, `12c5ab8`) and 2.15.0
+  (0.5.1 run, `e2c35a3`; both 0.6.0 runs, `4187629` and `b961a8c`; 0.6.1
+  run, `a8b4b7b`) — the installed `node_modules` tree was not recorded for
+  the 0.4.0 run, the alignment run or those other lockfile-only runs),
+  `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 

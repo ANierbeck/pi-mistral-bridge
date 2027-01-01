@@ -58,7 +58,8 @@ release candidate `7c030c2` (main after PR #76).
 ## Verdict
 
 The release candidate passes every ACP-surface, handshake, auth and
-permission-flow check against `vibe-acp` 3.2.3 on the bundled
-`@agentclientprotocol/sdk` 2.13.2. The heartbeat's live trigger is not
-reproducible with sanctioned means within the approved budget; it stays
-unit-pinned. No finding blocks the 0.4.0 release.
+permission-flow check against `vibe-acp` 3.2.3; the lockfile at release
+candidate `7c030c2` resolves `@agentclientprotocol/sdk` 2.13.2, and the
+installed `node_modules` tree was not recorded. The heartbeat's live trigger
+is not reproducible with sanctioned means within the approved budget; it
+stays unit-pinned. No finding blocks the 0.4.0 release.
