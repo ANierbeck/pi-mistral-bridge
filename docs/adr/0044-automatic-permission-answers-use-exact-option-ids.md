@@ -59,7 +59,7 @@ can therefore turn an automatic allow into an outside-workspace grant.
    unchanged.
    Exception: when the call is not a bridge MCP tool and the ADR-0014 read
    allowlist admits it, and `allow_once` is not offered, the exact optionId
-   `allow_once_outside_workspace` is selected.
+   `allow_once_outside_workspace` is selected, but only as limited by point 6.
 2. AskVibe uses exact optionIds for automatically derived `allow_once` and
    `reject_once` answers: headless auto-approve/reject, session-grant
    answers, persisting-option downgrade and abort rejection. An explicit option
@@ -77,6 +77,22 @@ can therefore turn an automatic allow into an outside-workspace grant.
    does not widen the allowlist or admit another tool name.
 5. No minimum Vibe version is required: 3.2.3 offers `allow_once`, which is
    selected as before.
+6. A provider-mode read is decided on two paths, because they can differ:
+   - The recorded location (the `tool_call` update) must pass the ADR-0014
+     check, as before. When the request itself carries locations, those must
+     pass the same check too (all absolute, all under an allowed prefix, none
+     denied; kind and tool name as recorded). Otherwise the answer is
+     `reject_once` with the anomaly record.
+   - `allow_once_outside_workspace` is selected only when the request carries
+     locations and both checks pass. A request without locations that offers no
+     `allow_once` is answered `cancelled`.
+
+   Why: Vibe 3.2.10 builds the recorded location from the raw model argument
+   without expanding `~` and joins it to the session cwd, while the harness
+   expands `~` and reads the expanded file once approved. The permission
+   request carries the resolved path. A filter on the `~` character would not
+   help, since `~/..` normalizes the `~` away. Evidence:
+   `docs/research/2027-01-01-vibe-3-2-10-permission-surface.md`.
 
 ## Consequences
 
@@ -87,11 +103,19 @@ can therefore turn an automatic allow into an outside-workspace grant.
   more `cancelled` outcomes. This is accepted fail-closed behaviour and must
   be covered by tests.
 - Explicit AskVibe UI behaviour stays compatible, while headless and
-  session-grant automation cannot accidentally choose an outside-workspace
-  grant. A request without `allow_once` for a tool with a session grant shows
+  session-grant automation cannot accidentally choose the separate
+  outside-workspace option. That is not a guarantee about plain `allow_once`,
+  which Vibe also offers for calls that need a permission outside the
+  workspace, for example a shell command. A request without `allow_once` for a tool with a session grant shows
   the dialog again.
 - Provider mode can take an outside-workspace grant for one call, limited to
-  reads under the owner's `providerAllowedReadPaths`.
+  reads whose recorded and request-carried locations are both admitted by the
+  owner's `providerAllowedReadPaths`.
+- A `~`-spelled read of an allowed file outside the workspace is still
+  rejected, because its recorded location fails the check.
+- A request without locations (`vibe-acp` 3.2.3) that offers `allow_once` is
+  still decided on the recorded location alone; point 6 adds no protection
+  there.
 - The final release still needs the owner-approved black-box run on the final
   HEAD or an explicit recorded waiver; source inspection and unit tests are not
   a substitute.

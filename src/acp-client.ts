@@ -633,9 +633,11 @@ function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): To
  * request pending (ADR-0006).
  *
  * ADR-0015: locations are taken from Vibe's tracked `tool_call` /
- * `tool_call_update` payloads (from the request itself for a subagent call).
- * A non-absolute location is rejected (fail closed). Matching is normalized-lexical: location and prefixes are compared
- * after `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
+ * `tool_call_update` payloads (from the request itself for a subagent call);
+ * ADR-0044 additionally runs this check on the request's own locations.
+ * A non-absolute location is rejected (fail closed). Matching is
+ * normalized-lexical: location and prefixes are compared after
+ * `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
  * symlinks are not resolved. ADR-0017: the denied comparison is case-folded,
  * the allowed comparison stays case-sensitive (fail closed on both sides).
  */
@@ -1618,6 +1620,11 @@ export class VibeAcpProcess {
    * the wanted id the answer is `cancelled`. Only an allowlisted read may take
    * `allow_once_outside_workspace` when `allow_once` is not offered.
    *
+   * ADR-0044: locations carried by the request must pass the allowlist too, and
+   * the outside option needs them. The recorded location is built from the raw
+   * model argument (`~` unexpanded, joined to the cwd), so it can differ from
+   * the file Vibe reads; the request carries the resolved path.
+   *
    * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
    * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
    * ONLY inside the request: no preceding `tool_call` update exists to map
@@ -1637,14 +1644,21 @@ export class VibeAcpProcess {
     // session's server on the same process is not this session's bridge tool
     const bridge = isBridgeToolName(info.toolName, session?.mcpServerName);
     // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
-    const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
+    const requested = params.toolCall.locations ?? [];
+    const readAllowed =
+      !bridge &&
+      isAllowedProviderRead(info, this.providerReadAllowlist) &&
+      (requested.length === 0 ||
+        isAllowedProviderRead({ ...info, locations: requested }, this.providerReadAllowlist));
     const allowed = bridge || readAllowed;
     const wantedId = allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE;
     const offered = (optionId: string): acp.PermissionOption | undefined =>
       params.options.find((o) => o.optionId === optionId);
     const option =
       offered(wantedId) ??
-      (readAllowed ? offered(PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE) : undefined);
+      (readAllowed && requested.length > 0
+        ? offered(PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE)
+        : undefined);
     if (!allowed) {
       // constant text (ADR-0013): neither the Vibe-supplied title nor ids/tool names
       this.onAnomaly({

@@ -45,6 +45,17 @@ session, no prompts and no Mistral allowance consumed.
    tools with an outside-default-scope path. ADR-0014's allowlist is about
    exactly such reads.
 
+6. **The recorded read location can differ from the file that is read.**
+   `vibe/acp/session_updates.py` `_resolved_path` takes `Path(value)` of the
+   raw model argument, joins it to the session cwd and resolves it, without
+   expanding `~`: `~/x` is recorded as `<cwd>/~/x`, and `~/../y/x` loses the
+   `~` altogether. `mistralai-vibe-harness` 0.1.55,
+   `sandbox_helpers/path_policy.py` `resolve_outside_default_scope_path`, does
+   expand `~` and `~/` and reads `<home>/x` once approved. The permission
+   request's `toolCall.locations` carries the resolved path. So a recorded
+   location under `<allowed>` does not prove that the file read is under
+   `<allowed>`.
+
 ## Consequences for the bridge
 
 - Automatic allow/reject selection must use exact optionIds and fail closed
@@ -54,6 +65,8 @@ session, no prompts and no Mistral allowance consumed.
   In AskVibe mode a session grant without `allow_once` on offer shows the
   dialog, and a headless request that cannot be allowed is answered
   `reject_once` when that is offered (owner decision 2027-01-01).
+- Request-carried locations must pass the allowlist in addition to the recorded
+  ones, and the outside option needs them (finding 6, ADR-0044).
 - Request-carried read calls must be tested against ADR-0014's existing
   allowlist: all reported locations absolute, allowed and not denied; missing,
   relative, outside or foreign-name calls fail closed.

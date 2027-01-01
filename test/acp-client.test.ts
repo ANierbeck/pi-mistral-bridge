@@ -1712,6 +1712,96 @@ describe('request_permission exact option ids (ADR-0044)', () => {
       await h.pool.dispose();
     }
   });
+
+  // Vibe records the location from the raw model argument (no `~` expansion);
+  // the request carries the path the tool will really read. Both must pass.
+  it.each([
+    [
+      'a `~`-spelled recorded path and a request location outside the allowlist',
+      `${READ_ROOT}/allowed/~/secret`,
+      `${READ_ROOT}/elsewhere/secret`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path and a denied request location (the `~/..` shape)',
+      `${READ_ROOT}/allowed/x/y`,
+      `${READ_ROOT}/allowed/denied/x/y`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path, no request locations and only the outside option',
+      `${READ_ROOT}/allowed/skill.md`,
+      undefined,
+      outsidePair,
+      cancelled,
+    ],
+    [
+      'an allowed recorded path and an outside request location offered plain allow_once',
+      `${READ_ROOT}/allowed/skill.md`,
+      `${READ_ROOT}/elsewhere/notes.md`,
+      [allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a denied recorded path and an allowed request location',
+      `${READ_ROOT}/allowed/denied/auth.json`,
+      `${READ_ROOT}/allowed/skill.md`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path and an allowed request location',
+      `${READ_ROOT}/allowed/skill.md`,
+      `${READ_ROOT}/allowed/skill.md`,
+      outsidePair,
+      selected('allow_once_outside_workspace'),
+    ],
+    [
+      'an allowed recorded path and no request locations offered plain allow_once',
+      `${READ_ROOT}/allowed/skill.md`,
+      undefined,
+      [allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+  ])('answers a tracked read with %s', async (_label, recorded, requested, options, outcome) => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'effect-tracked',
+          title: 'read_file',
+          status: 'in_progress',
+          kind: 'read',
+          locations: [{ path: recorded }],
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+        });
+        await requestPermission(
+          fake,
+          params.sessionId,
+          'effect-tracked',
+          requested !== undefined ? { locations: [{ path: requested }] } : {},
+          options
+        );
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        outcome,
+      ]);
+      // a rejected call leaves the anomaly record, an allowed one none
+      const rejected = 'optionId' in outcome && outcome.optionId === PERMISSION_OPTION_REJECT_ONCE;
+      expect(h.anomalies).toHaveLength(rejected ? 1 : 0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
 });
 
 describe('cancel + abort watchdog', () => {

@@ -195,9 +195,10 @@ answer is cut at 20,000 characters, and no Pi transcript is sent — the prompt
 is the `question` verbatim. See
 [ADR-0004](docs/adr/0004-askvibe-agent-mode-and-permission-bridge.md).
 Answers the bridge gives on its own (headless, session grant, "Allow always")
-use exactly Vibe's `allow_once` or `reject_once` option, so they never grant
-access outside the workspace
-([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
+use exactly Vibe's `allow_once` or `reject_once` option, so they never select
+the separate outside-workspace option (provider mode's allowlisted read is the
+one exception, see ADR-0014 and
+[ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
 A session grant does not cover a request without `allow_once` (`vibe-acp`
 3.2.10: a file path outside the workspace): the dialog is shown and you can
 still pick the offered option yourself. Without a UI such a request is answered
@@ -465,7 +466,9 @@ to anything under Vibe's own directory.
   ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
   One exception: for a `read_file` call that the allowlist admits, the bridge
   also accepts `allow_once_outside_workspace`, which `vibe-acp` 3.2.10 offers
-  instead of `allow_once` for a path outside the workspace.
+  instead of `allow_once` for a path outside the workspace. Locations carried by
+  the permission request must pass the allowlist too, and the outside option is
+  only accepted when the request carries them.
 - `providerAllowedReadPaths` limits Vibe's own `read_file` builtin only. It is
   not a credential boundary against the model: Pi's own tools stay
   unrestricted in provider mode (ADR-0002).

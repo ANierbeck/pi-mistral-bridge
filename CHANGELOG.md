@@ -22,6 +22,10 @@ Semantic Versioning.
   could have granted access outside the workspace. The one exception is a
   provider-mode `read_file` call admitted by `providerAllowedReadPaths`. A pick
   in the AskVibe dialog is answered as picked.
+- A provider-mode read is also checked against the locations the permission
+  request carries, and `allow_once_outside_workspace` needs them: the recorded
+  location leaves `~` unexpanded, so it could pass the allowlist while Vibe read
+  another file (ADR-0044).
 - A rebuild transcript replays each past tool call and its output as one
   `[bridge record]` in the bridge's voice, after the assistant message that
   made it, instead of the `--- past tool call/result ---` sections that models
