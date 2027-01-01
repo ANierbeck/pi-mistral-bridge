@@ -21,7 +21,23 @@ function lockedVersions(name: string): string[] {
     .map(([, entry]) => entry.version);
 }
 
+/** The root overrides in package.json, which govern fresh dependency resolution. */
+function rootOverrides(): Record<string, unknown> {
+  const pkg: { overrides?: Record<string, unknown> } = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')
+  );
+  return pkg.overrides ?? {};
+}
+
 describe('package.json overrides', () => {
+  it('pins the root overrides used for fresh dependency resolution', () => {
+    // A patched lock alone does not protect a fresh resolution if these drift.
+    expect(rootOverrides()).toMatchObject({
+      minimatch: '11.0.31',
+      '@isaacs/nonrecursive-glob-match': '1.1.14',
+    });
+  });
+
   it('keeps every locked minimatch off the versions with open advisories', () => {
     // GHSA-p9q2-3w37-w9wr affects 11.0.0 - 11.0.24; the older 11.x advisories
     // end below that.
