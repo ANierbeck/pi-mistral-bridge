@@ -249,9 +249,16 @@ is the `question` verbatim. See
   provider runs under `mistral` inside the bridge's process, so its provider
   mapping is not used for those turns. Turns without a thinking-level
   override are not affected. Not verified against such a configuration; see ADR-0024.
-- **Thinking levels other than `off` are unverified on `vibe-acp` 3.2.x.** Small
-  paid runs on 3.2.1 and 3.2.3 covered plain turns, one tool call and the usage
-  reading (see "Verified against" below); no run asked a model to think.
+- **Thinking levels other than `off` have only limited evidence on `vibe-acp`
+  3.2.x.** Small paid runs on 3.2.1 and 3.2.3 covered plain turns, one tool call
+  and the usage reading (see "Verified against" below); the 3.2.1 run requested
+  no level other than `off`. On 3.2.0, thinking output was observed at `low` and
+  `max` ([thinking-levels research](docs/research/2026-12-02-thinking-levels.md)).
+  On 3.2.3, a replay format comparison ran at `high`
+  ([comparison run](docs/research/2026-12-27-transcript-format-comparison.md))
+  and the release 0.6.1 run at `low`
+  ([0.6.1 run](docs/research/2026-12-28-release-0-6-1-integration-run.md));
+  neither set out to verify thinking behaviour.
   Vibe 3.2 rejects `permission = "allow"` in `~/.vibe/config.toml` (`[tools.*]`
   accepts `always`, `never` or `ask`) and then fails `session/new` with error
   `-31002`; no models appear until the value is fixed.
@@ -508,8 +515,8 @@ to anything under Vibe's own directory.
 
 - `vibe-acp` **3.2.3** (primary verification target): the release integration
   runs for 0.4.0, 0.5.1, 0.6.0 and 0.6.1 ran against it (`docs/research/`).
-  The entries below say what was and was not covered. Behaviour of Vibe
-  versions not listed here is unverified.
+  Each of these runs has an entry below with its note and what it did and did
+  not cover. Behaviour of Vibe versions not listed here is unverified.
 - `vibe-acp` **3.1.4** (base ACP surface; 2.25.8 also exercised) —
   evidence and wire traces in
   [docs/research/2026-11-24-vibe-acp-surface.md](docs/research/2026-11-24-vibe-acp-surface.md).
@@ -520,8 +527,8 @@ to anything under Vibe's own directory.
   (ADR-0024), so model discovery works. A paid run of 3 prompts on one model
   ([2026-12-07 run](docs/research/2026-12-07-vibe-3-2-1-paid-turn-run.md))
   passed: plain turns, one tool call over the MCP bridge, and `usage.totalTokens`
-  equal to Vibe's context reading (ADR-0026). Not verified on 3.2.x: a thinking
-  level other than `off`, aborts, parallel sessions and
+  equal to Vibe's context reading (ADR-0026). Not verified by this run: a
+  thinking level other than `off`, aborts, parallel sessions and
   `_meta.lastTurnTotalTokens` (unit-tested only).
 - `vibe-acp` **3.2.3** (2026-12-12): free ACP surface check (handshake,
   `session/new`, MCP wiring, no unauthorized requests) plus a paid run of 3
@@ -531,11 +538,30 @@ to anything under Vibe's own directory.
   list. The builtin-tool visibility research
   ([docs/research/2026-12-12-vibe-builtin-tool-visibility.md](docs/research/2026-12-12-vibe-builtin-tool-visibility.md))
   found the Rust builtin mapping byte-identical between 3.2.1 and 3.2.3.
-  Not verified on 3.2.x: a thinking level other than `off`, aborts, parallel
+  Not verified by this run: a thinking level other than `off`, aborts, parallel
   sessions and `_meta.lastTurnTotalTokens` (unit-tested only).
-- `vibe-acp` **3.2.3** (2026-12-28): release 0.6.1 run through a real Pi, 6 prompts on one
-  model: tool round trip, provoked dead turn, rebuild
-  (`docs/research/2026-12-28-release-0-6-1-integration-run.md`).
+- `vibe-acp` **3.2.3** (2026-12-12): release 0.4.0 run
+  ([run note](docs/research/2026-12-12-release-0-4-integration-run.md)): a free
+  ACP surface check and 5 paid prompts on `devstral-small`, driven by scripts
+  rather than a real Pi. Covered: turns through `MistralProvider`, the immediate
+  `reject_once` for a `read_file` outside the allowed prefixes, headless
+  authentication with a Mistral account sign-in and the `initialize`
+  identification. Not covered: Pi tools (none were offered), a forced token
+  refresh and the heartbeat, whose live check was inconclusive (tested against
+  the fake ACP agent).
+- `vibe-acp` **3.2.3** (2026-12-23): release 0.5.1 run
+  ([run note](docs/research/2026-12-23-release-0-5-1-integration-run.md)): 3
+  prompts on `devstral-small`, a script driving the ACP process, model discovery
+  and the MCP bridge directly, with one call of a synthetic tool. Not covered:
+  `MistralProvider`, Pi's `refreshModels`, rebuild prompts (so the run is no
+  evidence for the 0.5.1 behaviour fixes) and a thinking level other than `off`.
+- `vibe-acp` **3.2.3** (2026-12-28): release 0.6.1 run
+  ([run note](docs/research/2026-12-28-release-0-6-1-integration-run.md)) through
+  a real Pi 1.12.0 in RPC mode, 6 prompts on one model at thinking level `low`:
+  tool round trip, provoked dead turn, rebuild. Not covered: the dead-again path,
+  an abort, a fabricated multi-block response, compaction, AskVibe, model switch
+  and the TUI. The dead turn was provoked by asking for it, and thinking
+  behaviour was not specifically verified.
 - Pi **1.10.0** (2026-12-12): typecheck, unit suite, build, and loading the
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
   models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
