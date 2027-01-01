@@ -80,7 +80,6 @@ describe('VIBE_* env key names (pinned so a Vibe rename fails loudly)', () => {
     const targets = [
       ...readme.matchAll(/`vibe-acp` \*\*([\d.]+)\*\* \(primary verification target/g),
     ].map((match) => match[1]);
-    expect(targets).toEqual(['3.2.3']);
     expect(targets).toEqual([VIBE_VERSION_VERIFIED]);
   });
 });
