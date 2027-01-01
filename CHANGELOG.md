@@ -26,6 +26,11 @@ Semantic Versioning.
 
 ### Fixed
 
+- The primary verification target is now stated as `vibe-acp` 3.2.3, the
+  version the release integration runs ran against, in the README and in
+  `VIBE_VERSION_VERIFIED` (both still said 3.1.4). The config error for a
+  `toolPreTimeoutMs` above 60000 now says that the 60 s budget was observed on
+  3.1.4; it has not been re-measured on a later version.
 - A response that wrote a tool call as text under a line that is exactly
   `[run_typescript]` is now detected as a dead turn and gets the corrective
   prompt, like the `--- run_typescript ---` form. Before, it ended as a normal

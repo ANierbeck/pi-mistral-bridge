@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultErrorSink, type ErrorSink } from './error-log.ts';
 import { defaultPiAgentDir, globalConfigPath, resolvePiAgentDir } from './pi-paths.ts';
-import { VIBE_HOME_ENV_KEY, VIBE_VERSION_VERIFIED } from './vibe-protocol.ts';
+import { VIBE_HOME_ENV_KEY } from './vibe-protocol.ts';
 
 /** Path parts of the project override, relative to the project cwd. */
 export const PROJECT_CONFIG_PATH_PARTS = ['.pi', 'mistral-bridge.json'] as const;
@@ -379,8 +379,8 @@ function applyLayer(
         if (ms > VIBE_TURN_BUDGET_MS) {
           throw new Error(
             `mistral-bridge.json at ${path}: "toolPreTimeoutMs" must not exceed ` +
-              `${VIBE_TURN_BUDGET_MS} ms — Vibe ${VIBE_VERSION_VERIFIED} enforces a hard 60 s per-turn budget ` +
-              `(ADR-0006), got ${ms}`
+              `${VIBE_TURN_BUDGET_MS} ms — Vibe enforces a hard 60 s per-turn budget ` +
+              `(observed on vibe-acp 3.1.4; ADR-0006), got ${ms}`
           );
         }
         draft.toolPreTimeoutMs = ms;

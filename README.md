@@ -506,10 +506,15 @@ to anything under Vibe's own directory.
 
 ## Verified against
 
-- `vibe-acp` **3.1.4** (primary verification target; 2.25.8 also exercised) —
+- `vibe-acp` **3.2.3** (primary verification target): the release integration
+  runs for 0.4.0, 0.5.1, 0.6.0 and 0.6.1 ran against it (`docs/research/`).
+  The entries below say what was and was not covered. Behaviour of Vibe
+  versions not listed here is unverified.
+- `vibe-acp` **3.1.4** (base ACP surface; 2.25.8 also exercised) —
   evidence and wire traces in
   [docs/research/2026-11-24-vibe-acp-surface.md](docs/research/2026-11-24-vibe-acp-surface.md).
-  Behaviour of other Vibe versions is unverified.
+  The hard 60 s per-turn budget on tool calls was observed on this version
+  (ADR-0006) and has not been re-measured on a later one.
 - `vibe-acp` **3.2.1** (2026-12-07): `initialize` and `session/new` succeed and
   report each model's `_meta.thinking_levels` in the form the bridge reads
   (ADR-0024), so model discovery works. A paid run of 3 prompts on one model

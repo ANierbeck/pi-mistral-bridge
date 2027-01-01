@@ -24,10 +24,13 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { AskVibeMode } from './config.ts';
 
-/** The `vibe-acp` version the base surface of this module was verified against;
- * entries added later name a newer version where one applies. */
-export const VIBE_VERSION_VERIFIED = '3.1.4';
-/** Where the observations behind this module live. */
+/** The primary verification target: the `vibe-acp` version the latest release
+ * integration runs ran against (docs/research/), also named in the README
+ * (drift guard in test/vibe-protocol.test.ts). It does not claim that every
+ * entry here was observed on it: the base surface is from 3.1.4, so never
+ * quote this constant as the version of a particular observation. */
+export const VIBE_VERSION_VERIFIED = '3.2.3';
+/** Where the base-surface observations behind this module live. */
 export const VIBE_EVIDENCE_FILE = 'docs/research/2026-11-24-vibe-acp-surface.md';
 
 /**
