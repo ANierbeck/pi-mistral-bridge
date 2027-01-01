@@ -576,6 +576,10 @@ function withoutSecrets(text: string, secrets: ReadonlySet<string>): string {
  * start of a secret for part of an ANSI sequence, and after it, which joins a
  * secret that a sequence splits. Key blocks are looked for twice for the same
  * reason; one that is whole does not decide about the removal.
+ *
+ * The whole string becomes `<redacted>` if it holds a textual header pair
+ * ({@link HEADER_PAIR_TEXT_RE}), or if neither text hides all: it holds a split
+ * pair and, pairs aside, something is redacted only in the text as it is.
  */
 function redactText(text: string, secrets: ReadonlySet<string>): string {
   const hidden = redactKeyBlocks(withoutJoinedSpace(withoutSecrets(text, secrets)));
