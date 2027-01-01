@@ -1246,6 +1246,61 @@ describe('isAllowedProviderRead deny matching (ADR-0017)', () => {
   });
 });
 
+describe('isAllowedProviderRead deny matching under Unicode folding (ADR-0045)', () => {
+  const ROOT = '/tmp/fold-fixture';
+  // The allowed prefix covers every denied entry, so only the deny comparison decides.
+  const allowlist: ProviderReadAllowlist = {
+    allowed: [ROOT],
+    denied: [
+      `${ROOT}/agent/auth.json`,
+      `${ROOT}/agent/sessions`,
+      `${ROOT}/agent/settings.json`,
+      `${ROOT}/stash`,
+      `${ROOT}/files`,
+      `${ROOT}/café`,
+      `${ROOT}/naïve`,
+    ],
+  };
+
+  const read = (path: string): ToolCallInfo => ({
+    title: 'read_file',
+    toolName: 'read_file',
+    rawInput: {},
+    kind: 'read',
+    locations: [{ path }],
+  });
+
+  // Spellings macOS APFS (case-insensitive) resolves to the denied entry.
+  it.each([
+    ['long s in a file name', 'agent/auth.jſon'],
+    ['long s in a directory name', 'agent/ſeſſions/2026.jsonl'],
+    ['long s in settings.json', 'agent/ſettings.json'],
+    ['sharp s for ss', 'agent/seßions/x'],
+    ['capital sharp s for ss', 'agent/seẞions/x'],
+    ['st ligature', 'ﬆash/x'],
+    ['fi ligature', 'ﬁles/x'],
+    ['decomposed spelling of a composed prefix', 'café/x'],
+    ['composed spelling of a decomposed prefix', 'naïve/x'],
+    ['upper-case decomposed spelling', 'CAFÉ'],
+  ])('denies %s', (_label, variant) => {
+    expect(isAllowedProviderRead(read(`${ROOT}/${variant}`), allowlist)).toBe(false);
+  });
+
+  it('does not fold the allowed comparison', () => {
+    const narrow: ProviderReadAllowlist = {
+      allowed: [`${ROOT}/skills`, `${ROOT}/café`],
+      denied: [],
+    };
+    expect(isAllowedProviderRead(read(`${ROOT}/ſkills/a.md`), narrow)).toBe(false);
+    expect(isAllowedProviderRead(read(`${ROOT}/café/a.md`), narrow)).toBe(false);
+  });
+
+  it('still allows a neighbour of a denied entry', () => {
+    expect(isAllowedProviderRead(read(`${ROOT}/agent/auth.jſon.md`), allowlist)).toBe(true);
+    expect(isAllowedProviderRead(read(`${ROOT}/cafe/x`), allowlist)).toBe(true);
+  });
+});
+
 describe('request_permission read allowlist (ADR-0014)', () => {
   const READ_ROOT = '/tmp/pi-mistral-bridge-read-allowlist';
   const READ_ALLOWLIST: ProviderReadAllowlist = {
