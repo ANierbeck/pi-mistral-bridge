@@ -57,6 +57,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0041](0041-dead-response-text-is-replaced-by-a-notice.md) | A dead response's text is replaced by a notice (amends ADR-0010, ADR-0039) | Accepted (2026-12-28) | — |
 | [0042](0042-dead-turn-recovery-in-a-request-without-tools.md) | A request without tools recovers from a dead turn with plain text (amends ADR-0010, ADR-0039) | Accepted (2026-12-29) | — |
 | [0043](0043-dead-turn-detector-recognises-bracketed-run-typescript.md) | Dead-turn detector recognises a bracketed run_typescript header (amends ADR-0010, ADR-0039) | Accepted (2026-12-29) | — |
+| [0044](0044-automatic-permission-answers-use-exact-option-ids.md) | Automatic permission answers use exact option IDs | Proposed (2027-01-01) | — |
 
 ## Template
 
