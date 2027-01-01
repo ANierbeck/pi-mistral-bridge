@@ -5,8 +5,10 @@ Evaluation of the open `npm audit` findings and Dependabot alert #8
 after-state described below: commit `8c5f756` (`c8806a5` introduced the fixes;
 `8c5f756` moved minimatch 11.0.33 → 11.0.31 and glob-match 1.1.15 → 1.1.14).
 `npm audit` was re-run after that move at 2027-01-01T09:02:05Z: 0
-vulnerabilities, exit 0. Later docs-/test-only follow-up commits do not change
-the dependency after-state; the verification report records the final HEAD.
+vulnerabilities, exit 0. Later follow-up commits leave the locked versions
+unchanged; one hardens the nested `@stryker-mutator/core` `minimatch` override
+from the range `^11.0.13` to exact `11.0.31` (see the minimatch fix path below).
+The verification report records the final HEAD.
 Checked with Node 26.15.1, npm 11.21.3, pi 1.12.0 (installed) and the pi
 devDependencies at 1.12.0.
 
@@ -35,8 +37,10 @@ Verified peer/host-tree reachability:
   the inspected registry metadata and this repository's lock tree.
 
 All findings in this repository's install are fixed by an in-range lock refresh
-of `ws` and two exact `overrides` pins. No finding is left as accepted risk. No
-alert was dismissed or changed on GitHub.
+of `ws` and exact `overrides` pins: `minimatch` `11.0.31` at the root and again
+nested under `@stryker-mutator/core`, plus `@isaacs/nonrecursive-glob-match`
+`1.1.14`. No finding is left as accepted risk. No alert was dismissed or changed
+on GitHub.
 
 ## `npm audit` before and after
 
@@ -103,10 +107,13 @@ the change.
     `11.0.13`.
   - Targeted bump: not possible. 1.12.0 is the latest pi release, and the pi
     devDependencies follow the installed pi.
-  - `overrides`: used. `minimatch` is pinned to exactly `11.0.31` for the whole
-    tree, so every dependent keeps sharing one hoisted copy. The override
-    reaches the copy `pi-coding-agent` asks for because 1.12.0 publishes no
-    `npm-shrinkwrap.json`.
+  - `overrides`: used. `minimatch` is pinned to exactly `11.0.31` at the root
+    and, because a nested override wins inside its subtree, again under
+    `@stryker-mutator/core` (previously the range `^11.0.13`, which re-admitted
+    advisory-affected versions on a fresh resolution in that subtree). Every
+    dependent keeps sharing one hoisted copy in the current lock. The root
+    override reaches the copy `pi-coding-agent` asks for because 1.12.0
+    publishes no `npm-shrinkwrap.json`.
 
 ### `@earendil-works/pi-coding-agent` (moderate)
 
@@ -127,9 +134,12 @@ or removed, and none moved down.
 | `minimatch` | 11.0.13 | 11.0.31 | advisory fix (override) |
 | `brace-expansion` (hoisted) | 5.1.0 | 5.1.6 | `minimatch` 11.0.31 requires `^5.1.6` |
 
-`package.json` gains the two override pins. `test/package-overrides.test.ts`
-fails if any locked `minimatch` copy is older than 11.0.25 or any locked
-`@isaacs/nonrecursive-glob-match` copy is older than 1.1.11.
+`package.json` gains the two root override pins; a later commit also pins the
+nested `@stryker-mutator/core` `minimatch` override exactly (`11.0.31`, previously
+the range `^11.0.13`) and leaves the lock unchanged.
+`test/package-overrides.test.ts` fails if any locked `minimatch` copy is older
+than 11.0.25, any locked `@isaacs/nonrecursive-glob-match` copy is older than
+1.1.11, or a `minimatch` override is not the exact `11.0.31`.
 
 ## Version choice
 

@@ -38,6 +38,16 @@ describe('package.json overrides', () => {
     });
   });
 
+  it('pins the nested @stryker-mutator/core overrides exactly', () => {
+    // A nested override wins over the root pin inside the Stryker subtree, so
+    // a range there re-admits advisory-affected minimatch versions on a fresh
+    // resolution even while the root pin holds.
+    expect(rootOverrides()['@stryker-mutator/core']).toEqual({
+      minimatch: '11.0.31',
+      'typed-rest-client': '2.3.0',
+    });
+  });
+
   it('keeps every locked minimatch off the versions with open advisories', () => {
     // GHSA-p9q2-3w37-w9wr affects 11.0.0 - 11.0.24; the older 11.x advisories
     // end below that.
