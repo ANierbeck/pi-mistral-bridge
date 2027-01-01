@@ -659,6 +659,91 @@ export function isAllowedProviderRead(
   });
 }
 
+/**
+ * Python `str.strip()` whitespace (str.isspace()), which Vibe's path
+ * normalization applies to the model-supplied read path before resolving it
+ * (vibe/utils/paths.py `normalize_windows_path`, identical in vibe-acp 3.2.3
+ * and 3.2.10). JavaScript `trim()` must not be used here: Python also strips
+ * U+001C-U+001F and U+0085, while JS also strips U+FEFF, which Python keeps.
+ * Written as code points rather than a regex because the set contains control
+ * characters on purpose.
+ */
+function isPythonStripWhitespace(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    (code >= 0x1c && code <= 0x20) ||
+    code === 0x85 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000
+  );
+}
+
+/** True when Python `str.strip()` would change `value` at either end. */
+function pythonStripChanges(value: string): boolean {
+  return (
+    value.length > 0 &&
+    (isPythonStripWhitespace(value.charAt(0)) ||
+      isPythonStripWhitespace(value.charAt(value.length - 1)))
+  );
+}
+
+/**
+ * True when Python's `pathlib.PurePath.expanduser()` would home-expand
+ * `rawPath`. It expands only when the path has no root and no drive and its
+ * first parsed part starts with `~`, and parsing drops empty and `.` segments
+ * (so `./~/x` and `.//~/x` expand, while `/~/x` and `a/../~/x` do not;
+ * verified against CPython 3.12). Both `/` and `\\` are treated as
+ * separators: that matches pathlib on Windows, and on POSIX - where a
+ * backslash is a plain character Python would not expand after - it only
+ * over-rejects (fail closed).
+ */
+function isHomeExpandedByPython(rawPath: string): boolean {
+  const firstSegment = rawPath.split(/[/\\]/).find((segment) => segment !== '' && segment !== '.');
+  if (!firstSegment?.startsWith('~')) return false;
+  return process.platform === 'win32'
+    ? !/^[A-Za-z]:|^[/\\]/.test(rawPath)
+    : !rawPath.startsWith('/');
+}
+
+/**
+ * ADR-0044 (amended 2027-01-01): true when `rawPath` is a read path Python
+ * would open exactly as spelled - no leading or trailing Python whitespace
+ * (Vibe's permission resolver strips it before opening the file) and no home
+ * expansion.
+ */
+export function isStableProviderReadPath(rawPath: string): boolean {
+  return rawPath.length > 0 && !pythonStripChanges(rawPath) && !isHomeExpandedByPython(rawPath);
+}
+
+/**
+ * ADR-0044 (amended 2027-01-01): true when the `rawInput` of a `read_file`
+ * call carries a `filePath` string that {@link isStableProviderReadPath}
+ * accepts. Vibe reports the read argument under the wire key `filePath`
+ * (ProtocolModel's `to_camel` alias generator; `effect_input_json` dumps
+ * `by_alias=True` - verified by running the models of vibe-acp 3.2.3 and
+ * 3.2.10). A rawInput without a `filePath` string fails closed: a read-kind
+ * `read_file` effect always carries one (`FileReadEffectInput.file_path` is
+ * required), so its absence means the call cannot be verified.
+ *
+ * Why this check exists: Vibe builds every reported location from the raw
+ * argument (`Path(raw).resolve()` - `~` unexpanded, whitespace kept), while
+ * its permission resolver strips Python whitespace and home-expands before
+ * opening the file. A raw path that either transformation would change can
+ * therefore open a different file than every reported location suggests.
+ */
+export function isStableProviderReadRawInput(rawInput: unknown): boolean {
+  if (!isPlainObject(rawInput)) return false;
+  const filePath = rawInput['filePath'];
+  return typeof filePath === 'string' && isStableProviderReadPath(filePath);
+}
+
 /** One ACP session inside a {@link VibeAcpProcess}. */
 export class AcpSession {
   readonly sessionId: string;
@@ -1621,9 +1706,13 @@ export class VibeAcpProcess {
    * `allow_once_outside_workspace` when `allow_once` is not offered.
    *
    * ADR-0044: locations carried by the request must pass the allowlist too, and
-   * the outside option needs them. The recorded location is built from the raw
-   * model argument (`~` unexpanded, joined to the cwd), so it can differ from
-   * the file Vibe reads; the request carries the resolved path.
+   * the outside option needs them. Every reported location is built from the
+   * raw model argument (`~` unexpanded, whitespace kept, joined to the cwd) —
+   * on local sessions the request locations are too, because the local runtime
+   * never populates resolved_path — so they can all differ from the file Vibe
+   * actually opens. The raw argument itself is therefore checked as well
+   * (amended 2027-01-01): every rawInput that carries the call must show a
+   * filePath Python opens exactly as spelled, and none at all fails closed.
    *
    * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
    * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
@@ -1645,8 +1734,22 @@ export class VibeAcpProcess {
     const bridge = isBridgeToolName(info.toolName, session?.mcpServerName);
     // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
     const requested = params.toolCall.locations ?? [];
+    // ADR-0044 (amended 2027-01-01): every rawInput that carries the call — the
+    // recorded tool_call and the request itself — must show a filePath Python
+    // opens exactly as spelled; when neither carries one the read fails closed.
+    // Request-carried locations do not close this gap on local sessions (the
+    // local runtime never populates resolved_path, so they are built from the
+    // same raw argument), which is why the raw argument itself is checked.
+    const rawInputs =
+      recorded === undefined
+        ? [params.toolCall.rawInput]
+        : [recorded.rawInput, params.toolCall.rawInput];
+    const presentRawInputs = rawInputs.filter((rawInput) => rawInput !== undefined);
+    const rawInputStable =
+      presentRawInputs.length > 0 && presentRawInputs.every(isStableProviderReadRawInput);
     const readAllowed =
       !bridge &&
+      rawInputStable &&
       isAllowedProviderRead(info, this.providerReadAllowlist) &&
       (requested.length === 0 ||
         isAllowedProviderRead({ ...info, locations: requested }, this.providerReadAllowlist));
@@ -1672,6 +1775,7 @@ export class VibeAcpProcess {
         toolCallId: params.toolCall.toolCallId,
         bridge,
         readAllowed,
+        rawInputStable,
         fromRequest: recorded === undefined,
         optionId: option?.optionId ?? null,
       },

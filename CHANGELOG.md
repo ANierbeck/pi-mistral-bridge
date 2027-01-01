@@ -163,6 +163,19 @@ Semantic Versioning.
 
 ### Security
 
+- Provider mode could auto-allow a `read_file` call whose raw path argument
+  Vibe opens differently than every reported location suggests: all reported
+  locations are built from the raw argument without expanding `~` or stripping
+  whitespace, while Vibe's permission resolver strips Python whitespace and
+  home-expands before opening the file. With the session cwd under an allowed
+  `providerAllowedReadPaths` prefix, a home-spelled or whitespace-padded path
+  could be answered `allow_once` for a file outside the allowlist or under the
+  deny list. Affected versions include 0.6.0, with vibe-acp 3.2.3 (no request
+  locations) and 3.2.10 (request locations built from the same raw argument on
+  local sessions). Fixed by checking the raw `filePath` argument of every
+  non-bridge read auto-allow and failing closed when none carries one
+  (ADR-0044, amended 2027-01-01). Source inspection and unit tests only; no
+  live run.
 - Credential redaction of errors, screen output and debug logs left credential
   values visible for nested quoted assignments, for an announced key value
   ending in a `Bearer` head, and (debug log) for name/value pairs split by

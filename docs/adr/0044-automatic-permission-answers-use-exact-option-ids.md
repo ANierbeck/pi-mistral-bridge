@@ -77,7 +77,7 @@ can therefore turn an automatic allow into an outside-workspace grant.
    does not widen the allowlist or admit another tool name.
 5. No minimum Vibe version is required: 3.2.3 offers `allow_once`, which is
    selected as before.
-6. A provider-mode read is decided on two paths, because they can differ:
+6. A provider-mode read is decided on three inputs, because they can differ:
    - The recorded location (the `tool_call` update) must pass the ADR-0014
      check, as before. When the request itself carries locations, those must
      pass the same check too (all absolute, all under an allowed prefix, none
@@ -86,13 +86,27 @@ can therefore turn an automatic allow into an outside-workspace grant.
    - `allow_once_outside_workspace` is selected only when the request carries
      locations and both checks pass. A request without locations that offers no
      `allow_once` is answered `cancelled`.
+   - Amendment 2027-01-01: every `rawInput` that carries the call — the
+     recorded tool call and the request itself — must show a `filePath` string
+     Python would open exactly as spelled: no leading or trailing Python
+     `str.strip()` whitespace, and no `pathlib` home expansion (a path with
+     no root or drive whose first segment, after dropping empty and `.`
+     segments, starts with `~`; `/` and `\\` both count as separators).
+     When no rawInput carries a `filePath` string, the read fails closed.
+     Absolute paths with a `~` segment further inside and `a/../~/x` are not
+     expanded and stay allowed as far as this check goes.
 
-   Why: Vibe 3.2.10 builds the recorded location from the raw model argument
-   without expanding `~` and joins it to the session cwd, while the harness
-   expands `~` and reads the expanded file once approved. The permission
-   request carries the resolved path. A filter on the `~` character would not
-   help, since `~/..` normalizes the `~` away. Evidence:
-   `docs/research/2027-01-01-vibe-3-2-10-permission-surface.md`.
+   Why: Vibe builds every reported location from the raw model argument
+   (`Path(raw).resolve()` — `~` unexpanded, whitespace kept, relative paths
+   joined to the session cwd), while its permission resolver strips Python
+   whitespace and home-expands before opening the file. On local sessions the
+   request locations are built from the same raw argument too — the local
+   runtime never populates `resolved_path` — so they do not close the gap;
+   only the raw argument check does. A filter on the `~` character would not
+   help, since `~/..` normalizes the `~` away, and a JavaScript `trim()`
+   filter would use the wrong whitespace set (Python also strips U+001C-U+001F
+   and U+0085; JS also strips U+FEFF, which Python keeps). Evidence:
+   `docs/research/2027-01-01-vibe-3-2-10-permission-surface.md` (addendum).
 
 ## Consequences
 
@@ -111,11 +125,17 @@ can therefore turn an automatic allow into an outside-workspace grant.
 - Provider mode can take an outside-workspace grant for one call, limited to
   reads whose recorded and request-carried locations are both admitted by the
   owner's `providerAllowedReadPaths`.
-- A `~`-spelled read of an allowed file outside the workspace is still
-  rejected, because its recorded location fails the check.
-- A request without locations (`vibe-acp` 3.2.3) that offers `allow_once` is
-  still decided on the recorded location alone; point 6 adds no protection
-  there.
+- A `~`-spelled or whitespace-padded read is rejected because its raw argument
+  fails the amended point 6 check, with or without request locations; this
+  covers `vibe-acp` 3.2.3 (no request locations) and 3.2.10 local sessions
+  (request locations built from the same raw argument).
+- A read whose rawInputs carry no `filePath` string is rejected (fail closed).
+  A read-kind `read_file` effect always carries one, so this only bites calls
+  that cannot be verified — including effect kinds Vibe maps to `read` without
+  a file path, such as a skill invocation, which provider mode gates off anyway.
+- A vibe-acp version that does not report the read argument as
+  `rawInput.filePath` sees its allowlisted reads rejected instead of allowed;
+  accepted fail-closed behaviour.
 - The final release still needs the owner-approved black-box run on the final
   HEAD or an explicit recorded waiver; source inspection and unit tests are not
   a substitute.

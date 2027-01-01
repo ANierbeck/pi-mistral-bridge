@@ -147,7 +147,12 @@ through the tool call carried in the request itself — decided on the same
 or when it is a `read_file` builtin call
 whose locations are all under `providerAllowedReadPaths` and none under the
 fixed deny list ([ADR-0014](docs/adr/0014-provider-mode-read-path-allowlist.md),
-[ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md));
+[ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md)) and
+whose raw path argument (`rawInput.filePath`) is one Python would open exactly
+as spelled — no `~` home expansion and no leading or trailing whitespace, both
+of which Vibe applies before opening the file while every reported location
+keeps the raw spelling ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md),
+amended 2027-01-01); a read with no verifiable raw argument fails closed.
 `reject_once` (and a logged anomaly) otherwise. Auto-approve is never used in provider mode.
 
 **Per-turn time budget.** Vibe enforces a hard 60 s per-turn budget on tool

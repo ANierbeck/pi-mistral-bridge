@@ -52,9 +52,10 @@ session, no prompts and no Mistral allowance consumed.
    `~` altogether. `mistralai-vibe-harness` 0.1.55,
    `sandbox_helpers/path_policy.py` `resolve_outside_default_scope_path`, does
    expand `~` and `~/` and reads `<home>/x` once approved. The permission
-   request's `toolCall.locations` carries the resolved path. So a recorded
-   location under `<allowed>` does not prove that the file read is under
-   `<allowed>`.
+   request's `toolCall.locations` was assumed to carry the resolved path —
+   the addendum below corrects this: on local sessions they are built from the
+   same raw argument. So a recorded location under `<allowed>` does not prove
+   that the file read is under `<allowed>`.
 
 ## Consequences for the bridge
 
@@ -74,3 +75,99 @@ session, no prompts and no Mistral allowance consumed.
   no production read-path change is needed; it is not a reason to invent one.
 - These are source findings, not runtime verification. The final black-box run
   remains a separate owner-approved step.
+
+## Addendum 2027-01-01 (second round): the raw argument decides
+
+Source inspection only, plus running both versions' own pydantic models to
+confirm serialization; no real vibe-acp session, no prompts, no allowance
+consumed. 3.2.3 sources: uv cache `archive-v0/OLk5Y5n92pX1OmpIbOwNt`;
+3.2.10 sources: the installed uv tool site-packages.
+
+### Correction: request locations do not carry the resolved path locally
+
+`vibe/acp/agent.py:1863` (3.2.10) passes `detail.resolved_path` into
+`permission_tool_call`, and `vibe/acp/session_updates.py:475-517`
+(`_call_effect_locations`) uses it only when set; otherwise read locations come
+from `_read_call_location` (`session_updates.py:770-788`), which resolves the
+RAW `file_path` against the session cwd without expanding `~`
+(`_resolved_path`, `session_updates.py:814-822`; 3.2.3 equivalent
+`session_updates.py:667-668`). No producer of `resolved_path` exists for the
+local runtime: the harness builds the session API `ApprovalCallback` without
+it (`mistralai_vibe_local_harness/vibe/_session_api_state.py:1124`), the field
+is declared experimental
+(`mistralai_vibe_local_harness/session_api/app_server/session/models/callbacks.py:154`),
+and the native library contains no such string. So the 82b84c0 request-location
+check does not close the `~` gap on 3.2.10 local sessions either; both
+reported location sets derive from the same raw argument.
+
+### (a) The rawInput wire key is `filePath`
+
+- `ProtocolModel` uses `alias_generator=to_camel` with
+  `serialize_by_alias=True` (`vibe/app_server/_model.py:11,14`, identical in
+  3.2.3 and 3.2.10), and `effect_input_json` dumps `by_alias=True`
+  (`vibe/app_server/_effect_models.py:443-447`). `FileReadEffectInput.file_path`
+  (`_effect_models.py:108` in both) therefore serializes as `filePath`.
+- Verified by running both versions' models on the uv tool's Python 3.12:
+  `FileReadEffectInput(file_path='~/x', offset=None, limit=2000).model_dump(mode='json', by_alias=True)`
+  returns `{'filePath': '~/x', 'offset': None, 'limit': 2000}` on 3.2.3 and on
+  the installed 3.2.10.
+- Consequence for the bridge, reported to the owner and NOT fixed in this
+  round: `src/ask-vibe.ts:198` (`collectFilePath`) and `:184`
+  (`permissionPreview`) read `rawInput['file_path']`, a key Vibe never sends
+  on the ACP wire, so AskVibe's files-touched list and permission preview never
+  see a read's path (the preview falls back to stringified JSON).
+
+### (b) Transformations between the raw argument and the opened file
+
+Inventory for a `read_file` call, 3.2.3 and 3.2.10:
+
+1. **ACP projection: none.** `_ReadArguments.path` is a plain `str` (3.2.3
+   `vibe/app_server/_unified_tool_projection.py:115`, 3.2.10 `:121`) and
+   `FileReadEffectInput.file_path` is a plain `str`
+   (`_effect_models.py:108` in both), so `rawInput.filePath` keeps the exact
+   model string. The permission argument translator only renames keys (3.2.3
+   `vibe/app_server/_unified_permissions.py:352`, 3.2.10 `:375`).
+2. **Permission resolver: strips Python whitespace.** The tool argument model
+   validates `file_path` through `ToolPath` (3.2.3
+   `vibe/core/tools/utils.py:38`, 3.2.10 `:39`), whose validator calls
+   `normalize_windows_path`, which starts with `raw = raw.strip()` (3.2.3
+   `vibe/utils/paths.py:44-46`, 3.2.10 `:44-46`; input validator 3.2.10
+   `:73-83`). `_resolve_path_for` then expands and resolves the STRIPPED
+   value into `authorized_path` (3.2.3
+   `vibe/app_server/_unified_permissions.py:1912-1935`, 3.2.10 `:2260-2286`,
+   expanduser at 3.2.10 `:2280`), and an `ask` outcome carries it to the
+   harness, which opens `Path(authorized).expanduser()` (3.2.3
+   `mistralai_vibe_local_harness/vibe/_sandbox_helper.py:831-841`, 3.2.10
+   `:1056-1065`). Every reported location keeps the unstripped raw spelling,
+   so a padded path opens the stripped file.
+3. **Home expansion.** `pathlib.PurePath.expanduser()` expands only when the
+   path has no root or drive and its first parsed part starts with `~`,
+   parsing dropping empty and `.` segments — verified against CPython 3.12:
+   `~/x`, `./~/x`, `.//~/x`, `././~/x`, `~`, `~/../x` expand;
+   `/~/x`, `//~/x`, `a/../~/x`, `../~/x`, `a/~/x` do not;
+   `~user/x` raises RuntimeError for an unknown user. The resolver reaches it
+   through `_make_absolute` (3.2.3 `vibe/core/tools/utils.py:56-57`, 3.2.10
+   `:57-58`) and the helper through `resolve_path` (3.2.3
+   `_sandbox_helper.py:152-165`, 3.2.10 `:167-180`). The harness-side
+   `ReadFileArgs.path` itself is a plain `str` (3.2.3 and 3.2.10
+   `mistralai_vibe_local_harness/vibe/_file_tools.py:47`).
+4. **Windows only, NOT verified here:** `normalize_windows_path` also folds
+   MSYS drive paths (`/c/Users` to `C:/Users`) and
+   `normalize_windows_input_path` rejects unanchored Windows paths (3.2.10
+   `vibe/utils/paths.py:44-83`). These change or refuse the string on Windows
+   hosts; the bridge check does not cover them (owner machine and CI are
+   POSIX). Residual risk, reported to the owner.
+
+### The check the bridge now runs
+
+`src/acp-client.ts` `isStableProviderReadPath` /
+`isStableProviderReadRawInput` (ADR-0044, amended 2027-01-01): on every
+non-bridge read auto-allow, with and without request locations, every rawInput
+that carries the call (recorded tool call and request) must show a `filePath`
+string that (1) Python `str.strip()` would not change — Python's whitespace
+set, not JS `trim()`: Python also strips U+001C-U+001F and U+0085, while JS
+also strips U+FEFF, which Python keeps — and (2) `pathlib` would not
+home-expand (no root or drive, first segment after dropping empty and `.`
+segments starts with `~`; `/` and `\` both treated as separators). No
+`filePath` string anywhere fails closed. Absolute paths with a `~` segment
+further inside, `a/../~/x`, interior spaces and non-ASCII names stay allowed.
