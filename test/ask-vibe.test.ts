@@ -699,7 +699,7 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
       expect(ui.selectCalls[0].options).toEqual([
         'Allow once',
         'Allow always (this Pi session)',
-        'Allow always (this Pi session)',
+        'Allow always (this Pi session) (2)',
         'Reject once',
       ]);
       expect(ui.selectCalls[0].title).toContain('write_file');
@@ -1814,6 +1814,108 @@ describe('ask_vibe review follow-ups: display sanitisation + preview fallback (S
       expect(result.details.vibeModeId).toBe(escaped);
       expect(result.details.modeNote).toContain(`"${escaped}"`);
       expect(hasControlChars(result.details.modeNote)).toBe(false);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes Unicode format characters (bidi, zero width, tag characters) in the preview', async () => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-format', {
+        title: 'run',
+        rawInput: {
+          command: 'ls \u202egnp.exe\u2066\u200b\u061c\u2060\ufeff\u{E0041}',
+        },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe(
+        'run\ncommand: ls \\u202egnp.exe\\u2066\\u200b\\u061c\\u2060\\ufeff\\u{e0041}'
+      );
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { index: 0, shown: 'Run\\n', optionId: 'run-literal' },
+    { index: 1, shown: 'Run\\n (2)', optionId: 'run-newline' },
+    { index: 2, shown: 'Run\\n (2) (2)', optionId: 'run-suffixed' },
+  ])(
+    'labels that sanitise to the same text stay distinct: picking label $index answers $optionId',
+    async ({ index, shown, optionId }) => {
+      const options: acp.PermissionOption[] = [
+        { optionId: 'run-literal', name: 'Run\\n', kind: 'allow_once' },
+        { optionId: 'run-newline', name: 'Run\n', kind: 'reject_once' },
+        // collides with the numbered label of the option before it
+        { optionId: 'run-suffixed', name: 'Run\\n (2)', kind: 'reject_once' },
+      ];
+      const script: PromptScript = async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'tc-same', {}, options);
+        return { stopReason: 'end_turn' };
+      };
+      const h = makeHarness({ promptScript: script });
+      try {
+        const ui = makeCtx({ hasUI: true, pick: (o) => o[index] });
+        await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+        expect(ui.selectCalls[0].options[index]).toBe(shown);
+        expect(h.fake.agents[0].permissionRequests[0].response).toEqual({
+          outcome: { outcome: 'selected', optionId },
+        });
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('previews the request rawInput when the cached tool call has none', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-no-input',
+        title: 'read_file',
+        status: 'pending',
+      });
+      await requestPermission(fake, params.sessionId, 'tc-no-input', {
+        title: 'read_file',
+        rawInput: { filePath: '/tmp/request-only.ts' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe('read_file\nfilePath: /tmp/request-only.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { field: 'command', rawInput: { command: 'a\u001bb' }, line: 'command: a\\u001bb' },
+    { field: 'path', rawInput: { path: 'a\u001bb' }, line: 'path: a\\u001bb' },
+    { field: 'pattern', rawInput: { pattern: 'a\u001bb' }, line: 'pattern: a\\u001bb' },
+    { field: 'file_path', rawInput: { file_path: 'a\u001bb' }, line: 'file_path: a\\u001bb' },
+    {
+      field: 'JSON fallback',
+      rawInput: { other: '\u007f\u0085\u2028' },
+      line: '{"other":"\\u007f\\u0085\\u2028"}',
+    },
+  ])('escapes control characters in the $field preview', async ({ rawInput, line }) => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-field', { title: 'run', rawInput });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe(`run\n${line}`);
     } finally {
       await h.manager.dispose();
     }

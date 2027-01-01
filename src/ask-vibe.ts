@@ -58,8 +58,8 @@
  *
  * Permissions (ADR-0004): with a UI, `session/request_permission` is shown
  * via `ctx.ui.select` with Vibe's option labels (persisting options get the
- * suffix ` (this Pi session)`, ADR-0028) plus title and a command/diff
- * preview; without a UI (print mode, subagents) it is rejected,
+ * suffix ` (this Pi session)`, ADR-0028; labels that would read the same are
+ * numbered ` (2)`, ` (3)`, …) plus title and a command/diff preview; without a UI (print mode, subagents) it is rejected,
  * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
  * answers `allow_once`; a request that offers no `allow_once` is rejected too.
  * Dismissing the dialog answers `cancelled`; a dialog
@@ -192,31 +192,31 @@ function extractFilePath(rawInput: Record<string, unknown>): string | undefined 
   return undefined;
 }
 
-// C0 and C1 control characters, DEL, U+2028 and U+2029. Built with String.raw
-// and the RegExp constructor like src/diagnostic-text.ts so no-control-regex
-// stays quiet.
-const DISPLAY_CONTROL_CHAR_RE = new RegExp(
-  String.raw`[\u0000-\u001f\u007f-\u009f\u2028\u2029]`,
-  'g'
-);
+// Control characters (C0, C1, DEL), format characters (bidi overrides and
+// isolates, zero width, tag characters) and the line / paragraph separators.
+const DISPLAY_UNSAFE_CHAR_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 /**
  * Display sanitiser for user-visible text that carries Vibe-controlled input
  * (permission dialog title, option labels and preview, files-touched list,
  * error texts, `details.lastTool` / `vibeModeId` / `modeNote` — Sourcery
- * 5118952843): Vibe must not inject raw control characters into the UI. The
+ * 5118952843): Vibe must not inject raw control characters into the UI, nor
+ * invisible format characters that reorder or hide what the user reads. The
  * streamed answer is markdown content and is deliberately not passed through.
- * Newline, tab and carriage return become the visible escapes \n, \t, \r; every
- * other control character becomes \uXXXX. Used ONLY for display — rawInput,
+ * Newline, tab and carriage return become the visible escapes \n, \t, \r, so a
+ * multi-line value shows as one line; every other matched character becomes
+ * \uXXXX, or \u{XXXXX} above U+FFFF. Used ONLY for display — rawInput,
  * details.filesTouched and the dedup in collectFilePath keep the raw value,
  * so no allow/deny or collection decision ever sees a sanitised string.
  */
 function sanitizeDisplayText(value: string): string {
-  return value.replace(DISPLAY_CONTROL_CHAR_RE, (char) => {
+  return value.replace(DISPLAY_UNSAFE_CHAR_RE, (char) => {
     if (char === '\n') return '\\n';
     if (char === '\t') return '\\t';
     if (char === '\r') return '\\r';
-    return '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0');
+    const code = char.codePointAt(0) ?? 0;
+    const hex = code.toString(16).padStart(4, '0');
+    return code > 0xffff ? `\\u{${hex}}` : `\\u${hex}`;
   });
 }
 
@@ -245,8 +245,8 @@ function permissionPreview(rawInput: unknown): string {
   if (parts.length === 0) {
     const json = JSON.stringify(rawInput);
     if (json) {
-      // JSON.stringify escapes C0 controls already, but not DEL, C1 or
-      // U+2028/U+2029 — sanitise the fallback too.
+      // JSON.stringify escapes C0 controls already, but not DEL, C1, format
+      // characters or U+2028/U+2029 — sanitise the fallback too.
       const safe = sanitizeDisplayText(json);
       parts.push(safe.length > 400 ? `${safe.slice(0, 400)}…` : safe);
     }
@@ -309,6 +309,21 @@ function pickOption(
   optionId: string
 ): acp.PermissionOption | undefined {
   return options.find((o) => o.optionId === optionId);
+}
+
+/**
+ * Numbers repeated dialog labels (` (2)`, ` (3)`, …): sanitising can make
+ * different option names read the same, and the picked option is looked up by
+ * its label.
+ */
+function uniqueLabels(labels: readonly string[]): string[] {
+  const unique: string[] = [];
+  for (const label of labels) {
+    let candidate = label;
+    for (let n = 2; unique.includes(candidate); n += 1) candidate = `${label} (${n})`;
+    unique.push(candidate);
+  }
+  return unique;
 }
 
 /** A permission option that Vibe would persist (`allow_always*`, by kind or id prefix). */
@@ -542,7 +557,8 @@ export class AskVibeManager {
   /**
    * ADR-0004 permission bridge (installed as the process `permissionHandler`):
    * with a UI the request is shown via `ctx.ui.select` (Vibe's labels, with
-   * the suffix ` (this Pi session)` on persisting options, + title/preview);
+   * the suffix ` (this Pi session)` on persisting options and numbered when
+   * two would read the same, + title/preview);
    * headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
    * `allow_once`. Automatic answers match exact optionIds, never the kind
@@ -562,12 +578,13 @@ export class AskVibeManager {
     const session = proc.getSession(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
     const title = params.toolCall.title ?? info?.title ?? 'Vibe requests permission';
-    // A permission request can arrive without a preceding tool_call update, so
-    // no cached info exists (the issue-#91 shape — Sourcery 5118952846): fall
-    // back to the request's own rawInput so the preview still shows the path.
-    // permissionPreview reads the wire keys filePath first, file_path fallback
-    // — the same order as extractFilePath.
-    const previewRawInput = info === undefined ? params.toolCall.rawInput : info.rawInput;
+    // A permission request can arrive without a preceding tool_call update (the
+    // issue-#91 shape — Sourcery 5118952846), or that update carried no
+    // rawInput: fall back to the request's own rawInput so the preview still
+    // shows the path. Display only, no decision reads it. permissionPreview
+    // reads the wire keys filePath first, file_path fallback — the same order as
+    // extractFilePath.
+    const previewRawInput = info?.rawInput ?? params.toolCall.rawInput;
     const allowOnce = pickOption(params.options, PERMISSION_OPTION_ALLOW_ONCE);
     const rejectOnce = pickOption(params.options, PERMISSION_OPTION_REJECT_ONCE);
     const selected = (option: acp.PermissionOption): acp.RequestPermissionResponse => ({
@@ -588,10 +605,12 @@ export class AskVibeManager {
     }
     // persisting options are labelled with what they really do here; the picked
     // label is looked up in this same array, the answer carries the optionId
-    const labels = params.options.map((o) => {
-      const name = sanitizeDisplayText(o.name);
-      return isPersistingOption(o) ? `${name} (this Pi session)` : name;
-    });
+    const labels = uniqueLabels(
+      params.options.map((o) => {
+        const name = sanitizeDisplayText(o.name);
+        return isPersistingOption(o) ? `${name} (this Pi session)` : name;
+      })
+    );
     // The call's AbortSignal is passed through (Pi 1.6.0 ExtensionUIDialogOptions),
     // so a pending dialog can never outlive the call: on abort Pi dismisses it.
     // No extra timeout is set — the signal already bounds the dialog to the call.

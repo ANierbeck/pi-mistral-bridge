@@ -54,9 +54,13 @@ Semantic Versioning.
   review.
 - AskVibe no longer shows raw control characters from Vibe-controlled text in
   the permission dialog (title, option labels, preview), the files-touched list,
-  error texts and the result details: they appear as visible escapes. The
-  streamed answer is unchanged. A permission request without a preceding tool
-  call now shows the requested path in its preview.
+  error texts and the result details: they appear as visible escapes. This also
+  covers invisible Unicode format characters (bidirectional overrides, zero
+  width and tag characters). A multi-line command therefore shows as one line
+  with literal `\n`. Option labels that would read the same are numbered. The
+  streamed answer is unchanged. A permission request whose tool call was not
+  announced, or was announced without input, now shows the requested path in
+  its preview.
 - An otherwise allowed provider-mode permission request whose options omit the
   wanted exact optionId is still answered `cancelled`, but no longer silently:
   exactly one sanitised error `permission-anomaly` record with constant text is
