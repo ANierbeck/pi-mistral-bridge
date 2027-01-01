@@ -4,6 +4,8 @@ Date: 2026-12-26 · Owner-approved budget: at most 3 prompts on `mistral-vibe-cl
 
 Release candidate: 4187629 (`main`), the already built `dist/index.js`, not rebuilt for the run.
 Versions: vibe-acp 3.2.3, Pi 1.11.0, package version 0.5.1 (not yet bumped).
+Bundled `@agentclientprotocol/sdk`: the lockfile at `4187629` resolves 2.15.0;
+the actual installed `node_modules` tree was not recorded.
 Command: `MB_EXTENSION=<checkout>/dist/index.js MISTRAL_BRIDGE_IT=1 npx tsx spikes/release-0-6-0-integration-run.ts real`
 Result: PASS. Actually sent: **2 prompts**, no retries; the third (reserve) was not used.
 

@@ -155,6 +155,8 @@ Semantic Versioning.
 
 ### Dependencies
 
+- Bundled `@agentclientprotocol/sdk` 2.15.0 -> 2.16.1 (Dependabot minor bump,
+  PR #145); covered by the unit suite and the build.
 - Dev tooling only: `@stryker-mutator/core` and
   `@stryker-mutator/vitest-runner` 10.1.1 are added for the nightly, report-only
   mutation job.

@@ -603,7 +603,11 @@ to anything under Vibe's own directory.
   0.6.1 run went through Pi 1.12.0.
 - Bundled `@agentclientprotocol/sdk` 2.16.1 (unit suite and build; the paid run
   of the 3.2.3 alignment (2026-12-12) used 2.12.1, the 0.4.0 run of that day
-  2.13.2), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+  2.13.2; for the remaining runs the lockfile at the named commit resolves
+  2.9.1 (3.2.1 run, `12c5ab8`) and 2.15.0 (0.5.1 run, `e2c35a3`; both 0.6.0
+  runs, `4187629` and `b961a8c`; 0.6.1 run, `a8b4b7b`) — the installed
+  `node_modules` tree was not recorded for those), `@modelcontextprotocol/sdk`
+  1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 

@@ -7,6 +7,8 @@ compaction work (ADR-0035, ADR-0036) and the exit record.
 Release candidate: b961a8c (`main`), the already built `dist/index.js`; rebuilding it from that
 commit gave a byte-identical file.
 Versions: vibe-acp 3.2.3, Pi 1.11.0, package version 0.6.0.
+Bundled `@agentclientprotocol/sdk`: the lockfile at `b961a8c` resolves 2.15.0;
+the actual installed `node_modules` tree was not recorded.
 Command: `MB_EXTENSION=<checkout>/dist/index.js MISTRAL_BRIDGE_IT=1 npx tsx spikes/release-0-6-0-integration-run.ts real`
 Result: PASS, with the observations below. Actually sent: **3 prompts**, no retries, the whole
 budget. The third one was ended by the planned `SIGKILL`.
