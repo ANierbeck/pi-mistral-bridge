@@ -1147,6 +1147,20 @@ describe('isAllowedProviderRead (ADR-0014)', () => {
     expect(isAllowedProviderRead(info('read', ['allow/file']), allowlist)).toBe(false);
   });
 
+  // VERIFICATION (Sourcery 5117155382, answered by evidence, not red-first):
+  // Windows-shaped locations are not absolute under node:path.posix, so they
+  // never pass the allowlist and cannot lead to an auto-allow; the MSYS
+  // path folding is not modelled but stays fail-closed. The forward-slash
+  // drive-letter variant is omitted on purpose: the repo secret scan forbids
+  // that literal in added lines (scripts/forbidden-patterns.ts, "absolute
+  // home path"); the backslash row proves the same posix.isAbsolute rejection.
+  it.each([
+    ['C:\\Users\\x', 'a drive-letter path with backslashes'],
+    ['\\\\server\\share\\x', 'a UNC path'],
+  ])('rejects the Windows-shaped location %s (VERIFICATION)', (location) => {
+    expect(isAllowedProviderRead(info('read', [location]), allowlist)).toBe(false);
+  });
+
   it('never allows without an allowlist or without tool call info', () => {
     expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), undefined)).toBe(false);
     expect(isAllowedProviderRead(undefined, allowlist)).toBe(false);
@@ -2061,8 +2075,112 @@ describe('request_permission raw read argument check (ADR-0044)', () => {
     expect(anomalies).toHaveLength(0);
   });
 
+  // Sourcery 5117155379 (High, PR #152 review): the single-carrier gap. When
+  // the request carries no locations, the requested.length === 0 skip left
+  // the request rawInput filePath unchecked, so a stable filePath outside
+  // the allowlist was auto-allowed on the recorded location alone. Hardened
+  // rules (controller decision 2027-01-01): an ABSOLUTE present filePath must
+  // pass isAllowedProviderRead as a location, with or without request
+  // locations; a RELATIVE present filePath is resolved with
+  // posix.resolve(session cwd, filePath) and checked the same way when the
+  // request carries no locations (fail closed without a session cwd); with
+  // request locations present it keeps the location-based coverage and is
+  // not matched against those locations (residual of the location-trust
+  // model). Red-first: the (a), (c) and (d) tests below were observed RED
+  // against the unfixed implementation (allow_once, no anomaly); (b) and (e)
+  // pin allows that must keep working.
+  const OUTSIDE_FILEPATH = '/pi-mistral-bridge-outside/x';
+
+  // (a) both carriers present with the same stable filePath OUTSIDE the
+  // allowlist, recorded location allowlisted, request locations absent or
+  // empty -> reject_once + anomaly.
+  it.each<[string, string[] | undefined]>([
+    ['absent', undefined],
+    ['empty', []],
+  ])(
+    'rejects an outside rawInput filePath with request locations %s (Sourcery 5117155379)',
+    async (_label, requestLocations) => {
+      const { decisions, anomalies } = await decide({
+        recordedRawInput: rawReadInput(OUTSIDE_FILEPATH),
+        recordedLocation: `${CWD}/x`,
+        requestRawInput: rawReadInput(OUTSIDE_FILEPATH),
+        ...(requestLocations !== undefined ? { requestLocations } : {}),
+      });
+      expect(decisions).toEqual([rejected]);
+      expect(anomalies).toHaveLength(1);
+      // constant anomaly text (ADR-0013): no path, no ids
+      expect(anomalies[0]).not.toContain(CWD);
+      expect(anomalies[0]).not.toContain(OUTSIDE_FILEPATH);
+    }
+  );
+
+  // (b) same shape, but the filePath is inside the allowlist and equals the
+  // recorded location -> allow_once. VERIFICATION: green before and after
+  // the hardening, not red-first.
+  it.each<[string, string[] | undefined]>([
+    ['absent', undefined],
+    ['empty', []],
+  ])(
+    'allows an allowlisted rawInput filePath with request locations %s (VERIFICATION)',
+    async (_label, requestLocations) => {
+      const { decisions, anomalies } = await decide({
+        recordedRawInput: rawReadInput(`${CWD}/x`),
+        recordedLocation: `${CWD}/x`,
+        requestRawInput: rawReadInput(`${CWD}/x`),
+        ...(requestLocations !== undefined ? { requestLocations } : {}),
+      });
+      expect(decisions).toEqual([allowed]);
+      expect(anomalies).toHaveLength(0);
+    }
+  );
+
+  // (c) no recorded rawInput: the single present carrier (the request)
+  // decides, and its stable filePath outside the allowlist must fail closed
+  // even though the recorded location is allowlisted and the request carries
+  // no locations.
+  it('rejects an outside request filePath when no recorded rawInput exists (Sourcery 5117155379)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(OUTSIDE_FILEPATH),
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0]).not.toContain(CWD);
+    expect(anomalies[0]).not.toContain(OUTSIDE_FILEPATH);
+  });
+
+  // (d) driving test for the relative-filePath rule (controller decision
+  // 2027-01-01 after the STEP 2 conflict report): the request carries no
+  // locations, no recorded rawInput exists, and the relative request
+  // filePath escapes the allowlist via `..` -> reject_once. Red-first:
+  // observed RED against the unfixed implementation (allow_once).
+  it('rejects a relative request filePath that escapes the allowlist when the request carries no locations (Sourcery 5117155379)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput('../outside'),
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    // constant anomaly text (ADR-0013): no path, no ids
+    expect(anomalies[0]).not.toContain(CWD);
+  });
+
+  // (e) VERIFICATION: a relative request filePath that resolves INSIDE the
+  // allowlist keeps being allowed (green before and after, not red-first).
+  it('allows a relative request filePath that resolves inside the allowlist (VERIFICATION)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput('./x'),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
   // VERIFICATION tests (predictive-checks): ADR-0044 checks every PRESENT
-  // rawInput carrier and fails closed only when NO present carrier shows a
+  // rawInput carrier and fails closed when ANY present carrier lacks a
   // stable filePath. When exactly one carrier is undefined, the other alone
   // decides. Predicted: both pass immediately on the current implementation.
   it('allows when only the request rawInput is present and stable', async () => {

@@ -769,6 +769,13 @@ export class AcpSession {
    * maps to a bridge tool.
    */
   readonly mcpServerName: string | undefined;
+  /**
+   * The session cwd passed to `session/new`. The Vibe process runs in the
+   * same directory (src/provider.ts passes one value to both the spawn and
+   * session/new), and it is the base `Path(raw).resolve()` joins relative
+   * read arguments to when building the reported locations (ADR-0044).
+   */
+  readonly cwd: string;
   private readonly process: VibeAcpProcess;
   private readonly onParkedToolCall: ((call: ParkedToolCall) => void) | undefined;
   private readonly mapAllToolCalls: boolean;
@@ -838,6 +845,7 @@ export class AcpSession {
     this.modes = response.modes;
     this.configOptions = response.configOptions;
     this.mcpServerName = params.mcpServer?.name;
+    this.cwd = params.cwd;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
     this.compactionBraked = params.brakeCompaction ?? false;
@@ -1727,6 +1735,11 @@ export class VibeAcpProcess {
    * actually opens. The raw argument itself is therefore checked as well
    * (amended 2027-01-01): every rawInput that carries the call must show a
    * filePath Python opens exactly as spelled, and none at all fails closed.
+   * Every present filePath is itself the path Vibe opens: an ABSOLUTE one
+   * must pass the same allowlist check as the reported locations, with or
+   * without request locations; a RELATIVE one is resolved with
+   * `posix.resolve(session cwd, filePath)` and checked the same way when the
+   * request carries no locations (amended 2027-01-01, Sourcery 5117155379).
    * Carrier equality (amended 2027-01-01): when both the recorded tool_call
    * rawInput and the request rawInput carry a filePath string, the two strings
    * must be exactly identical — every reported location derives from one of
@@ -1770,8 +1783,9 @@ export class VibeAcpProcess {
     // tool_call rawInput and the request rawInput are present and both carry a
     // filePath string, the two strings must be exactly identical — every
     // reported location derives from one of the two raw arguments, so the
-    // location allowlist cannot catch a divergent pair. With only one carrier,
-    // or one carrier without a filePath string, the checks above alone decide.
+    // location allowlist cannot catch a divergent pair. With only one rawInput
+    // present, that one decides; a present rawInput without a filePath string
+    // is rejected by the stability check above.
     const recordedFilePath =
       recorded === undefined ? undefined : providerReadRawInputFilePath(recorded.rawInput);
     const requestFilePath = providerReadRawInputFilePath(params.toolCall.rawInput);
@@ -1779,10 +1793,39 @@ export class VibeAcpProcess {
       recordedFilePath === undefined ||
       requestFilePath === undefined ||
       recordedFilePath === requestFilePath;
+    // ADR-0044 (amended 2027-01-01, Sourcery 5117155379): a present rawInput
+    // filePath is itself the path Vibe opens. An ABSOLUTE filePath must pass
+    // the same allowlist check as the reported locations, with or without
+    // request locations. A RELATIVE filePath is opened relative to the session
+    // cwd: when the request carries no locations nothing reported covers it,
+    // so it is resolved with posix.resolve(session cwd, filePath) and must
+    // pass the same check — without a session cwd it fails closed. With
+    // request locations present the location checks cover it and it is not
+    // matched against them (residual of the location-trust model). Lexical
+    // like the location check (no symlink resolution): a mismatch can only
+    // over-reject, never auto-allow.
+    const carriersAllowlisted = presentRawInputs
+      .map(providerReadRawInputFilePath)
+      .filter((filePath): filePath is string => filePath !== undefined)
+      .every((filePath) => {
+        if (posix.isAbsolute(filePath)) {
+          return isAllowedProviderRead(
+            { ...info, locations: [{ path: filePath }] },
+            this.providerReadAllowlist
+          );
+        }
+        if (requested.length > 0) return true;
+        if (session === undefined) return false;
+        return isAllowedProviderRead(
+          { ...info, locations: [{ path: posix.resolve(session.cwd, filePath) }] },
+          this.providerReadAllowlist
+        );
+      });
     const readAllowed =
       !bridge &&
       rawInputStable &&
       carriersAgree &&
+      carriersAllowlisted &&
       isAllowedProviderRead(info, this.providerReadAllowlist) &&
       (requested.length === 0 ||
         isAllowedProviderRead({ ...info, locations: requested }, this.providerReadAllowlist));
@@ -1810,6 +1853,7 @@ export class VibeAcpProcess {
         readAllowed,
         rawInputStable,
         carriersAgree,
+        carriersAllowlisted,
         fromRequest: recorded === undefined,
         optionId: option?.optionId ?? null,
       },
