@@ -897,25 +897,52 @@ describe('redaction of padding in front of a nested quote stays linear', () => {
   // built from parts so the pre-push secret scan sees no credential literal
   const outerHead = ['pass', 'word'].join('') + '="a ';
   const innerHead = ['tok', 'en'].join('');
+  // the value of every case: the time alone does not show that it was redacted
+  const leaked = ['synthetic', '1'].join('');
 
   describe.each([
-    ['on screen', (text: string) => safeDiagnosticText(text)],
-    ['in an error record', (text: string) => sanitiseMessage(text)],
-    ['in the debug log', (text: string) => redactedLine({ text })],
-  ])('%s', (_sink, redact) => {
+    ['on screen', (text: string) => safeDiagnosticText(text), false],
+    ['in an error record', (text: string) => sanitiseMessage(text), true],
+    ['in the debug log', (text: string) => redactedLine({ text }), false],
+  ])('%s', (_sink, redact, cutsLongText) => {
+    // `valueBehindPadding`: the padding in front of the value stays, so an error
+    // record is cut before the place of the value
     it.each([
-      ['spaces behind the separator', outerHead + innerHead + '=' + repeated(' ') + '"b'],
-      ['spaces in front of the separator', outerHead + innerHead + repeated(' ') + '="b'],
-      ['backslashes behind the separator', outerHead + innerHead + '=' + repeated('\\') + '"b'],
-      ['backslashes in front of the name quote', innerHead + repeated('\\') + '\\"="b'],
-      ['padding without a head', outerHead + repeated(' ') + '"b'],
-      ['many padded quoted values', repeated(outerHead + innerHead + '=    "b ')],
-    ])('handles %s in under 2 s', (_shape, text) => {
+      [
+        'spaces behind the separator',
+        outerHead + innerHead + '=' + repeated(' ') + '"' + leaked,
+        false,
+      ],
+      [
+        'spaces in front of the separator',
+        outerHead + innerHead + repeated(' ') + '="' + leaked,
+        false,
+      ],
+      [
+        'backslashes behind the separator',
+        outerHead + innerHead + '=' + repeated('\\') + '"' + leaked,
+        false,
+      ],
+      [
+        'backslashes in front of the name quote',
+        innerHead + repeated('\\') + '\\"="' + leaked,
+        true,
+      ],
+      ['padding without a head', outerHead + repeated(' ') + '"' + leaked, false],
+      [
+        'many padded quoted values',
+        repeated(outerHead + innerHead + '=    "' + leaked + ' '),
+        false,
+      ],
+    ])('handles %s in under 2 s', (_shape, text, valueBehindPadding) => {
       const started = performance.now();
 
-      redact(text);
+      const output = redact(text);
 
       expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
+      // booleans: a failure must not print half a million characters
+      expect(output.includes(leaked)).toBe(false);
+      expect(output.includes('<redacted>')).toBe(!(cutsLongText && valueBehindPadding));
     });
   });
 });
