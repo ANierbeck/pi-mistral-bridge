@@ -14,8 +14,8 @@ the same holds for U+00DF and U+1E9E against `ss`, the ligatures U+FB00–U+FB06
 against their letters, and composed against decomposed (NFC/NFD) spellings.
 With an allowed prefix that covers a denied entry (for example Pi's agent
 directory), such a spelling was answered `allow_once`. The default allowed
-prefixes do not cover a denied entry. Details are in
-[the plan](../plans/2027-01-01-denied-path-unicode-fold.md).
+prefixes do not cover a denied entry. The measurements are in
+[the probe](../research/2027-01-01-denied-path-unicode-fold-probe.md).
 
 ## Decision Drivers
 
@@ -52,4 +52,5 @@ prefixes do not cover a denied entry. Details are in
   `reject_once`.
 - The equivalence table of the fold comes from Node's Unicode version and that of
   APFS from macOS. Only the versions above were measured.
+- Only APFS was considered; HFS+ was not checked.
 - Symlinks are still not resolved (ADR-0015 limitation unchanged).

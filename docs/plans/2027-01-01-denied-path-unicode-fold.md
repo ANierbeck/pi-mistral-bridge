@@ -11,7 +11,8 @@ volume resolves more spellings to one file, for example `auth.json` and
 `auth.j` + U+017F + `on`. With a `providerAllowedReadPaths` entry that covers a
 denied entry (such as Pi's agent directory), such a spelling of `auth.json`,
 `sessions` or `settings.json` was answered `allow_once`. The default
-configuration is not affected. Release 0.6.0 has the same comparison.
+configuration is not affected. The `toLowerCase()` comparison shipped in
+releases 0.2.0 to 0.6.0 (commit `b0cc57a`).
 
 ## Solution
 
@@ -21,33 +22,8 @@ The denied comparison now folds both sides with
 `NFD → lower → upper → lower → NFD` (`foldDeniedPath`). The allowed comparison is
 unchanged. Red-first tests in `test/acp-client.test.ts` cover the spellings.
 
-### Probe
-
-Temporary directory on a case-insensitive APFS volume; macOS 27.3.1, Node
-26.15.1; synthetic file names only.
-
-| Spelling of the variant | APFS: same file | `toLowerCase` | chosen fold |
-|---|---|---|---|
-| U+017F for `s` | yes | no | yes |
-| U+00DF, U+1E9E for `ss` | yes | no | yes |
-| U+FB00–U+FB06 for `ff` … `st` | yes | no | yes |
-| composed / decomposed (also mark order, U+0345) | yes | no | yes |
-| U+212A for `k`, U+212B for U+00C5 | yes | yes | yes |
-| U+0130 for `i` + U+0307 | yes | yes | yes |
-| U+0131 for `i` | no | no | yes (over-denies) |
-| U+0130 for `i` | no | no | no |
-| ZWNJ, soft hyphen, full-width letter, trailing space | no | no | no |
-
-- On disk: every code point from U+0080 to U+2FA1F whose case-folded, lowered or
-  NFKD form consists of `a`–`z`, `.` and `_` was compared with that ASCII name.
-  APFS resolved 11 code points to it (U+00DF, U+017F, U+1E9E, U+212A,
-  U+FB00–U+FB06).
-- In memory: over all code points up to U+2FA1F, the chosen fold matches every
-  pair of a code point with its full case folding (Python `casefold`), NFD, NFC
-  and lower-case form, and it keeps every group that `toLowerCase` equated. The
-  candidate `NFC → upper → lower` fails both checks on U+1E9E.
-- Not checked: other macOS or Node versions, and multi-code-point equivalences
-  other than the ones above.
+The measurements behind the fold are in
+[the probe](../research/2027-01-01-denied-path-unicode-fold-probe.md).
 
 ## Open decisions
 
@@ -55,4 +31,5 @@ Temporary directory on a case-insensitive APFS volume; macOS 27.3.1, Node
 
 ## Verified against
 
-`ba0b9288453d5e18e8b1892e0728f2cbc2529603`; tag `v0.6.0` for the released code.
+`ba0b9288453d5e18e8b1892e0728f2cbc2529603`; commit `b0cc57a` and
+tags `v0.2.0` to `v0.6.0` for the released code.
