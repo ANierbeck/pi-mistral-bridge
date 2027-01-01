@@ -2005,6 +2005,62 @@ describe('request_permission raw read argument check (ADR-0044)', () => {
     expect(decisions).toEqual([rejected]);
   });
 
+  // ADR-0044 carrier equality (amended 2027-01-01): when BOTH the recorded
+  // tool_call rawInput and the request rawInput are present and both carry a
+  // filePath string, the two strings must be exactly identical. Every
+  // reported location derives from one of the two raw arguments, so the
+  // location allowlist cannot catch a divergent pair - only comparing the raw
+  // arguments does. Red-first regression tests: every row below was ALLOWED
+  // (no anomaly) before the carrier-equality check landed.
+  it.each<[string, string, string, string[] | undefined, acp.PermissionOption[]]>([
+    [
+      'divergent stable carriers without request locations',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      undefined,
+      [allowOnce, rejectOnce],
+    ],
+    [
+      'divergent stable carriers with allowlisted request locations',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      [`${CWD}/y`],
+      [allowOnce, rejectOnce],
+    ],
+    [
+      'divergent stable carriers offered only the outside pair',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      [`${CWD}/y`],
+      [allowOnceOutside, rejectOnce],
+    ],
+  ])('rejects %s', async (_label, recordedPath, requestPath, requestLocations, options) => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(recordedPath),
+      recordedLocation: recordedPath,
+      requestRawInput: rawReadInput(requestPath),
+      ...(requestLocations !== undefined ? { requestLocations } : {}),
+      options,
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    // constant anomaly text (ADR-0013): no path, no ids
+    expect(anomalies[0]).not.toContain(CWD);
+  });
+
+  // VERIFICATION (pins already-correct behavior, not red-first): identical
+  // filePath carriers keep the previous allow behavior - the equality check
+  // must not reject a matching pair.
+  it('allows identical filePath carriers (VERIFICATION)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
   // VERIFICATION tests (predictive-checks): ADR-0044 checks every PRESENT
   // rawInput carrier and fails closed only when NO present carrier shows a
   // stable filePath. When exactly one carrier is undefined, the other alone

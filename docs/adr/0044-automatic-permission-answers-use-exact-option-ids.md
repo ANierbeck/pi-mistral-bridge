@@ -108,6 +108,18 @@ can therefore turn an automatic allow into an outside-workspace grant.
    and U+0085; JS also strips U+FEFF, which Python keeps). Evidence:
    `docs/research/2027-01-01-vibe-3-2-10-permission-surface.md` (addendum).
 
+   - Amendment 2027-01-01 (carrier equality): when BOTH the recorded
+     tool_call `rawInput` and the request `rawInput` are present and both
+     carry a `filePath` string, the two strings must be exactly identical.
+     Every reported location derives from one of the two raw arguments, so
+     the location allowlist cannot catch a divergent pair — only comparing
+     the raw arguments does. A divergent pair fails closed: `reject_once`
+     when offered, plus the sanitised anomaly record. With only one carrier,
+     or one carrier without a `filePath` string, the stability and location
+     checks alone decide. The raw strings are compared as spelled and are
+     never passed to the allowlist check; allowlist decisions stay based on
+     reported locations.
+
 ## Consequences
 
 - Automatic answers become stricter and independent of option ordering and
@@ -133,6 +145,17 @@ can therefore turn an automatic allow into an outside-workspace grant.
   A read-kind `read_file` effect always carries one, so this only bites calls
   that cannot be verified — including effect kinds Vibe maps to `read` without
   a file path, such as a skill invocation, which provider mode gates off anyway.
+- A read whose recorded and request rawInputs carry divergent `filePath`
+  strings is rejected even when every reported location is allowlisted: the
+  locations derive from the raw arguments, so they cannot prove the two
+  carriers describe the same file.
+- Scope note: the provider-read auto-allow is verified on POSIX hosts only.
+  The allowlist check uses `node:path.posix`, so Windows drive-letter
+  locations are never auto-allowed (they are not absolute under
+  `path.posix`) and fail closed; the MSYS/Windows folding residual risk
+  documented in `docs/research/2027-01-01-vibe-3-2-10-permission-surface.md`
+  is unchanged and remains fail-closed for the auto-allow. No live Windows or
+  vibe-acp integration testing is claimed.
 - A vibe-acp version that does not report the read argument as
   `rawInput.filePath` sees its allowlisted reads rejected instead of allowed;
   accepted fail-closed behaviour.

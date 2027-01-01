@@ -171,3 +171,51 @@ home-expand (no root or drive, first segment after dropping empty and `.`
 segments starts with `~`; `/` and `\` both treated as separators). No
 `filePath` string anywhere fails closed. Absolute paths with a `~` segment
 further inside, `a/../~/x`, interior spaces and non-ASCII names stay allowed.
+
+## Addendum 2027-01-01 (third round): carrier equality, POSIX-only scope
+
+Unit tests against the in-process fake ACP agent plus source inspection only;
+no real vibe-acp session, no prompts, no allowance consumed, no live Windows
+testing.
+
+### Carrier equality between the two rawInput carriers
+
+The recorded `tool_call` update and the permission request each carry their
+own `rawInput`. On the local runtime both are projected from the same model
+argument (finding 3 and the first addendum), but the bridge cannot prove that
+from the wire alone: with a divergent pair every reported location derives
+from one carrier while the other names a different file, and the location
+allowlist cannot catch it. ADR-0044 therefore amends point 6 (carrier
+equality): when BOTH carriers are present and both carry a `filePath`
+string, the two strings must be exactly identical; a divergent pair fails
+closed (`reject_once` when offered, plus the sanitised anomaly record).
+With only one carrier, or one carrier without a `filePath` string, the
+existing stability and location checks alone decide. The raw strings are
+compared as spelled and are never passed to `isAllowedProviderRead`;
+allowlist decisions stay based on reported locations. Red-first evidence:
+the divergent-carrier tests in `test/acp-client.test.ts` (`rejects
+divergent stable carriers ...`) were observed RED against the unfixed
+implementation — allowed with `allow_once` / `allow_once_outside_workspace`
+and no anomaly — before the check landed; the identical-carrier test is
+labeled VERIFICATION because it passed before and after the change.
+
+### POSIX-only scope of the provider-read auto-allow
+
+Narrow scope note, based only on what the code and the evidence above prove:
+
+- The allowlist decision (`isAllowedProviderRead`, `src/acp-client.ts`)
+  uses `node:path.posix` (`posix.isAbsolute`, `posix.normalize`;
+  ADR-0017). A Windows drive-letter location such as `C:/data/x` is not
+  absolute under `path.posix`, so it never passes the allowlist and is
+  never auto-allowed: on a Windows host the provider-read auto-allow fails
+  closed at the location check.
+- The MSYS/Windows path folding of finding (b)(4) above (Vibe folds
+  `/c/Users` to `C:/Users` and rejects unanchored Windows paths before
+  opening) is still not modeled by any bridge check. That documented
+  residual risk is unchanged and remains fail-closed for the auto-allow:
+  reported Windows locations are drive-letter paths, which never pass the
+  POSIX allowlist. Source-level argument only, not a live Windows
+  verification.
+- The owner machine and CI are POSIX. No live Windows run and no real
+  vibe-acp integration run was performed for this round; the final
+  black-box run remains a separate owner-approved step.

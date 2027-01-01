@@ -727,6 +727,17 @@ export function isStableProviderReadPath(rawPath: string): boolean {
 }
 
 /**
+ * The `filePath` string a rawInput carries, or undefined when the rawInput is
+ * absent, not a plain object, or carries no `filePath` string (the wire key
+ * is `filePath`; see {@link isStableProviderReadRawInput}).
+ */
+function providerReadRawInputFilePath(rawInput: unknown): string | undefined {
+  if (!isPlainObject(rawInput)) return undefined;
+  const filePath = rawInput['filePath'];
+  return typeof filePath === 'string' ? filePath : undefined;
+}
+
+/**
  * ADR-0044 (amended 2027-01-01): true when the `rawInput` of a `read_file`
  * call carries a `filePath` string that {@link isStableProviderReadPath}
  * accepts. Vibe reports the read argument under the wire key `filePath`
@@ -743,9 +754,8 @@ export function isStableProviderReadPath(rawPath: string): boolean {
  * therefore open a different file than every reported location suggests.
  */
 export function isStableProviderReadRawInput(rawInput: unknown): boolean {
-  if (!isPlainObject(rawInput)) return false;
-  const filePath = rawInput['filePath'];
-  return typeof filePath === 'string' && isStableProviderReadPath(filePath);
+  const filePath = providerReadRawInputFilePath(rawInput);
+  return filePath !== undefined && isStableProviderReadPath(filePath);
 }
 
 /** One ACP session inside a {@link VibeAcpProcess}. */
@@ -1717,6 +1727,11 @@ export class VibeAcpProcess {
    * actually opens. The raw argument itself is therefore checked as well
    * (amended 2027-01-01): every rawInput that carries the call must show a
    * filePath Python opens exactly as spelled, and none at all fails closed.
+   * Carrier equality (amended 2027-01-01): when both the recorded tool_call
+   * rawInput and the request rawInput carry a filePath string, the two strings
+   * must be exactly identical — every reported location derives from one of
+   * the two raw arguments, so the location allowlist cannot catch a divergent
+   * pair; only comparing the raw arguments does.
    *
    * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
    * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
@@ -1751,9 +1766,23 @@ export class VibeAcpProcess {
     const presentRawInputs = rawInputs.filter((rawInput) => rawInput !== undefined);
     const rawInputStable =
       presentRawInputs.length > 0 && presentRawInputs.every(isStableProviderReadRawInput);
+    // ADR-0044 (carrier equality, amended 2027-01-01): when BOTH the recorded
+    // tool_call rawInput and the request rawInput are present and both carry a
+    // filePath string, the two strings must be exactly identical — every
+    // reported location derives from one of the two raw arguments, so the
+    // location allowlist cannot catch a divergent pair. With only one carrier,
+    // or one carrier without a filePath string, the checks above alone decide.
+    const recordedFilePath =
+      recorded === undefined ? undefined : providerReadRawInputFilePath(recorded.rawInput);
+    const requestFilePath = providerReadRawInputFilePath(params.toolCall.rawInput);
+    const carriersAgree =
+      recordedFilePath === undefined ||
+      requestFilePath === undefined ||
+      recordedFilePath === requestFilePath;
     const readAllowed =
       !bridge &&
       rawInputStable &&
+      carriersAgree &&
       isAllowedProviderRead(info, this.providerReadAllowlist) &&
       (requested.length === 0 ||
         isAllowedProviderRead({ ...info, locations: requested }, this.providerReadAllowlist));
@@ -1780,6 +1809,7 @@ export class VibeAcpProcess {
         bridge,
         readAllowed,
         rawInputStable,
+        carriersAgree,
         fromRequest: recorded === undefined,
         optionId: option?.optionId ?? null,
       },
