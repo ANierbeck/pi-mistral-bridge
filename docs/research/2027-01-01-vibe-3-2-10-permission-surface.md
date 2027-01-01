@@ -5,14 +5,14 @@ session, no prompts and no Mistral allowance consumed.
 
 ## Artifact
 
-- Wheel: `/tmp/mv3210/mistral_vibe-3.2.10.whl`.
+- Wheel: the `mistral-vibe` 3.2.10 wheel (local artifact, not committed).
 - SHA-256: `fed0907688b040904047c503f76bbfc149ae48c8d09b9761db8e17cbceb963bb`.
 - Installed host version during this research: `vibe-acp 3.2.3` (uv tool
   `mistral-vibe v3.2.3`). Upgraded afterwards, on 2027-01-01, to
   `vibe-acp 3.2.10` (`agent-client-protocol` 1.1.0,
   `mistralai-vibe-harness` 0.1.55); the installed `vibe/acp/utils.py` lines
   25-100 are identical to the wheel's.
-- Extracted sources: `/tmp/mv3210/extracted/`.
+- Extracted sources: inspected locally from the wheel (not committed).
 
 ## Findings
 
@@ -80,7 +80,7 @@ session, no prompts and no Mistral allowance consumed.
 
 Source inspection only, plus running both versions' own pydantic models to
 confirm serialization; no real vibe-acp session, no prompts, no allowance
-consumed. 3.2.3 sources: uv cache `archive-v0/OLk5Y5n92pX1OmpIbOwNt`;
+consumed. 3.2.3 sources: the uv cache archive of `mistral-vibe` 3.2.3;
 3.2.10 sources: the installed uv tool site-packages.
 
 ### Correction: request locations do not carry the resolved path locally
@@ -178,7 +178,7 @@ Unit tests against the in-process fake ACP agent plus source inspection only;
 no real vibe-acp session, no prompts, no allowance consumed, no live Windows
 testing.
 
-### Carrier equality between the two rawInput carriers
+### Carrier equality and the filePath allowlist between the rawInput carriers
 
 The recorded `tool_call` update and the permission request each carry their
 own `rawInput`. On the local runtime both are projected from the same model
@@ -189,15 +189,29 @@ allowlist cannot catch it. ADR-0044 therefore amends point 6 (carrier
 equality): when BOTH carriers are present and both carry a `filePath`
 string, the two strings must be exactly identical; a divergent pair fails
 closed (`reject_once` when offered, plus the sanitised anomaly record).
-With only one carrier, or one carrier without a `filePath` string, the
-existing stability and location checks alone decide. The raw strings are
-compared as spelled and are never passed to `isAllowedProviderRead`;
-allowlist decisions stay based on reported locations. Red-first evidence:
+Hardened 2027-01-01 after the PR #152 review (Sourcery 5117155379): every
+present `filePath` is itself the path Vibe opens. An ABSOLUTE filePath must
+pass the same `isAllowedProviderRead` allowlist check as the reported
+locations, with or without request locations. A RELATIVE filePath is opened
+relative to the session cwd: when the request carries no locations nothing
+reported covers it, so it is resolved with `posix.resolve(<session cwd>,
+filePath)` and must pass the same check (without a session cwd it fails
+closed); with request locations present the location checks cover it and it
+is not matched against them. With only one rawInput present, that one
+decides; a present rawInput without a `filePath` string is rejected.
+Residual: a relative filePath with request locations is not matched against
+those locations (location-trust model, unchanged). Red-first evidence:
 the divergent-carrier tests in `test/acp-client.test.ts` (`rejects
 divergent stable carriers ...`) were observed RED against the unfixed
 implementation — allowed with `allow_once` / `allow_once_outside_workspace`
 and no anomaly — before the check landed; the identical-carrier test is
-labeled VERIFICATION because it passed before and after the change.
+labeled VERIFICATION because it passed before and after the change. The
+single-carrier tests (`rejects an outside rawInput filePath ...`,
+`rejects an outside request filePath when no recorded rawInput exists`,
+`rejects a relative request filePath that escapes the allowlist ...`) were
+likewise observed RED on the unfixed implementation (allow_once, no
+anomaly; 4 failed | 35 passed in the targeted run, log kept locally, not
+committed); the allow-pinning rows are labeled VERIFICATION.
 
 ### POSIX-only scope of the provider-read auto-allow
 
@@ -211,11 +225,15 @@ Narrow scope note, based only on what the code and the evidence above prove:
   closed at the location check.
 - The MSYS/Windows path folding of finding (b)(4) above (Vibe folds
   `/c/Users` to `C:/Users` and rejects unanchored Windows paths before
-  opening) is still not modeled by any bridge check. That documented
-  residual risk is unchanged and remains fail-closed for the auto-allow:
-  reported Windows locations are drive-letter paths, which never pass the
-  POSIX allowlist. Source-level argument only, not a live Windows
-  verification.
+  opening) is still not modeled by any bridge check, but it cannot lead to
+  an auto-allow: no native Windows location passes the POSIX absolute check
+  (`posix.isAbsolute`), so every Windows-shaped read fails closed at the
+  location check. Evidence: the VERIFICATION rows in
+  `test/acp-client.test.ts` (`isAllowedProviderRead`) pin that the backslash
+  drive path `C:\Users\x` and the UNC path `\\server\share\x`
+  never pass (the forward-slash drive-letter variant is omitted: the repo
+  secret scan forbids that literal in added lines). Source-level argument
+  plus those unit rows, not a live Windows verification.
 - The owner machine and CI are POSIX. No live Windows run and no real
   vibe-acp integration run was performed for this round; the final
   black-box run remains a separate owner-approved step.

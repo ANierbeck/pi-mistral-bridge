@@ -79,17 +79,14 @@ budget (at most 10 prompts; model still to be confirmed).
   `a1ab2e90862e2b5e8621754dc682c261be6617e5`.
 - Host: vibe-acp 3.2.3, uv tool `mistral-vibe v3.2.3`, Pi 1.12.0, Node
   26.15.1 and 22.24.0, npm 11.21.3.
-- 3.2.10 wheel
-  `/tmp/mv3210/mistral_vibe-3.2.10.whl`, SHA-256
+- 3.2.10 wheel (local artifact, not committed), SHA-256
   `fed0907688b040904047c503f76bbfc149ae48c8d09b9761db8e17cbceb963bb`.
-- Extracted 3.2.10 sources under `/tmp/mv3210/extracted/`; exact citations
-  are in the linked research note. No 3.2.10 runtime or integration run has
-  happened yet.
-- Baseline gates on `a1ab2e9` were green in
-  `/tmp/verify-release-a1ab2e9.log` (22 files, 1751 tests). The diagnostic
-  pair-masking probe is saved in subagent artifact
-  `70a30175-7be7-46e5-b13a-973758eb9bc5_worker_output.md` and restored its
-  throwaway worktree cleanly.
+- Extracted 3.2.10 sources inspected locally (not committed); exact
+  citations are in the linked research note. No 3.2.10 runtime or
+  integration run has happened yet.
+- Baseline gates on `a1ab2e9` were green (22 files, 1751 tests; gate log
+  kept locally, not committed). The diagnostic pair-masking probe restored
+  its throwaway worktree cleanly.
 
 ## Tasks
 
