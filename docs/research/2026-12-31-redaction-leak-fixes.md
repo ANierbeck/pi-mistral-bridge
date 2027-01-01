@@ -2,7 +2,7 @@
 
 - **Plan:** docs/plans/2026-12-31-redaction-leak-fixes.md
 - **Verified against:** `fix/redaction-leak-fixes` at 9d795e5 (the last source commit); unfixed behaviour is `main` 1e885a2; Node 26.15.1 and 22.24.0; unit level only, no real `vibe-acp`.
-- **Commits:** 5faef1d (plan); dab9f12, ad3fc74, 73d41e3 (first fix per shape); 0f806d4, 70005ea, 530ab4e (the regressions those three introduced); 15c1af9, ef903df, 6f11942, 9d795e5 (review round 1); 38db6da (test pinning).
+- **Commits:** 5faef1d (plan); dab9f12, ad3fc74, 73d41e3 (first fix per shape); 0f806d4, 70005ea, 530ab4e (the regressions those three introduced); 15c1af9, ef903df, 6f11942, 9d795e5 (review round 1); 38db6da (test pinning); 0a680b5 (assertions in the linear-time tests).
 
 All inputs below are synthetic. The final code is in `src/diagnostic-text.ts`.
 
@@ -64,6 +64,7 @@ Each command was run against the source in front of the fix, with only the tests
 | ef903df | `-t 'long padding'`: 6 failed, `synthetic1` visible |
 | 6f11942 | `-t 'inner separator'`: 2 failed, the text behind the quoted message gone; the inner-colon test turns red when `:` is removed (mutation, not a red-first run) |
 | 9d795e5 | `-t 'assigned credential'`: 4 failed, `pairvalue0123` in the debug line |
+| 0a680b5 | assertions added to existing linear-time tests; mutation, not a red-first run: with the redaction returning inputs over 100,000 characters unchanged, `-t 'stays linear'` gives 17 failed, 270 passed, while the previous tests all passed. The case with the padding in front of the name quote cannot see the mutation on the error sink, whose 200-character cut ends before the value |
 
 ## Fuzz comparison
 
@@ -78,6 +79,8 @@ The final source (9d795e5) was compared with `main` 1e885a2 on 4,000,000 synthet
 The shares follow from the generator and say nothing about real log text. The generator was checked against an intermediate doc commit of the original branch, where it reports new debug-log leaks.
 
 A comparison with `main` cannot show a leak that `main` has too. As a second measure, the debug outputs that still show the value of a split pair were counted: about 143,000 per 1,000,000 on `main`, about 119,000 on the branch. Sampled cases where the screen hides such a value fall into the limitations below or are artifacts of the generator (mangled names, the textual `values` form that the pair rule does not match). The script is local and not committed.
+
+An independent controller run with its own generator compared the source (identical in code to the final one, differing only by a doc comment) with `main` 1e885a2 on 2,000,000 further synthetic inputs (seeds 7, 70001, 1234577 and 99, 500,000 each): 0 newly leaking inputs on the screen, error and debug sink. The same kind of generator, run against an intermediate version before the review fixes, reported 504 newly leaking debug-sink inputs.
 
 ## Deliberate trade-off: fail closed
 

@@ -139,6 +139,15 @@ Semantic Versioning.
   `sk-` key separated from the word before it only by a control character, and
   an ANSI sequence as the only separator between `Bearer` and its token.
 
+### Security
+
+- Credential redaction of errors, screen output and debug logs left credential
+  values visible for nested quoted assignments, for an announced key value
+  ending in a `Bearer` head, and (debug log) for name/value pairs split by
+  control sequences. Affected versions include 0.6.0. These are fixed. The
+  fixes fail closed and so redact more than before. Further limitations remain,
+  see docs/research/2026-12-31-redaction-leak-fixes.md.
+
 ### Dependencies
 
 - Dev tooling only: `@stryker-mutator/core` and
