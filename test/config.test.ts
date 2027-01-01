@@ -242,6 +242,16 @@ describe('config validation', () => {
     expect(load(atBoundary.cwd, atBoundary.home).toolPreTimeoutMs).toBe(60_000);
   });
 
+  it('names the version the 60 s budget was observed on, not the verification target', () => {
+    const { home, cwd } = makeSandbox();
+    writeGlobal(home, JSON.stringify({ toolPreTimeoutMs: VIBE_TURN_BUDGET_MS + 1 }));
+    // measured on 3.1.4 only (research doc "Vibe 3.1.4 paid run"); no later run
+    // held a tool call that long
+    expect(loadError(cwd, home)).toContain(
+      'Vibe enforces a hard 60 s per-turn budget (observed on vibe-acp 3.1.4; ADR-0006)'
+    );
+  });
+
   it('rejects non-positive timeout values', () => {
     const { home, cwd } = makeSandbox();
     writeGlobal(home, JSON.stringify({ toolPreTimeoutMs: 0 }));

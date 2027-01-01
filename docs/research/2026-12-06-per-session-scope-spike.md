@@ -16,7 +16,8 @@ bridge tool served exclusively through a per-session scope?
 - Script: `spikes/verify-per-session-scope.ts` (throwaway, AGENTS.md §4/§17),
   run with `npx tsx` in the `fix-per-session-mcp-scope` worktree (commit
   `4d22cbc`).
-- vibe-acp 3.1.4 (matches the pin, `VIBE_VERSION_VERIFIED`).
+- vibe-acp 3.1.4 (matched `VIBE_VERSION_VERIFIED` at the time of this
+  2026-12-06 run).
 - Spawn: `VibeAcpProcess.start` without `modelAlias` (Vibe default model) and
   with `mcpServer { name: "pi" }`. The spawn env carries no
   `VIBE_MCP_SERVERS` entry (ADR-0018 decision 3); the only Vibe env set is

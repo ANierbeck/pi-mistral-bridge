@@ -5,6 +5,8 @@ Date: 2026-12-28 · Owner-approved budget: at most 10 prompts on `mistral-large-
 Release candidate: `a8b4b7b` (`main`), `dist/index.js` built from it
 (SHA-256 `74ae5ed1c3cf86c331b565ca018755325797cbe26db58e55f98e15957cb4e00a`).
 Versions: vibe-acp 3.2.3, Pi 1.12.0, package version 0.6.0 (not yet bumped).
+Bundled `@agentclientprotocol/sdk`: the lockfile at `a8b4b7b` resolves 2.15.0;
+the actual installed `node_modules` tree was not recorded.
 Command: `MISTRAL_BRIDGE_IT=1 npx tsx spikes/release-0-6-1-integration-run.ts real`
 Result: PASS. Actually sent: **6 prompts** (5 of the driver, 1 corrective prompt of the bridge),
 none blocked, no retries. The guard's ledger, the bridge's writes and the methods sent to

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import type * as acp from '@agentclientprotocol/sdk';
@@ -69,9 +70,17 @@ describe('VIBE_* env key names (pinned so a Vibe rename fails loudly)', () => {
     expect(NEVER_SET_ENV_KEYS).toEqual(['VIBE_HOME']);
   });
 
-  it('records the Vibe version and evidence file every entry was verified against', () => {
-    expect(VIBE_VERSION_VERIFIED).toBe('3.1.4');
+  it('records the primary verification target and the base-surface evidence file', () => {
+    expect(VIBE_VERSION_VERIFIED).toBe('3.2.3');
     expect(VIBE_EVIDENCE_FILE).toBe('docs/research/2026-11-24-vibe-acp-surface.md');
+  });
+
+  it('matches the primary verification target the README names (drift guard)', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const targets = [
+      ...readme.matchAll(/`vibe-acp` \*\*([\d.]+)\*\* \(primary verification target/g),
+    ].map((match) => match[1]);
+    expect(targets).toEqual([VIBE_VERSION_VERIFIED]);
   });
 });
 

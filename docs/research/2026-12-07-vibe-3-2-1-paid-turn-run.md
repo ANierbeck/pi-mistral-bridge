@@ -7,6 +7,8 @@ Owner-approved run (AGENTS.md §4). Script: `spikes/verify-vibe-3-2-turns.ts`
 
 - `vibe-acp` 3.2.1, bridge `origin/main` `12c5ab8`, model alias `devstral-small`
   (chosen as the cheapest discovered model), context window reported as 200,000.
+  Bundled `@agentclientprotocol/sdk`: the lockfile at `12c5ab8` resolves 2.9.1;
+  the actual installed `node_modules` tree was not recorded.
 - **Budget: exactly 3 prompts**, no retries, one MCP tool (`echo_a`).
   - Process 1 (no thinking override): turn 1 plain, turn 2 asks for one tool call.
   - Process 2 (thinking override with the first level the model reports): turn 3 plain.

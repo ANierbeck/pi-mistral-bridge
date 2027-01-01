@@ -3,6 +3,8 @@
 Date: 2026-12-23 · Owner-approved budget: exactly one run, at most 3 prompts on devstral-small, no retries.
 
 Release candidate: e2c35a39d6cbc0359d8a45005f9acaeddf91daa6.
+Bundled `@agentclientprotocol/sdk`: the lockfile at `e2c35a3` resolves 2.15.0;
+the actual installed `node_modules` tree was not recorded.
 Command: MISTRAL_BRIDGE_IT=1 SPIKE_ALIAS=devstral-small npx tsx spikes/verify-vibe-3-2-turns.ts
 Result: PASS (exit 0). Actually consumed: 3 prompts, no retries.
 
