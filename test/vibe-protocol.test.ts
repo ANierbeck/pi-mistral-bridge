@@ -315,6 +315,60 @@ describe('sanitizeInheritedEnv (AGENTS.md §15: no inherited VIBE_* reaches the 
     expect(env).not.toHaveProperty(VIBE_HOME_ENV_KEY);
     for (const key of NEVER_SET_ENV_KEYS) expect(env).not.toHaveProperty(key);
   });
+
+  it('drops inherited VIBE_* keys in ANY casing (Vibe parses its env case-insensitively, vibe-acp 3.2.10)', () => {
+    // vibe/core/config/layers/environment.py builds _VariablesSource with
+    // case_sensitive=False and filters with name.upper().startswith("VIBE_");
+    // _load_env_vars keys the result by name.lower() with later (sorted)
+    // entries winning — so a lowercase inherited key overrides the bridge-set
+    // uppercase one. Sanitization must match the prefix case-insensitively.
+    const env = sanitizeInheritedEnv({
+      PATH: '/usr/bin:/bin',
+      vibe_enable_auto_approve: 'true',
+      Vibe_Enabled_Tools: '*',
+      vibe_default_approval_policy: 'auto',
+      VIBE_enable_auto_approve: 'true',
+      vIbE_AnYtHiNg: '1',
+      UNRELATED: 'keep',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin:/bin', UNRELATED: 'keep' });
+  });
+
+  it('passes VIBE_HOME through in any casing, unchanged (AGENTS.md §14: never hide the user VIBE_HOME)', () => {
+    // Vibe honors VIBE_HOME case-insensitively too, and the bridge never sets
+    // it — so any casing of the user's own VIBE_HOME passes through as-is.
+    expect(sanitizeInheritedEnv({ VIBE_HOME: '/opt/vibe' })).toEqual({ VIBE_HOME: '/opt/vibe' });
+    expect(sanitizeInheritedEnv({ vibe_home: '/opt/vibe' })).toEqual({ vibe_home: '/opt/vibe' });
+    expect(sanitizeInheritedEnv({ Vibe_Home: '/opt/vibe' })).toEqual({ Vibe_Home: '/opt/vibe' });
+  });
+
+  it('merged child env (sanitize + buildProviderProcessEnv, as in VibeAcpProcess.start): no case variant conflicts with the bridge-set keys', () => {
+    const hostile = {
+      PATH: '/usr/bin:/bin',
+      vibe_enable_auto_approve: 'true',
+      Vibe_Enabled_Tools: '*',
+      vibe_default_approval_policy: 'auto',
+      VIBE_ACTIVE_MODEL: 'inherited-model',
+      vibe_models: '{"inherited":{"thinking":"high"}}',
+      VIBE_HOME: '/opt/vibe',
+    };
+    const sanitized = sanitizeInheritedEnv(hostile);
+    // Among VIBE_* keys only VIBE_HOME casings may survive sanitization.
+    for (const key of Object.keys(sanitized)) {
+      const upper = key.toUpperCase();
+      if (upper.startsWith(VIBE_ENV_PREFIX)) expect(upper).toBe(VIBE_HOME_ENV_KEY);
+    }
+    // Mirror VibeAcpProcess.start (src/acp-client.ts): bridge env layered on top.
+    const env: Record<string, string> = { ...sanitized };
+    const bridgeEnv = buildProviderProcessEnv({ modelAlias: 'm', mcpServer: MCP_SERVER });
+    Object.assign(env, bridgeEnv);
+    for (const key of Object.keys(bridgeEnv)) {
+      expect(env[key]).toBe(bridgeEnv[key]);
+      // No differently-cased twin of a bridge-set key may survive alongside it.
+      expect(Object.keys(env).filter((k) => k.toUpperCase() === key.toUpperCase())).toEqual([key]);
+    }
+    expect(env[VIBE_HOME_ENV_KEY]).toBe('/opt/vibe');
+  });
 });
 
 describe('bridge tool _meta.tool_name prefix (3.1.4 wire form)', () => {

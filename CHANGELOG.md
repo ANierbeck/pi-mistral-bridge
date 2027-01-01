@@ -143,6 +143,15 @@ Semantic Versioning.
   Not covered, among others: an unquoted header name (`name: Authorization`), an
   `sk-` key separated from the word before it only by a control character, and
   an ANSI sequence as the only separator between `Bearer` and its token.
+- `sanitizeInheritedEnv` dropped an inherited `VIBE_*` key only on the exact
+  uppercase prefix, but Vibe parses its environment case-insensitively: an
+  inherited lowercase `vibe_enable_auto_approve=true` (likewise
+  `vibe_enabled_tools`, `vibe_default_approval_policy`) sorted after the
+  bridge-set uppercase key and overrode it in the `vibe-acp` child —
+  auto-approve in provider mode, which AGENTS.md §15 forbids. The prefix match
+  is now case-insensitive; `VIBE_HOME` passes through in any casing, unchanged.
+  Affected releases: 0.1.0 through 0.6.0 (introduced in `ff367c3`). See
+  docs/research/2027-01-01-inherited-env-case-sensitivity.md.
 
 ### Security
 
