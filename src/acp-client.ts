@@ -685,7 +685,11 @@ function isPythonStripWhitespace(char: string): boolean {
   );
 }
 
-/** True when Python `str.strip()` would change `value` at either end. */
+/**
+ * True when Python `str.strip()` would change `value` at either end.
+ * All Python whitespace code points are in the BMP, so `charAt` on the
+ * final UTF-16 code unit is sufficient — no surrogate-pair handling needed.
+ */
 function pythonStripChanges(value: string): boolean {
   return (
     value.length > 0 &&

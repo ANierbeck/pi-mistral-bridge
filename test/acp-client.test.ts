@@ -2005,6 +2005,30 @@ describe('request_permission raw read argument check (ADR-0044)', () => {
     expect(decisions).toEqual([rejected]);
   });
 
+  // VERIFICATION tests (predictive-checks): ADR-0044 checks every PRESENT
+  // rawInput carrier and fails closed only when NO present carrier shows a
+  // stable filePath. When exactly one carrier is undefined, the other alone
+  // decides. Predicted: both pass immediately on the current implementation.
+  it('allows when only the request rawInput is present and stable', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('allows when only the recorded rawInput is present and stable', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: undefined,
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
   // paths Python opens exactly as spelled keep being allowed
   it.each([
     ['an absolute path', `${CWD}/x`, `${CWD}/x`],

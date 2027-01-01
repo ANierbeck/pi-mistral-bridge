@@ -31,7 +31,8 @@ Acknowledgments).
 - **Not a replacement for the Vibe CLI** — run `vibe` yourself as usual.
 
 **Why it works.** `vibe-acp` speaks ACP natively (verified against
-`vibe-acp` 3.1.4, 3.2.1 and 3.2.3): the bridge spawns one `vibe-acp` process per model
+`vibe-acp` 3.1.4, 3.2.1, 3.2.3 and — by source inspection and unit tests only,
+no live session — 3.2.10): the bridge spawns one `vibe-acp` process per model
 (`VIBE_ACTIVE_MODEL`), and the tool calls Vibe makes are parked and executed
 by Pi through a loopback-only MCP bridge (`127.0.0.1` only, one random port
 and bearer token per ACP session).
