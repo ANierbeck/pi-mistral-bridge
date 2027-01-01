@@ -65,6 +65,11 @@ can therefore turn an automatic allow into an outside-workspace grant.
    answers, persisting-option downgrade and abort rejection. An explicit option
    picked in the AskVibe UI is returned as picked; this ADR does not remove a
    user's deliberate choice.
+   A session grant applies only to a request that offers `allow_once`;
+   otherwise the dialog is shown and the user decides. Headless,
+   `askVibe.autoApprove` answers `allow_once` when it is offered; every other
+   headless request is answered `reject_once`, or `cancelled` when that is not
+   offered.
 3. The 3.2.10 optionId is recorded in `src/vibe-protocol.ts`. No automatic
    path selects it apart from the exception in point 1.
 4. Request-carried `read_file` decisions remain governed by ADR-0014 and its
@@ -76,15 +81,15 @@ can therefore turn an automatic allow into an outside-workspace grant.
 ## Consequences
 
 - Automatic answers become stricter and independent of option ordering and
-  kind reuse. A missing exact option now cancels instead of selecting a
-  same-kind alternative.
+  kind reuse. A missing exact option is never replaced by a same-kind
+  alternative.
 - Older Vibe versions or custom ACP agents with nonstandard optionIds may see
   more `cancelled` outcomes. This is accepted fail-closed behaviour and must
   be covered by tests.
 - Explicit AskVibe UI behaviour stays compatible, while headless and
   session-grant automation cannot accidentally choose an outside-workspace
-  grant. A request without `allow_once` for a tool with a session grant is
-  `cancelled` without a dialog.
+  grant. A request without `allow_once` for a tool with a session grant shows
+  the dialog again.
 - Provider mode can take an outside-workspace grant for one call, limited to
   reads under the owner's `providerAllowedReadPaths`.
 - The final release still needs the owner-approved black-box run on the final

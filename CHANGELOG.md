@@ -14,7 +14,10 @@ Semantic Versioning.
 - Permission answers the bridge gives on its own match Vibe's exact option ids
   and no longer fall back to the option kind; a request without the wanted id is
   answered `cancelled` (ADR-0044). This covers provider mode and AskVibe's
-  headless, session-grant and "Allow always" answers. `vibe-acp` 3.2.10 offers
+  headless, session-grant and "Allow always" answers, with two AskVibe
+  specifics: a session grant does not cover a request without `allow_once`, so
+  the dialog is shown, and a headless request that cannot be allowed is answered
+  `reject_once` when that is offered. `vibe-acp` 3.2.10 offers
   `allow_once_outside_workspace` with the kind of `allow_once`, so the fallback
   could have granted access outside the workspace. The one exception is a
   provider-mode `read_file` call admitted by `providerAllowedReadPaths`. A pick

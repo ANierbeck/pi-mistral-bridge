@@ -195,10 +195,13 @@ answer is cut at 20,000 characters, and no Pi transcript is sent — the prompt
 is the `question` verbatim. See
 [ADR-0004](docs/adr/0004-askvibe-agent-mode-and-permission-bridge.md).
 Answers the bridge gives on its own (headless, session grant, "Allow always")
-use exactly Vibe's `allow_once` or `reject_once` option and are `cancelled` when
-it is not offered, so they never grant access outside the workspace
+use exactly Vibe's `allow_once` or `reject_once` option, so they never grant
+access outside the workspace
 ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
-In the dialog you can still pick that option yourself.
+A session grant does not cover a request without `allow_once` (`vibe-acp`
+3.2.10: a file path outside the workspace): the dialog is shown and you can
+still pick the offered option yourself. Without a UI such a request is answered
+`reject_once`; a request offering no usable option is `cancelled`.
 
 ## Limitations
 
@@ -420,7 +423,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with Pi's builtin providers or `mistral` (checked at runtime against pi-ai's builtin catalog); in that case the bridge registers nothing and reports an error (`provider-name-collision`). A name already used by `models.json` or another extension is **not** detected — the bridge would replace that provider's model list. |
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
-| `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them; a request that offers no `allow_once` (`vibe-acp` 3.2.10: a file path outside the workspace) is `cancelled`. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
+| `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them; a request that offers no `allow_once` (`vibe-acp` 3.2.10: a file path outside the workspace) is still rejected. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
 | `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Authorization and cookie values, Bearer and Basic credentials, `token`/`secret`/`password`/`api_key` assignments and properties (also compound names such as `client_secret`), URL credentials and `sk-` keys are redacted on a best-effort basis (see [Security notes](#security-notes)); any other secret is logged as it is, so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |

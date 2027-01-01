@@ -61,7 +61,8 @@
  * suffix ` (this Pi session)`, ADR-0028) plus title and a command/diff
  * preview; without a UI (print mode, subagents) it is rejected,
  * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
- * answers `allow_once`. Dismissing the dialog answers `cancelled`; a dialog
+ * answers `allow_once`; a request that offers no `allow_once` is rejected too.
+ * Dismissing the dialog answers `cancelled`; a dialog
  * dismissed by the call's abort answers `reject_once` — the call's
  * `AbortSignal` is passed through to `ctx.ui.select` (Pi 1.6.0
  * `ExtensionUIDialogOptions`), so a pending dialog can never outlive the
@@ -482,12 +483,15 @@ export class AskVibeManager {
    * the suffix ` (this Pi session)` on persisting options, + title/preview);
    * headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
-   * `allow_once`. Automatic answers match exact optionIds, never the kind, and
-   * are `cancelled` when that id is not offered (ADR-0044); an explicit UI pick
-   * is answered as picked. Persisting options (`allow_always*`) are never
-   * answered to Vibe (src/vibe-protocol.ts); a user's explicit pick is remembered by the
-   * bridge for the Pi session instead (ADR-0028). Every request is answered —
-   * never left pending (ADR-0006 cancel-hang).
+   * `allow_once`. Automatic answers match exact optionIds, never the kind
+   * (ADR-0044): a session grant covers only a request that offers `allow_once`
+   * (otherwise the dialog is shown), and a headless request that cannot be
+   * allowed is answered `reject_once`, or `cancelled` when that is not offered
+   * either. An explicit UI pick is answered as picked. Persisting options
+   * (`allow_always*`) are never answered to Vibe (src/vibe-protocol.ts); a
+   * user's explicit pick is remembered by the bridge for the Pi session instead
+   * (ADR-0028). Every request is answered — never left pending (ADR-0006
+   * cancel-hang).
    */
   private async handlePermissionRequest(
     params: acp.RequestPermissionRequest,
@@ -501,18 +505,18 @@ export class AskVibeManager {
     const selected = (option: acp.PermissionOption): acp.RequestPermissionResponse => ({
       outcome: { outcome: 'selected', optionId: option.optionId },
     });
-    // an automatic answer whose exact option is not offered fails closed
-    const automatic = (option: acp.PermissionOption | undefined): acp.RequestPermissionResponse =>
-      option ? selected(option) : { outcome: { outcome: 'cancelled' } };
     const { hasUI, select, signal } = this.uiState;
     if (!hasUI || !select) {
       // headless (print mode / subagents): reject — unless the explicit
       // opt-in flag askVibe.autoApprove is set (ADR-0004)
-      return automatic(this.options.config.askVibe.autoApprove ? allowOnce : rejectOnce);
+      if (this.options.config.askVibe.autoApprove && allowOnce) return selected(allowOnce);
+      return rejectOnce ? selected(rejectOnce) : { outcome: { outcome: 'cancelled' } };
     }
     const grantKey = typeof info?.toolName === 'string' ? info.toolName : undefined;
-    if (grantKey !== undefined && this.sessionGrants.has(grantKey)) {
-      return automatic(allowOnce); // the user allowed this tool for the session (ADR-0028)
+    // The user allowed this tool for the session (ADR-0028). The grant does not
+    // cover a request without allow_once: the user decides in the dialog (ADR-0044).
+    if (grantKey !== undefined && this.sessionGrants.has(grantKey) && allowOnce) {
+      return selected(allowOnce);
     }
     // persisting options are labelled with what they really do here
     const labels = params.options.map((o) =>

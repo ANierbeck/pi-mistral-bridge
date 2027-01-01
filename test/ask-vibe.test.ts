@@ -903,11 +903,23 @@ describe('ask_vibe automatic permission answers use exact option ids (ADR-0044)'
   const outcomes = (h: Harness) =>
     h.fake.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
 
-  it('headless autoApprove never selects the outside-workspace grant: cancelled', async () => {
+  it('headless autoApprove never selects the outside-workspace grant: reject_once', async () => {
     const h = makeHarness(
       { promptScript: requestsScript([allowOnceOutside, rejectOnce]) },
       autoApproveConfig
     );
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless autoApprove with neither allow_once nor reject_once offered: cancelled', async () => {
+    const h = makeHarness({ promptScript: requestsScript([allowOnceOutside]) }, autoApproveConfig);
     try {
       await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
       expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
@@ -945,20 +957,53 @@ describe('ask_vibe automatic permission answers use exact option ids (ADR-0044)'
     }
   });
 
-  it('a session grant never selects the outside-workspace grant: cancelled, no dialog', async () => {
+  it.each([
+    ['the outside-workspace option', 0, 'allow_once_outside_workspace'],
+    ['Deny', 1, PERMISSION_OPTION_REJECT_ONCE],
+  ])(
+    'a session grant does not cover an outside-only request: the dialog is shown and picking %s is answered',
+    async (_label, pickedIndex, optionId) => {
+      const h = makeHarness({
+        promptScript: requestsScript(
+          [allowOnce, allowAlways, rejectOnce],
+          [allowOnceOutside, rejectOnce]
+        ),
+      });
+      try {
+        let dialog = 0;
+        // first dialog: 'Allow always' (grants the tool); second: the case under test
+        const ui = makeCtx({
+          hasUI: true,
+          pick: (options) => options[dialog++ === 0 ? 1 : pickedIndex],
+        });
+        await execAsk(h, { question: 'grant' }, { ctx: ui.ctx });
+        await execAsk(h, { question: 'outside' }, { ctx: ui.ctx });
+        expect(outcomes(h)).toEqual([
+          { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+          { outcome: 'selected', optionId },
+        ]);
+        expect(ui.selectCalls).toHaveLength(2);
+        expect(ui.selectCalls[1].options).toEqual([allowOnceOutside.name, rejectOnce.name]);
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('a session grant still answers a request that offers allow_once without a dialog', async () => {
     const h = makeHarness({
       promptScript: requestsScript(
         [allowOnce, allowAlways, rejectOnce],
-        [allowOnceOutside, rejectOnce]
+        [allowOnceOutside, allowOnce, rejectOnce]
       ),
     });
     try {
       const ui = makeCtx({ hasUI: true, pick: (options) => options[1] });
       await execAsk(h, { question: 'grant' }, { ctx: ui.ctx });
-      await execAsk(h, { question: 'outside' }, { ctx: ui.ctx });
+      await execAsk(h, { question: 'granted' }, { ctx: ui.ctx });
       expect(outcomes(h)).toEqual([
         { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
-        { outcome: 'cancelled' },
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
       ]);
       expect(ui.selectCalls).toHaveLength(1);
     } finally {

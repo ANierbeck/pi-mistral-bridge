@@ -51,6 +51,9 @@ session, no prompts and no Mistral allowance consumed.
   with `cancelled` when the exact option is absent (Proposed ADR-0044). The one
   exception is an ADR-0014 allowlisted read, which may take
   `allow_once_outside_workspace` (finding 5, controller decision 2027-01-01).
+  In AskVibe mode a session grant without `allow_once` on offer shows the
+  dialog, and a headless request that cannot be allowed is answered
+  `reject_once` when that is offered (owner decision 2027-01-01).
 - Request-carried read calls must be tested against ADR-0014's existing
   allowlist: all reported locations absolute, allowed and not denied; missing,
   relative, outside or foreign-name calls fail closed.

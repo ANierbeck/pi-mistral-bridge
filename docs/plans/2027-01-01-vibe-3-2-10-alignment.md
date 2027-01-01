@@ -40,7 +40,11 @@ permission hardening before the final black-box run.
    an ADR-0014 allowlisted provider read may take
    `allow_once_outside_workspace` when `allow_once` is not offered, because
    3.2.10 offers nothing else for a read outside the workspace. Both 3.2.3 and
-   3.2.10 stay supported, without a version check.
+   3.2.10 stay supported, without a version check. Two AskVibe cases do not end
+   in `cancelled` (owner decision 2027-01-01, ADR-0044): a session grant does
+   not cover a request without `allow_once`, so the dialog is shown; a headless
+   request without an allowed `allow_once` is answered `reject_once` when that
+   is offered.
 4. Leave an explicit AskVibe UI choice unchanged: the user may deliberately
    pick an offered option, including an outside-workspace option in AskVibe
    mode. Only automatically derived allow/reject options are exact-ID matched.
