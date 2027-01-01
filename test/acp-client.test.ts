@@ -1257,8 +1257,11 @@ describe('isAllowedProviderRead deny matching under Unicode folding (ADR-0045)',
       `${ROOT}/agent/settings.json`,
       `${ROOT}/stash`,
       `${ROOT}/files`,
-      `${ROOT}/café`,
-      `${ROOT}/naïve`,
+      `${ROOT}/caf\u00E9`,
+      `${ROOT}/nai\u0308ve`,
+      `${ROOT}/\u1FB4`,
+      `${ROOT}/desk`,
+      `${ROOT}/i\u0307ndex`,
     ],
   };
 
@@ -1272,31 +1275,36 @@ describe('isAllowedProviderRead deny matching under Unicode folding (ADR-0045)',
 
   // Spellings macOS APFS (case-insensitive) resolves to the denied entry.
   it.each([
-    ['long s in a file name', 'agent/auth.jſon'],
-    ['long s in a directory name', 'agent/ſeſſions/2026.jsonl'],
-    ['long s in settings.json', 'agent/ſettings.json'],
-    ['sharp s for ss', 'agent/seßions/x'],
-    ['capital sharp s for ss', 'agent/seẞions/x'],
-    ['st ligature', 'ﬆash/x'],
-    ['fi ligature', 'ﬁles/x'],
-    ['decomposed spelling of a composed prefix', 'café/x'],
-    ['composed spelling of a decomposed prefix', 'naïve/x'],
-    ['upper-case decomposed spelling', 'CAFÉ'],
+    ['long s in a file name', 'agent/auth.j\u017Fon'],
+    ['long s in a directory name', 'agent/\u017Fe\u017F\u017Fions/2026.jsonl'],
+    ['long s in settings.json', 'agent/\u017Fettings.json'],
+    ['sharp s for ss', 'agent/se\u00DFions/x'],
+    ['capital sharp s for ss', 'agent/se\u1E9Eions/x'],
+    ['st ligature', '\uFB06ash/x'],
+    ['fi ligature', '\uFB01les/x'],
+    ['decomposed spelling of a composed prefix', 'cafe\u0301/x'],
+    ['composed spelling of a decomposed prefix', 'na\u00EFve/x'],
+    ['upper-case decomposed spelling', 'CAFE\u0301'],
+    // Upper-casing turns U+0345 into a letter, so the marks must be reordered first.
+    ['ypogegrammi ordered before the acute accent', '\u1FB3\u0301/x'],
+    // The two spellings below were already denied by a plain lower-casing comparison.
+    ['Kelvin sign for k', 'des\u212A/x'],
+    ['dotted capital I for i with a combining dot', '\u0130ndex/x'],
   ])('denies %s', (_label, variant) => {
     expect(isAllowedProviderRead(read(`${ROOT}/${variant}`), allowlist)).toBe(false);
   });
 
   it('does not fold the allowed comparison', () => {
     const narrow: ProviderReadAllowlist = {
-      allowed: [`${ROOT}/skills`, `${ROOT}/café`],
+      allowed: [`${ROOT}/skills`, `${ROOT}/caf\u00E9`],
       denied: [],
     };
-    expect(isAllowedProviderRead(read(`${ROOT}/ſkills/a.md`), narrow)).toBe(false);
-    expect(isAllowedProviderRead(read(`${ROOT}/café/a.md`), narrow)).toBe(false);
+    expect(isAllowedProviderRead(read(`${ROOT}/\u017Fkills/a.md`), narrow)).toBe(false);
+    expect(isAllowedProviderRead(read(`${ROOT}/cafe\u0301/a.md`), narrow)).toBe(false);
   });
 
   it('still allows a neighbour of a denied entry', () => {
-    expect(isAllowedProviderRead(read(`${ROOT}/agent/auth.jſon.md`), allowlist)).toBe(true);
+    expect(isAllowedProviderRead(read(`${ROOT}/agent/auth.j\u017Fon.md`), allowlist)).toBe(true);
     expect(isAllowedProviderRead(read(`${ROOT}/cafe/x`), allowlist)).toBe(true);
   });
 });
