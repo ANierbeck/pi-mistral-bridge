@@ -163,6 +163,10 @@ can therefore turn an automatic allow into an outside-workspace grant.
   even when every reported location is allowlisted: an absolute filePath is
   checked as spelled, a relative one (when the request carries no locations)
   resolved against the session cwd.
+- The raw `filePath` check is lexical (no symlink resolution), so it
+  over-rejects reads through symlinks: with the allowlist
+  `/private/tmp/allow`, the argument `/tmp/allow/x` on macOS is rejected although
+  it names a file under that prefix. It fails closed.
 - Scope note: the provider-read auto-allow is verified on POSIX hosts only.
   The allowlist check uses `node:path.posix`, so Windows drive-letter
   locations are never auto-allowed (they are not absolute under

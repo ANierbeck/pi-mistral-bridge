@@ -33,7 +33,9 @@ session, no prompts and no Mistral allowance consumed.
    `_meta.tool_name` is emitted by `vibe/acp/session_updates.py:917-927`
    (`_tool_meta`, which maps `file_system.read_file` to `read_file`), used by
    `permission_tool_call` (`session_updates.py:447-472`). Read locations carry
-   the resolved path.
+   a resolved path only when `resolved_path` is set; the local runtime never
+   populates it, so on local sessions they are built from the raw argument
+   without expanding `~` (see the addendum below).
 4. **The current bridge has a kind fallback.**
    `src/acp-client.ts:1636-1640` and `src/ask-vibe.ts:241-247` first match
    optionId and then kind. With the 3.2.10 outside-path option list, an

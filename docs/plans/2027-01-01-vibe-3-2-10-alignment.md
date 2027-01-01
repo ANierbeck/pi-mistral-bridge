@@ -5,8 +5,9 @@
 in progress (2027-01-01). The owner approved the exact-optionId design on
 2027-01-01. This plan and ADR-0044 are committed before implementation;
 ADR-0044 remains Proposed until the owner accepts its exact wording.
-Implementation committed locally on 2027-01-01, including the ADR-0014
-exception; review and PR are still pending.
+Implementation committed on 2027-01-01, including the ADR-0014 exception.
+PR #152 is open; its review is done and the fixes are applied on the branch;
+merge is pending.
 
 ## Problem
 

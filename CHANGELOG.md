@@ -23,9 +23,7 @@ Semantic Versioning.
   provider-mode `read_file` call admitted by `providerAllowedReadPaths`. A pick
   in the AskVibe dialog is answered as picked.
 - A provider-mode read is also checked against the locations the permission
-  request carries, and `allow_once_outside_workspace` needs them: the recorded
-  location leaves `~` unexpanded, so it could pass the allowlist while Vibe read
-  another file (ADR-0044).
+  request carries, and `allow_once_outside_workspace` needs them (ADR-0044).
 - A rebuild transcript replays each past tool call and its output as one
   `[bridge record]` in the bridge's voice, after the assistant message that
   made it, instead of the `--- past tool call/result ---` sections that models
@@ -174,8 +172,11 @@ Semantic Versioning.
   locations) and 3.2.10 (request locations built from the same raw argument on
   local sessions). Fixed by checking the raw `filePath` argument of every
   non-bridge read auto-allow and failing closed when none carries one
-  (ADR-0044, amended 2027-01-01). Source inspection and unit tests only; no
-  live run.
+  (ADR-0044, amended 2027-01-01). The recorded and request `filePath` must also
+  be identical when both carry one, and the raw `filePath` itself must pass the
+  read allowlist (a relative one is resolved against the session cwd and checked
+  when the request carries no locations). Source inspection and unit tests only;
+  no live run.
 - Credential redaction of errors, screen output and debug logs left credential
   values visible for nested quoted assignments, for an announced key value
   ending in a `Bearer` head, and (debug log) for name/value pairs split by

@@ -154,6 +154,10 @@ as spelled — no `~` home expansion and no leading or trailing whitespace, both
 of which Vibe applies before opening the file while every reported location
 keeps the raw spelling ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md),
 amended 2027-01-01); a read with no verifiable raw argument fails closed.
+When the recorded tool call and the request both carry a `filePath`, the two
+must be identical, and the raw `filePath` itself must pass the allowlist (a
+relative one is resolved against the session cwd and checked when the request
+carries no locations).
 `reject_once` (and a logged anomaly) otherwise. Auto-approve is never used in provider mode.
 
 **Per-turn time budget.** Vibe enforces a hard 60 s per-turn budget on tool

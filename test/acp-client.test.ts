@@ -2092,11 +2092,12 @@ describe('request_permission raw read argument check (ADR-0044)', () => {
   const OUTSIDE_FILEPATH = '/pi-mistral-bridge-outside/x';
 
   // (a) both carriers present with the same stable filePath OUTSIDE the
-  // allowlist, recorded location allowlisted, request locations absent or
-  // empty -> reject_once + anomaly.
+  // allowlist, recorded location allowlisted, request locations absent,
+  // empty or allowlisted -> reject_once + anomaly.
   it.each<[string, string[] | undefined]>([
     ['absent', undefined],
     ['empty', []],
+    ['inside the allowlist', [`${CWD}/x`]],
   ])(
     'rejects an outside rawInput filePath with request locations %s (Sourcery 5117155379)',
     async (_label, requestLocations) => {
