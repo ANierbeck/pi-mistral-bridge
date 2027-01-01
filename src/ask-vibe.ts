@@ -59,10 +59,11 @@
  * Permissions (ADR-0004): with a UI, `session/request_permission` is shown
  * via `ctx.ui.select` with Vibe's option labels (persisting options get the
  * suffix ` (this Pi session)`, ADR-0028; labels that would read the same are
- * numbered ` (2)`, ` (3)`, …) plus title and a command/diff preview; without a UI (print mode, subagents) it is rejected,
- * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
- * answers `allow_once`; a request that offers no `allow_once` is rejected too.
- * Dismissing the dialog answers `cancelled`; a dialog
+ * numbered ` (2)`, ` (3)`, …) plus title and a command/diff preview; without
+ * a UI (print mode, subagents) it is rejected, unless the explicit opt-in
+ * `askVibe.autoApprove: true` (never the default) answers `allow_once`; a
+ * request that offers no `allow_once` is rejected too. Dismissing the dialog
+ * answers `cancelled`; a dialog
  * dismissed by the call's abort answers `reject_once` — the call's
  * `AbortSignal` is passed through to `ctx.ui.select` (Pi 1.6.0
  * `ExtensionUIDialogOptions`), so a pending dialog can never outlive the
