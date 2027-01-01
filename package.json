@@ -78,9 +78,8 @@
     "vitest": "^5.1.1"
   },
   "overrides": {
-    "@earendil-works/pi-coding-agent": {
-      "minimatch": "^11.0.25"
-    },
+    "minimatch": "11.0.31",
+    "@isaacs/nonrecursive-glob-match": "1.1.14",
     "@stryker-mutator/core": {
       "minimatch": "^11.0.13",
       "typed-rest-client": "2.3.0"

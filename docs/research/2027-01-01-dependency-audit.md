@@ -6,9 +6,13 @@ pi 1.12.0 (installed) and the pi devDependencies at 1.12.0.
 
 ## Result
 
-All findings are in development dependencies only. All are fixed by two in-range
-lock refreshes and one `overrides` entry. No finding is left as accepted risk.
-No alert was dismissed or changed on GitHub.
+All findings are in development dependencies only. `@earendil-works/pi-coding-agent`
+is also a `peerDependency` of the published package (`>=1.10.0`), so an install
+that resolves this peer gets the affected packages through the host's own tree
+(1.12.0 depends on exactly `minimatch` `11.0.13`), which this repository's lock
+and `overrides` do not change. All findings in this repository's install are
+fixed by an in-range lock refresh of `ws` and two exact `overrides` pins. No
+finding is left as accepted risk. No alert was dismissed or changed on GitHub.
 
 ## `npm audit` before and after
 
@@ -35,7 +39,9 @@ the change.
 - Advisories: GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr (fixed in 8.23.2),
   GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (fixed in 8.23.4).
 - Scope: development. Not bundled.
-- Pulled in by: `@earendil-works/pi-ai` → `@google/genai` and `openai`.
+- Pulled in by: `@earendil-works/pi-ai` → `@google/genai`, which requires `ws`
+  as a regular dependency. `openai`, also a pi-ai dependency, lists `ws` only as
+  an optional peer dependency.
 - Preconditions: a hostile peer on a WebSocket connection handled by `ws` (some
   advisories also need `permessage-deflate`).
 - Usage here: `src/` opens no WebSocket and unit tests never touch the network.
@@ -52,7 +58,8 @@ the change.
   running process; retained memory exhausts the heap.
 - Usage here: lint, mutation and type tooling match the repository's own file
   names in short-lived processes. Not reachable in practice.
-- Fix: in-range lock refresh, 1.1.0 → 1.1.15.
+- Fix: 1.1.0 → 1.1.14, pinned by an exact `overrides` entry (see "Version
+  choice").
 
 ### `minimatch` (moderate), Dependabot alert #8
 
@@ -72,9 +79,10 @@ the change.
     `11.0.13`.
   - Targeted bump: not possible. 1.12.0 is the latest pi release, and the pi
     devDependencies follow the installed pi.
-  - `overrides`: used. `@earendil-works/pi-coding-agent` → `minimatch`
-    `^11.0.25`, locked at 11.0.33. The override works because
-    `pi-coding-agent` 1.12.0 publishes no `npm-shrinkwrap.json`.
+  - `overrides`: used. `minimatch` is pinned to exactly `11.0.31` for the whole
+    tree, so every dependent keeps sharing one hoisted copy. The override
+    reaches the copy `pi-coding-agent` asks for because 1.12.0 publishes no
+    `npm-shrinkwrap.json`.
 
 ### `@earendil-works/pi-coding-agent` (moderate)
 
@@ -91,12 +99,25 @@ or removed, and none moved down.
 | Package | Old | New | Why |
 |---------|-----|-----|-----|
 | `ws` | 8.23.0 | 8.23.4 | advisory fix |
-| `@isaacs/nonrecursive-glob-match` | 1.1.0 | 1.1.15 | advisory fix |
-| `minimatch` | 11.0.13 | 11.0.33 | advisory fix (override) |
-| `brace-expansion` (hoisted) | 5.1.0 | 5.1.6 | `minimatch` 11.0.33 requires `^5.1.6` |
+| `@isaacs/nonrecursive-glob-match` | 1.1.0 | 1.1.14 | advisory fix (override) |
+| `minimatch` | 11.0.13 | 11.0.31 | advisory fix (override) |
+| `brace-expansion` (hoisted) | 5.1.0 | 5.1.6 | `minimatch` 11.0.31 requires `^5.1.6` |
 
-`package.json` gains the one override. `test/package-overrides.test.ts` fails if
-any locked `minimatch` copy is older than 11.0.25.
+`package.json` gains the two override pins. `test/package-overrides.test.ts`
+fails if any locked `minimatch` copy is older than 11.0.25.
+
+## Version choice
+
+`minimatch` 11.0.31 and `@isaacs/nonrecursive-glob-match` 1.1.14 are pinned
+instead of the newest releases, 11.0.33 and 1.1.15:
+
+- Both are at or above the advisory floors (`minimatch` 11.0.25, glob-match
+  1.1.11).
+- The npm registry shows both as published by GitHub Actions with SLSA
+  provenance (`https://slsa.dev/provenance/v1`), the same as the newer ones.
+  The attestation signatures were not verified here.
+- They are a few days older than the publications of 2026-12-31: 11.0.31 is
+  from 2026-12-29 and 1.1.14 from 2026-12-28.
 
 ## `spikes/`
 
@@ -105,15 +126,15 @@ any locked `minimatch` copy is older than 11.0.25.
 
 ## Limits
 
-- The override changes only this repository's install. It does not reach a pi
+- The overrides change only this repository's install. They do not reach a pi
   installation or a consumer of the published package, because `overrides` apply
   only at the root project. The `pi` command of `pi-coding-agent` 1.12.0 runs a
   prebuilt bundle (`dist/bundle`) that appears to carry its own copy of
   `minimatch`; its version was not determined. Only a pi release can fix that.
-- `minimatch` 11.0.33 and `@isaacs/nonrecursive-glob-match` 1.1.15 were both
-  published on 2026-12-31, less than a day before this evaluation. The npm
-  registry shows both as published by GitHub Actions; their contents were not
+- The pinned releases are still only days old, and their contents were not
   reviewed.
-- The override is to be removed in the alignment round that moves the pi
+- The pins are exact, so a later fix in either package does not arrive through a
+  lock refresh; the pin has to be moved.
+- The overrides are to be removed in the alignment round that moves the pi
   devDependencies to a release which itself requires `minimatch` 11.0.25 or
   newer. Dependabot ignores `@earendil-works/*`, so it will not prompt this.

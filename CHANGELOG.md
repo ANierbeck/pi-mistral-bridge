@@ -157,9 +157,10 @@ Semantic Versioning.
   `minimatch` to `^11.0.13` (core requires `~10.2.4`; 10.2.6 is in the
   GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 ranges) and hold
   `typed-rest-client` at 2.3.0 (2.3.1 pins a `qs` with open advisories).
-- Dev tooling only: the lock file moves `ws` to 8.23.4, and an override under
-  the pi devDependency resolves `minimatch` to `^11.0.25` (`npm audit` is
-  clean again; see `docs/research/2027-01-01-dependency-audit.md`).
+- Dev tooling only: the lock file moves `ws` to 8.23.4, and `overrides` pin
+  `minimatch` to 11.0.31 and `@isaacs/nonrecursive-glob-match` to 1.1.14
+  (`npm audit` is clean again; see
+  `docs/research/2027-01-01-dependency-audit.md`).
 
 ## 0.6.0 - 2026-12-26
 
