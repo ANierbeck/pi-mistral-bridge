@@ -564,7 +564,8 @@ to anything under Vibe's own directory.
   behaviour was not specifically verified.
 - Pi **1.10.0** (2026-12-12): typecheck, unit suite, build, and loading the
   bundle in the Pi 1.10.0 CLI (`--list-models` shows the provider and its
-  models). No turn was run inside Pi 1.10 yet; the paid run above used Pi 1.8.0.
+  models). No turn was run inside Pi 1.10 yet; the paid run of the 3.2.3
+  alignment (2026-12-12) used Pi 1.8.0.
 - Pi **1.11.0** (2026-12-23): typecheck (source and test configs), unit suite,
   coverage run and build. At that date the bundle had not been loaded in the Pi
   1.11.0 CLI and no live turn had been run inside it; see the next entry.
@@ -597,11 +598,12 @@ to anything under Vibe's own directory.
     `tool-results` flow, AskVibe, thinking levels other than `off`, a user
     abort, model switch, dead turns, a signal shutdown of Pi and Pi's TUI.
 - Pi **1.12.0** (2026-12-26): typecheck, unit suite, coverage run and build. The
-  types the bridge imports from Pi are identical to 1.11.0. The bundle has not
-  been loaded in the Pi 1.12.0 CLI for this check and no live turn has been run
-  inside it; the two paid runs above used Pi 1.11.0.
+  types the bridge imports from Pi are identical to 1.11.0. No CLI load or live
+  turn was part of this check; the two 0.6.0 runs used Pi 1.11.0, and the later
+  0.6.1 run went through Pi 1.12.0.
 - Bundled `@agentclientprotocol/sdk` 2.15.0 (unit suite and build; the paid run
-  of 2026-12-12 used 2.9.1), `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
+  of 2026-12-12 used 2.9.1, the 0.4.0 run of that day 2.13.2),
+  `@modelcontextprotocol/sdk` 1.32.3, Node.js >= 22.19.
 
 ## Troubleshooting
 
