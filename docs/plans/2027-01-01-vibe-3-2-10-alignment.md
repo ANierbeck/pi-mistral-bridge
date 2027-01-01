@@ -5,6 +5,8 @@
 in progress (2027-01-01). The owner approved the exact-optionId design on
 2027-01-01. This plan and ADR-0044 are committed before implementation;
 ADR-0044 remains Proposed until the owner accepts its exact wording.
+Implementation committed locally on 2027-01-01, including the ADR-0014
+exception; review and PR are still pending.
 
 ## Problem
 
@@ -34,7 +36,11 @@ permission hardening before the final black-box run.
 3. Select automatic allow/reject answers by exact optionId only. If the exact
    option is absent, answer `cancelled` (fail closed), never another option
    with the same kind. Keep anomaly logging and the rule that every request is
-   answered unchanged.
+   answered unchanged. One exception (controller decision 2027-01-01, ADR-0044):
+   an ADR-0014 allowlisted provider read may take
+   `allow_once_outside_workspace` when `allow_once` is not offered, because
+   3.2.10 offers nothing else for a read outside the workspace. Both 3.2.3 and
+   3.2.10 stay supported, without a version check.
 4. Leave an explicit AskVibe UI choice unchanged: the user may deliberately
    pick an offered option, including an outside-workspace option in AskVibe
    mode. Only automatically derived allow/reject options are exact-ID matched.
@@ -59,9 +65,6 @@ budget (at most 10 prompts; model still to be confirmed).
 - The request-carried read characterization determines whether any production
   read-path edit is needed. A green characterization must not be turned into an
   unnecessary code change.
-- The exact source line emitting `_meta.tool_name` on 3.2.10 permission
-  requests is still to be pinned in the research note; the ACP agent source
-  verified here explicitly names title/kind/locations/input.
 - The model for the final owner-approved integration run remains to be named.
 - README/CHANGELOG review corrections and the diagnostic-pair test isolation
   are separate problems and get separate plans/PRs.
@@ -88,30 +91,30 @@ budget (at most 10 prompts; model still to be confirmed).
 
 - [x] Controller: verify the review findings, obtain the owner's exact-ID
   design approval, and commit this plan, ADR-0044 and the research note.
-- [ ] Worker: add the 3.2.10-shaped request-carried read characterization tests
+- [x] Worker: add the 3.2.10-shaped request-carried read characterization tests
   in `test/acp-client.test.ts` first. Record green/red evidence before any
   read-path production edit. Cover allowed absolute locations, denied and
   outside locations, relative/missing locations, and foreign/missing tool
   names. Use synthetic paths only.
-- [ ] Worker: add red-first tests in `test/acp-client.test.ts` and
+- [x] Worker: add red-first tests in `test/acp-client.test.ts` and
   `test/ask-vibe.test.ts` where the offered options are only
   `allow_once_outside_workspace` (kind `allow_once`) and `reject_once`.
   Automatic allow paths must not select the outside option. Also pin that an
   exact `allow_once` is selected when present and that an explicit AskVibe UI
   choice is returned unchanged. Run the new automatic-path tests against the
   unfixed implementation and save the red output.
-- [ ] Worker: implement the minimal exact-ID selection in
+- [x] Worker: implement the minimal exact-ID selection in
   `src/acp-client.ts` and `src/ask-vibe.ts`, with the protocol constant and
   comments in `src/vibe-protocol.ts`. Do not change explicit UI selection,
   allowlist prefixes, anomaly text, or persisting-option policy.
-- [ ] Worker: apply any read-path change only if the characterization proves a
+- [x] Worker: apply any read-path change only if the characterization proves a
   defect; otherwise limit that part to tests and stale comments.
-- [ ] Worker: run `uv tool upgrade mistral-vibe`, verify
+- [x] Worker: run `uv tool upgrade mistral-vibe`, verify
   `vibe-acp --version` reports 3.2.10, and update
   `src/vibe-protocol.ts`, README, CHANGELOG and the research note with the
   actually installed version. Do not run MISTRAL_BRIDGE_IT or the real ACP
   agent.
-- [ ] Worker: run `/tmp/verify-final-one.sh` for this worktree and branch
+- [x] Worker: run `/tmp/verify-final-one.sh` for this worktree and branch
   (typecheck, lint, format:check, vitest, coverage, build on Node 26 and 22,
   then secret-scan), inspect the final diff, and commit locally with the red
   evidence and gate results in the commit body. No push.

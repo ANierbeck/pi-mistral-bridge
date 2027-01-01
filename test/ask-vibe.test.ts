@@ -856,6 +856,144 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
   });
 });
 
+// ADR-0044: automatic AskVibe answers match exact optionIds, never the kind.
+describe('ask_vibe automatic permission answers use exact option ids (ADR-0044)', () => {
+  // vibe-acp 3.2.10 offers this pair for a path outside the workspace
+  const allowOnceOutside: acp.PermissionOption = {
+    optionId: 'allow_once_outside_workspace',
+    name: 'Allow once (outside the workspace)',
+    kind: 'allow_once',
+  };
+  const allowOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_ALLOW_ONCE,
+    name: 'Allow once',
+    kind: 'allow_once',
+  };
+  const allowAlways: acp.PermissionOption = {
+    optionId: 'allow_always',
+    name: 'Allow always',
+    kind: 'allow_always',
+  };
+  const rejectOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_REJECT_ONCE,
+    name: 'Deny',
+    kind: 'reject_once',
+  };
+  const autoApproveConfig: BridgeConfig = {
+    ...CONFIG,
+    askVibe: { enabled: true, defaultMode: 'ask', autoApprove: true },
+  };
+
+  /** Each prompt sends one request for the same tool with the next option list. */
+  const requestsScript = (...optionLists: acp.PermissionOption[][]): PromptScript => {
+    let prompt = 0;
+    return async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-exact',
+        title: 'read_file',
+        status: 'pending',
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+      });
+      await requestPermissionWith(fake, params.sessionId, 'tc-exact', optionLists[prompt++]!);
+      return { stopReason: 'end_turn' };
+    };
+  };
+
+  const outcomes = (h: Harness) =>
+    h.fake.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
+
+  it('headless autoApprove never selects the outside-workspace grant: cancelled', async () => {
+    const h = makeHarness(
+      { promptScript: requestsScript([allowOnceOutside, rejectOnce]) },
+      autoApproveConfig
+    );
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless autoApprove selects the exact allow_once even when the outside grant comes first', async () => {
+    const h = makeHarness(
+      { promptScript: requestsScript([allowOnceOutside, allowOnce, rejectOnce]) },
+      autoApproveConfig
+    );
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless rejection never selects a same-kind reject option: cancelled', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript([
+        { optionId: 'custom-reject', name: 'Deny', kind: 'reject_once' },
+      ]),
+    });
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a session grant never selects the outside-workspace grant: cancelled, no dialog', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript(
+        [allowOnce, allowAlways, rejectOnce],
+        [allowOnceOutside, rejectOnce]
+      ),
+    });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] });
+      await execAsk(h, { question: 'grant' }, { ctx: ui.ctx });
+      await execAsk(h, { question: 'outside' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+        { outcome: 'cancelled' },
+      ]);
+      expect(ui.selectCalls).toHaveLength(1);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a persisting pick is never downgraded to the outside-workspace grant: cancelled', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript([allowAlways, allowOnceOutside, rejectOnce]),
+    });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+      expect(h.anomalies.some((m) => m.includes('no allow_once'))).toBe(true);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('an explicit UI pick of the outside-workspace option is answered unchanged', async () => {
+    const h = makeHarness({ promptScript: requestsScript([allowOnceOutside, rejectOnce]) });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: 'allow_once_outside_workspace' },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});
+
 // ------------------------------------------------- T6 slice 2b: edge branches
 
 /** Sends a session/request_permission with custom options (pickOption kind-fallback etc.). */
@@ -941,7 +1079,7 @@ describe('ask_vibe edge branches', () => {
     }
   });
 
-  it('pickOption falls back to the option KIND when the optionId is absent (answers the kind-matched option)', async () => {
+  it('an explicit UI pick of a custom optionId is answered as picked (ADR-0044)', async () => {
     const script: PromptScript = async (params, agent, fake) => {
       await sendUpdate(agent, params.sessionId, {
         sessionUpdate: 'tool_call',
@@ -949,7 +1087,7 @@ describe('ask_vibe edge branches', () => {
         title: 'kind-tool',
         status: 'pending',
       });
-      // optionIds deliberately NOT allow_once/reject_once — only kinds match
+      // optionIds deliberately NOT allow_once/reject_once
       await requestPermissionWith(fake, params.sessionId, 't1', [
         { optionId: 'custom-allow', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'custom-reject', name: 'Reject once', kind: 'reject_once' },

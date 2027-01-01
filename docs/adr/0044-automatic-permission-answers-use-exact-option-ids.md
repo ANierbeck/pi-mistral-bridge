@@ -35,6 +35,9 @@ can therefore turn an automatic allow into an outside-workspace grant.
   automatic bridge decision.
 - Compatibility with older Vibe versions matters, but not at the cost of scope
   widening.
+- ADR-0014 exists to allow allowlisted reads outside the workspace. In the
+  3.2.10 sources such a read is offered only the outside-workspace grant, so a
+  strict rule would make that allowlist useless.
 
 ## Options Considered
 
@@ -50,19 +53,25 @@ can therefore turn an automatic allow into an outside-workspace grant.
 ## Decision
 
 1. Provider-mode automatic permission handling selects only the exact
-   optionIds `allow_once` and `reject_once`. It never falls back to kind.
-   If the wanted exact option is absent, it answers `cancelled`. Existing
-   anomaly logging and immediate-answer behaviour remain unchanged.
+   optionIds `allow_once` and `reject_once`, with the one exception below. It
+   never falls back to kind. If the wanted exact option is absent, it answers
+   `cancelled`. Existing anomaly logging and immediate-answer behaviour remain
+   unchanged.
+   Exception: when the call is not a bridge MCP tool and the ADR-0014 read
+   allowlist admits it, and `allow_once` is not offered, the exact optionId
+   `allow_once_outside_workspace` is selected.
 2. AskVibe uses exact optionIds for automatically derived `allow_once` and
    `reject_once` answers: headless auto-approve/reject, session-grant
    answers, persisting-option downgrade and abort rejection. An explicit option
    picked in the AskVibe UI is returned as picked; this ADR does not remove a
    user's deliberate choice.
-3. The 3.2.10 optionId is recorded in `src/vibe-protocol.ts` for protocol
-   documentation and tests. It is never selected by an automatic bridge path.
+3. The 3.2.10 optionId is recorded in `src/vibe-protocol.ts`. No automatic
+   path selects it apart from the exception in point 1.
 4. Request-carried `read_file` decisions remain governed by ADR-0014 and its
    amendments. The 3.2.10 request locations are verified by tests; this ADR
    does not widen the allowlist or admit another tool name.
+5. No minimum Vibe version is required: 3.2.3 offers `allow_once`, which is
+   selected as before.
 
 ## Consequences
 
@@ -74,7 +83,10 @@ can therefore turn an automatic allow into an outside-workspace grant.
   be covered by tests.
 - Explicit AskVibe UI behaviour stays compatible, while headless and
   session-grant automation cannot accidentally choose an outside-workspace
-  grant.
+  grant. A request without `allow_once` for a tool with a session grant is
+  `cancelled` without a dialog.
+- Provider mode can take an outside-workspace grant for one call, limited to
+  reads under the owner's `providerAllowedReadPaths`.
 - The final release still needs the owner-approved black-box run on the final
   HEAD or an explicit recorded waiver; source inspection and unit tests are not
   a substitute.

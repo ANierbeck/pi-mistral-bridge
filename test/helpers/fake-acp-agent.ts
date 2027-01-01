@@ -264,7 +264,14 @@ export async function requestPermission(
     kind?: acp.ToolKind;
     rawInput?: unknown;
     meta?: Record<string, unknown>;
-  } = {}
+    locations?: acp.ToolCallLocation[];
+  } = {},
+  options: acp.PermissionOption[] = [
+    { optionId: PERMISSION_OPTION_ALLOW_ONCE, name: 'Allow once', kind: 'allow_once' },
+    { optionId: 'allow_always', name: 'Allow always', kind: 'allow_always' },
+    { optionId: 'allow_always_permanent', name: 'Allow always', kind: 'allow_always' },
+    { optionId: PERMISSION_OPTION_REJECT_ONCE, name: 'Reject once', kind: 'reject_once' },
+  ]
 ): Promise<unknown> {
   const response = await fake.agentCtx!.request(acp.CLIENT_METHODS.session_request_permission, {
     sessionId,
@@ -274,13 +281,9 @@ export async function requestPermission(
       title: toolCall.title,
       kind: toolCall.kind,
       rawInput: toolCall.rawInput,
+      ...(toolCall.locations !== undefined ? { locations: toolCall.locations } : {}),
     },
-    options: [
-      { optionId: PERMISSION_OPTION_ALLOW_ONCE, name: 'Allow once', kind: 'allow_once' },
-      { optionId: 'allow_always', name: 'Allow always', kind: 'allow_always' },
-      { optionId: 'allow_always_permanent', name: 'Allow always', kind: 'allow_always' },
-      { optionId: PERMISSION_OPTION_REJECT_ONCE, name: 'Reject once', kind: 'reject_once' },
-    ],
+    options,
   });
   fake.permissionRequests.push({ params: { sessionId, toolCallId, ...toolCall }, response });
   return response;

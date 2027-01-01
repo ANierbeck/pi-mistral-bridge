@@ -8,6 +8,17 @@ Semantic Versioning.
 
 ### Changed
 
+- The primary verification target is `vibe-acp` 3.2.10. It is checked by source
+  inspection and the unit suite only; no real 3.2.10 session has been run yet.
+  `vibe-acp` 3.2.3 keeps working, and there is no minimum-version check.
+- Permission answers the bridge gives on its own match Vibe's exact option ids
+  and no longer fall back to the option kind; a request without the wanted id is
+  answered `cancelled` (ADR-0044). This covers provider mode and AskVibe's
+  headless, session-grant and "Allow always" answers. `vibe-acp` 3.2.10 offers
+  `allow_once_outside_workspace` with the kind of `allow_once`, so the fallback
+  could have granted access outside the workspace. The one exception is a
+  provider-mode `read_file` call admitted by `providerAllowedReadPaths`. A pick
+  in the AskVibe dialog is answered as picked.
 - A rebuild transcript replays each past tool call and its output as one
   `[bridge record]` in the bridge's voice, after the assistant message that
   made it, instead of the `--- past tool call/result ---` sections that models
@@ -26,9 +37,8 @@ Semantic Versioning.
 
 ### Fixed
 
-- The primary verification target is now stated as `vibe-acp` 3.2.3, the
-  version the release integration runs ran against, in the README and in
-  `VIBE_VERSION_VERIFIED` (both still said 3.1.4). The config error for a
+- The README and `VIBE_VERSION_VERIFIED` no longer name 3.1.4 as the primary
+  verification target (see the 3.2.10 entry above). The config error for a
   `toolPreTimeoutMs` above 60000 now says that the 60 s budget was observed on
   3.1.4; it has not been re-measured on a later version.
 - A response that wrote a tool call as text under a line that is exactly

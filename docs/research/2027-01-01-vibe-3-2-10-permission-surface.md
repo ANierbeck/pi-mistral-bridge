@@ -8,7 +8,10 @@ session, no prompts and no Mistral allowance consumed.
 - Wheel: `/tmp/mv3210/mistral_vibe-3.2.10.whl`.
 - SHA-256: `fed0907688b040904047c503f76bbfc149ae48c8d09b9761db8e17cbceb963bb`.
 - Installed host version during this research: `vibe-acp 3.2.3` (uv tool
-  `mistral-vibe v3.2.3`). The upgrade is a separate planned step.
+  `mistral-vibe v3.2.3`). Upgraded afterwards, on 2027-01-01, to
+  `vibe-acp 3.2.10` (`agent-client-protocol` 1.1.0,
+  `mistralai-vibe-harness` 0.1.55); the installed `vibe/acp/utils.py` lines
+  25-100 are identical to the wheel's.
 - Extracted sources: `/tmp/mv3210/extracted/`.
 
 ## Findings
@@ -26,18 +29,28 @@ session, no prompts and no Mistral allowance consumed.
 3. **Permission requests carry more call shape.**
    `vibe/acp/agent.py:1851-1866` states and implements that title, kind,
    locations and input are carried on every permission request; main-session
-   content/status handling differs from subagent calls. The exact emitter line
-   for `_meta.tool_name` still needs to be pinned before the characterization
-   test is treated as wire evidence.
+   content/status handling differs from subagent calls.
+   `_meta.tool_name` is emitted by `vibe/acp/session_updates.py:917-927`
+   (`_tool_meta`, which maps `file_system.read_file` to `read_file`), used by
+   `permission_tool_call` (`session_updates.py:447-472`). Read locations carry
+   the resolved path.
 4. **The current bridge has a kind fallback.**
    `src/acp-client.ts:1636-1640` and `src/ask-vibe.ts:241-247` first match
    optionId and then kind. With the 3.2.10 outside-path option list, an
    automatic allow can therefore select `allow_once_outside_workspace`.
 
+5. **Outside-workspace reads are offered no plain `allow_once`.**
+   `mistralai-vibe-harness` 0.1.55 (the 3.2.10 dependency),
+   `runtime/tools/sandbox.py:74`, lists `file_system.read_file` among the file
+   tools with an outside-default-scope path. ADR-0014's allowlist is about
+   exactly such reads.
+
 ## Consequences for the bridge
 
 - Automatic allow/reject selection must use exact optionIds and fail closed
-  with `cancelled` when the exact option is absent (Proposed ADR-0044).
+  with `cancelled` when the exact option is absent (Proposed ADR-0044). The one
+  exception is an ADR-0014 allowlisted read, which may take
+  `allow_once_outside_workspace` (finding 5, controller decision 2027-01-01).
 - Request-carried read calls must be tested against ADR-0014's existing
   allowlist: all reported locations absolute, allowed and not denied; missing,
   relative, outside or foreign-name calls fail closed.

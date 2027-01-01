@@ -929,7 +929,7 @@ describe('request_permission bridge (ADR-0006)', () => {
         rawInput: {},
       });
       // a request-carried read-kind call without locations fails closed
-      // (ADR-0014: vibe-acp 3.2.3 sends no locations on requests)
+      // (ADR-0014: the vibe-acp 3.2.3 shape; 3.2.10 sends locations)
       await requestPermission(fake, sessionId, 'effect-sub-read', {
         title: 'read_file',
         kind: 'read',
@@ -1537,6 +1537,177 @@ describe('request_permission read allowlist (ADR-0014)', () => {
         { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
       ]);
       expect(h.anomalies).toHaveLength(1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+// vibe-acp 3.2.10 carries title, kind, locations and input on every permission
+// request (docs/research/2027-01-01-vibe-3-2-10-permission-surface.md), so a
+// subagent read_file call - which has no preceding tool_call update - is
+// decided by the ADR-0014 allowlist on the request alone.
+describe('request_permission subagent read_file with request-carried locations (ADR-0014)', () => {
+  const READ_ROOT = '/tmp/pi-mistral-bridge-subagent-read';
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [`${READ_ROOT}/allowed`],
+    denied: [`${READ_ROOT}/allowed/denied`],
+  };
+  const inside = `${READ_ROOT}/allowed/skill.md`;
+  const denied = `${READ_ROOT}/allowed/denied/auth.json`;
+  const outside = `${READ_ROOT}/elsewhere/notes.md`;
+
+  it.each([
+    ['all locations under an allowed prefix', 'read_file', [inside, `${inside}.bak`], true],
+    ['a location under a denied prefix', 'read_file', [denied], false],
+    ['a location outside the allowlist', 'read_file', [outside], false],
+    ['mixed allowed and outside locations', 'read_file', [inside, outside], false],
+    ['a relative location', 'read_file', ['allowed/skill.md'], false],
+    ['no locations', 'read_file', undefined, false],
+    ['a foreign tool name', 'some_foreign_tool', [inside], false],
+    ['no tool name', undefined, [inside], false],
+  ] as const)('decides a request-only read with %s', async (_label, toolName, paths, allowed) => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'effect-sub-read', {
+          title: 'Read skill.md',
+          kind: 'read',
+          rawInput: { path: 'skill.md' },
+          ...(paths !== undefined
+            ? {
+                locations: paths.map((path) => ({ path, line: 1, _meta: { type: 'file' } })),
+              }
+            : {}),
+          meta: {
+            ...(toolName !== undefined ? { [TOOL_CALL_META_TOOL_NAME]: toolName } : {}),
+            effect_kind: 'read',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        {
+          outcome: 'selected',
+          optionId: allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE,
+        },
+      ]);
+      expect(h.anomalies).toHaveLength(allowed ? 0 : 1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+// ADR-0044: automatic answers match exact optionIds, never the option kind.
+// The one exception is an ADR-0014 allowlisted read, which may take
+// vibe-acp 3.2.10's outside-workspace grant when plain allow_once is absent.
+describe('request_permission exact option ids (ADR-0044)', () => {
+  const READ_ROOT = '/tmp/pi-mistral-bridge-exact-ids';
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [`${READ_ROOT}/allowed`],
+    denied: [`${READ_ROOT}/allowed/denied`],
+  };
+
+  // vibe-acp 3.2.10 offers this pair for a path outside the workspace
+  const allowOnceOutside: acp.PermissionOption = {
+    optionId: 'allow_once_outside_workspace',
+    name: 'Allow once (outside the workspace)',
+    kind: 'allow_once',
+  };
+  const allowOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_ALLOW_ONCE,
+    name: 'Allow once',
+    kind: 'allow_once',
+  };
+  const rejectOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_REJECT_ONCE,
+    name: 'Deny',
+    kind: 'reject_once',
+  };
+  const outsidePair = [allowOnceOutside, rejectOnce];
+  const kindOnlyPair: acp.PermissionOption[] = [
+    { optionId: 'custom-allow', name: 'Allow once', kind: 'allow_once' },
+    { optionId: 'custom-reject', name: 'Deny', kind: 'reject_once' },
+  ];
+
+  const bridgeTool = { toolName: 'mcp_pi.pi__echo', kind: 'other' as const, path: undefined };
+  const builtinTool = { toolName: 'file_system.bash', kind: 'execute' as const, path: undefined };
+  const readOf = (path: string) => ({ toolName: 'read_file', kind: 'read' as const, path });
+  const selected = (optionId: string) => ({ outcome: 'selected', optionId });
+  const cancelled = { outcome: 'cancelled' };
+
+  it.each([
+    ['a bridge tool offered only the outside pair', bridgeTool, outsidePair, cancelled],
+    ['a bridge tool offered only same-kind custom ids', bridgeTool, kindOnlyPair, cancelled],
+    ['a builtin offered only same-kind custom ids', builtinTool, kindOnlyPair, cancelled],
+    [
+      'an allowlisted read offered only same-kind custom ids',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      kindOnlyPair,
+      cancelled,
+    ],
+    [
+      'an allowlisted read offered the outside pair',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      outsidePair,
+      selected('allow_once_outside_workspace'),
+    ],
+    [
+      'an allowlisted read offered both allow ids',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      [allowOnceOutside, allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+    [
+      'a denied read offered the outside pair',
+      readOf(`${READ_ROOT}/allowed/denied/auth.json`),
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a read outside the allowlist offered the outside pair',
+      readOf(`${READ_ROOT}/elsewhere/notes.md`),
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a bridge tool offered both allow ids',
+      bridgeTool,
+      [allowOnceOutside, allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+  ])('answers %s', async (_label, call, options, outcome) => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => {
+        await requestPermission(
+          fake,
+          params.sessionId,
+          'effect-exact',
+          {
+            title: 'tool',
+            kind: call.kind,
+            ...(call.path !== undefined ? { locations: [{ path: call.path }] } : {}),
+            meta: { [TOOL_CALL_META_TOOL_NAME]: call.toolName },
+          },
+          options
+        );
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        outcome,
+      ]);
     } finally {
       await h.pool.dispose();
     }

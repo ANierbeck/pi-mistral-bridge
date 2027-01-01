@@ -35,6 +35,7 @@ import {
   ACP_CLIENT_NAME,
   MODEL_CONFIG_OPTION_ID,
   PERMISSION_OPTION_ALLOW_ONCE,
+  PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE,
   PERMISSION_OPTION_REJECT_ONCE,
   buildBridgeToolMetaPrefix,
   buildMcpDisplayNamePrefix,
@@ -384,8 +385,8 @@ function contextReading(used: unknown, meta: Record<string, unknown>): number {
  * `session/request_permission` (Vibe's agent / subagent / self builtins are
  * outside this gate, ADR-0011 Consequences; docs/research/2026-11-24-vibe-acp-surface.md,
  * paid run prompt 2: `tool_denied` / `approvalSource:"never"` without any
- * request to the client). (b) Permission requests are answered `allow_once`
- * for bridge tools and for allowed `read_file` calls (ADR-0014); a request for
+ * request to the client). (b) Permission requests are granted once for bridge
+ * tools and for allowed `read_file` calls (ADR-0014, ADR-0044); a request for
  * any other toolCallId — a read Vibe flagged outside the allowlist, or an
  * anomaly — is answered `reject_once` and logged.
  */
@@ -608,8 +609,9 @@ function toolActivity(toolName: unknown): AcpSessionEvent {
  * from `_meta.tool_name` (`TOOL_CALL_META_TOOL_NAME`, src/vibe-protocol.ts)
  * exactly like a `tool_call` update - the human-readable `title` is never
  * a decision input, and a request without `_meta.tool_name` fails closed.
- * Locations are forwarded by shape, but vibe-acp 3.2.3 sends none, so a
- * read-kind request still fails closed (ADR-0014).
+ * Locations are forwarded too: vibe-acp 3.2.10 sends them on every request,
+ * so a subagent read is decided by the ADR-0014 allowlist; 3.2.3 sends none,
+ * and such a read fails closed.
  */
 function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): ToolCallInfo {
   return {
@@ -626,13 +628,13 @@ function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): To
  * builtin (ADR-0016; a missing or foreign tool name fails closed) whose reported
  * locations are ALL under an allowed prefix and NONE under a denied prefix
  * (denied always wins). Reads without a reported location cannot be verified
- * and are not allowed. The caller still answers `allow_once` — never
+ * and are not allowed. The caller still answers with a one-time grant — never
  * `allow_always` / `allow_always_permanent` — and never leaves the
  * request pending (ADR-0006).
  *
  * ADR-0015: locations are taken from Vibe's tracked `tool_call` /
- * `tool_call_update` payloads. A non-absolute location is rejected (fail
- * closed). Matching is normalized-lexical: location and prefixes are compared
+ * `tool_call_update` payloads (from the request itself for a subagent call).
+ * A non-absolute location is rejected (fail closed). Matching is normalized-lexical: location and prefixes are compared
  * after `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
  * symlinks are not resolved. ADR-0017: the denied comparison is case-folded,
  * the allowed comparison stays case-sensitive (fail closed on both sides).
@@ -1210,7 +1212,7 @@ export interface VibeAcpProcessOptions {
   /**
    * ADR-0014 provider-mode read allowlist (resolved absolute prefixes from
    * src/config.ts): a non-bridge `kind === "read"` tool call whose
-   * locations are all allowed (none denied) is answered `allow_once`.
+   * locations are all allowed (none denied) is granted once (ADR-0044).
    * Without it the ADR-0006 gate applies unchanged. Omit for AskVibe and
    * discovery-only processes.
    */
@@ -1612,6 +1614,10 @@ export class VibeAcpProcess {
    * otherwise `reject_once` + anomaly log.
    * Never `allow_always` / `allow_always_permanent`.
    *
+   * ADR-0044: options are matched by exact optionId, never by kind; without
+   * the wanted id the answer is `cancelled`. Only an allowlisted read may take
+   * `allow_once_outside_workspace` when `allow_once` is not offered.
+   *
    * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
    * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
    * ONLY inside the request: no preceding `tool_call` update exists to map
@@ -1634,10 +1640,11 @@ export class VibeAcpProcess {
     const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
     const allowed = bridge || readAllowed;
     const wantedId = allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE;
-    const wantedKind: acp.PermissionOptionKind = allowed ? 'allow_once' : 'reject_once';
+    const offered = (optionId: string): acp.PermissionOption | undefined =>
+      params.options.find((o) => o.optionId === optionId);
     const option =
-      params.options.find((o) => o.optionId === wantedId) ??
-      params.options.find((o) => o.kind === wantedKind);
+      offered(wantedId) ??
+      (readAllowed ? offered(PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE) : undefined);
     if (!allowed) {
       // constant text (ADR-0013): neither the Vibe-supplied title nor ids/tool names
       this.onAnomaly({
