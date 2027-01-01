@@ -852,6 +852,310 @@ describe('redaction of a quoted value with spaces (row 4)', () => {
   });
 });
 
+describe('redaction of a nested quoted assignment (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+  const oneLine = 'password="a ' + innerHead + '="b ' + leaked + ' c"';
+  const multiLine = 'password="a\n' + innerHead + '="b ' + leaked + ' c"';
+
+  it.each([
+    ['one line', oneLine],
+    ['multi-line', multiLine],
+  ])('leaves no credential of the %s nested assignment', (_shape, text) => {
+    expectRedacted(text, leaked);
+  });
+
+  it('redacts the whole outer quoted value of the one-line shape', () => {
+    expectClean(oneLine, 'password=<redacted>');
+  });
+});
+
+describe('redaction of a nested quoted assignment with long padding (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="a ';
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+  const rest = '"b ' + leaked + ' c"';
+  const spaces = ' '.repeat(60);
+
+  it.each([
+    ['spaces behind the separator', innerHead + '=' + spaces],
+    ['spaces in front of the separator', innerHead + spaces + '='],
+    ['backslashes behind the separator', innerHead + '=' + '\\'.repeat(60)],
+    ['backslashes and spaces behind the separator', innerHead + '=' + spaces + '\\'.repeat(60)],
+    ['backslashes in front of the name quote', innerHead + '\\'.repeat(59) + '"='],
+    ['spaces behind the name quote', innerHead + '\\"' + spaces + '='],
+  ])('leaves no credential behind %s', (_shape, inner) => {
+    expectRedacted(outerHead + inner + rest, leaked);
+  });
+});
+
+describe('redaction of padding in front of a nested quote stays linear', () => {
+  const size = 500_000;
+  const repeated = (part: string): string => part.repeat(Math.ceil(size / part.length));
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="a ';
+  const innerHead = ['tok', 'en'].join('');
+  // the value of every case: the time alone does not show that it was redacted
+  const leaked = ['synthetic', '1'].join('');
+
+  describe.each([
+    ['on screen', (text: string) => safeDiagnosticText(text), false],
+    ['in an error record', (text: string) => sanitiseMessage(text), true],
+    ['in the debug log', (text: string) => redactedLine({ text }), false],
+  ])('%s', (_sink, redact, cutsLongText) => {
+    // `valueBehindPadding`: the padding in front of the value stays, so an error
+    // record is cut before the place of the value
+    it.each([
+      [
+        'spaces behind the separator',
+        outerHead + innerHead + '=' + repeated(' ') + '"' + leaked,
+        false,
+      ],
+      [
+        'spaces in front of the separator',
+        outerHead + innerHead + repeated(' ') + '="' + leaked,
+        false,
+      ],
+      [
+        'backslashes behind the separator',
+        outerHead + innerHead + '=' + repeated('\\') + '"' + leaked,
+        false,
+      ],
+      [
+        'backslashes in front of the name quote',
+        innerHead + repeated('\\') + '\\"="' + leaked,
+        true,
+      ],
+      ['padding without a head', outerHead + repeated(' ') + '"' + leaked, false],
+      [
+        'many padded quoted values',
+        repeated(outerHead + innerHead + '=    "' + leaked + ' '),
+        false,
+      ],
+    ])('handles %s in under 2 s', (_shape, text, valueBehindPadding) => {
+      const started = performance.now();
+
+      const output = redact(text);
+
+      expect(performance.now() - started).toBeLessThan(timeBudgetMs(2000));
+      // booleans: a failure must not print half a million characters
+      expect(output.includes(leaked)).toBe(false);
+      expect(output.includes('<redacted>')).toBe(!(cutsLongText && valueBehindPadding));
+    });
+  });
+});
+
+describe('redaction of a quoted value around an inner separator (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const outerHead = ['pass', 'word'].join('') + '="';
+  const innerHead = ['tok', 'en'].join('');
+  const leaked = ['synthetic', '1'].join('');
+
+  it('leaves no credential of a value behind an inner colon', () => {
+    expectRedacted(outerHead + 'a ' + innerHead + ':"b ' + leaked + ' c"', leaked);
+  });
+
+  // a full stop separates no name from a value: ordinary messages end in one
+  it.each([
+    outerHead + 'Reset your ' + ['pass', 'word'].join('') + '." then more',
+    outerHead + 'Missing ' + innerHead + '." then more',
+  ])('keeps the text behind a quoted value that ends in a name and a full stop: %s', (text) => {
+    expectClean(text, ['pass', 'word'].join('') + '=<redacted> then more');
+  });
+
+  // without a closing quote, the last character of a line opens no nested value
+  it('keeps the line behind an unterminated quoted value with an inner assignment', () => {
+    const text = outerHead + 'a ' + innerHead + '=x\nsecond line';
+
+    expect(safeDiagnosticText(text)).toBe(['pass', 'word'].join('') + '=<redacted>\nsecond line');
+  });
+});
+
+describe('redaction of an announced key whose value ends in a Bearer head (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announcer = ['api', 'key'].join('');
+  const bearerHead = ['basic', 'Bearer'].join('');
+  const leaked = ['synthetic', '0value', '123'].join('');
+  const text = announcer + ' ' + bearerHead + ': ' + leaked;
+
+  it('leaves no credential of the colon value behind the Bearer head', () => {
+    expectRedacted(text, leaked);
+  });
+
+  it('redacts everything from the announced value on', () => {
+    expectClean(text, announcer + ' <redacted>');
+  });
+
+  // a bare `Bearer` is no announced key, so the text behind its value stays
+  it('keeps the text behind a Bearer head whose word is no key', () => {
+    expectClean(announcer + ' Bearer: abc then more', announcer + ' Bearer: <redacted> then more');
+  });
+});
+
+describe('redaction behind a nested assigned value (docs/plans/2026-12-31-redaction-leak-fixes.md shape 1 regressions)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announcer = ['api', 'key'].join('');
+  const innerHead = ['tok', 'en'].join('');
+  const value = ['key', 'Value0'].join('');
+  const nested = 'password="a ' + innerHead + '=" ';
+
+  it.each([
+    [
+      'a quoted Bearer behind a tab',
+      'password="' +
+        value +
+        ' ' +
+        announcer +
+        '="' +
+        announcer +
+        ' Bearer"\tBEARER "' +
+        value +
+        '"',
+    ],
+    ['a quoted pair value', nested + 'name: TOKEN value: " ' + value + '"'],
+  ])('leaves no credential of %s', (_shape, text) => {
+    expectRedacted(text, value);
+  });
+});
+
+describe('redaction of an announced value that ends in a credential head word (docs/plans/2026-12-31-redaction-leak-fixes.md shape 2 regressions)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announced = ['secret', '99'].join('');
+  const following = ['pass', 'Word1'].join('');
+  const announcer = ['api', 'key'].join('');
+  const tokenHead = ['tok', 'en'].join('');
+
+  it.each([
+    [
+      'an assignment name glued to the value',
+      `${announcer} ${announced}${tokenHead}: ${following}`,
+    ],
+    ['an assignment name on the next line', `basic ${announced}\n${announcer}:${following}`],
+    ['Bearer: behind a tab', `${announcer} ${announced}\tBEARER: ${following}`],
+    [
+      'Bearer: in front of a pair name',
+      `${announcer} ${announced}Bearer: name: TOKEN value: ${following}`,
+    ],
+  ])('leaves no credential in front of or behind %s', (_shape, text) => {
+    expectRedacted(text, announced, following);
+  });
+
+  // the error record drops line breaks, which glues the words to each other
+  it('leaves no credential of glued lines behind a second Bearer head', () => {
+    const quoted = ['synthetic', '0'].join('');
+    const lines = [
+      `\u001b[1mBasic\u001b[31m${following}`,
+      'BEARER: secret',
+      `bearer "${quoted}`,
+      'Bearer "cookie',
+    ];
+    expectRedacted(lines.join('\n'), following, quoted);
+  });
+});
+
+describe('redaction of a name/value pair split by control sequences (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const titleUrl = '\u001b]0;https://u:' + ['synthetic', '0pw'].join('') + '@host.invalid\u0007';
+  const splitName = ' name: DB_\u001b[1m' + ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const text = titleUrl + splitName + ' value: ' + leaked;
+
+  it('leaves no credential of the pair value in the debug log', () => {
+    const line = redactedLine({ text });
+    expect(line).not.toContain(leaked);
+    expect(line).toContain('<redacted>');
+  });
+
+  it('leaves no credential on any sink', () => {
+    expectRedacted(text, leaked, ['synthetic', '0pw'].join(''));
+  });
+});
+
+describe('redaction of a split pair next to another credential (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 regression)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const announced = ['cred', '0value', '123'].join('');
+  const splitName = ' name: TOK\u0007' + 'EN value: ' + ['pair', 'value'].join('');
+
+  it('leaves no credential of an announced key behind a vertical tab in the debug log', () => {
+    const line = redactedLine({ text: ['api', 'key'].join('') + '\u000b' + announced + splitName });
+
+    expect(line).not.toContain(announced);
+    expect(line).not.toContain(['pair', 'value'].join(''));
+  });
+});
+
+describe('redaction of split and visible name/value pairs together (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const titleUrl = '\u001b]0;https://u:' + ['synthetic', '0pw'].join('') + '@host.invalid\u0007';
+  const cleanTitle = '\u001b]0;https://<redacted>@host.invalid\u0007';
+  const password = ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const first = 'name: TOKEN value: ' + 'aaa';
+  const split = 'name: DB_\u001b[1m' + password + ' value: ' + leaked;
+  const debugText = (text: string): unknown => (redacted({ text }) as { text: unknown }).text;
+
+  it('redacts a split pair behind a visible one in the debug log', () => {
+    expect(debugText(first + '\n' + split)).toBe(
+      'name: TOKEN value: <redacted>\nname: DB_' + password + ' value: <redacted>'
+    );
+  });
+
+  it('redacts the whole debug string for a title URL, a visible and a split pair', () => {
+    expect(debugText(titleUrl + first + '\n' + split)).toBe('<redacted>');
+  });
+
+  it.each([
+    ['unquoted', 'aaa', 'bbb'],
+    ['quoted', '"aaa"', '"bbb"'],
+  ])('keeps a title URL next to visible %s pairs', (_shape, one, two) => {
+    const pairs = (left: string, right: string): string =>
+      'name: TOKEN value: ' + left + '\nname: API_KEY value: ' + right;
+
+    expect(debugText(titleUrl + pairs(one, two))).toBe(
+      cleanTitle + pairs(one.replace('aaa', '<redacted>'), two.replace('bbb', '<redacted>'))
+    );
+  });
+});
+
+describe('redaction of a split pair behind a title sequence with an assigned credential (docs/plans/2026-12-31-redaction-leak-fixes.md shape 3 review)', () => {
+  // built from parts so the pre-push secret scan sees no credential literal
+  const assigned = ['tok', 'en'].join('') + '=abc';
+  const password = ['PASS', 'WORD'].join('');
+  const leaked = ['pair', 'value', '0123'].join('');
+  const split = 'name: DB_\u001b[1m' + password + ' value: ' + leaked;
+  const title = (content: string): string => '\u001b]0;' + content + '\u0007';
+  const debugText = (text: string): unknown => (redacted({ text }) as { text: unknown }).text;
+
+  it.each([
+    ['an assignment', assigned],
+    ['a Bearer value', 'Bearer abc'],
+    ['an sk- key', 'sk-' + 'synthetic000000'],
+  ])('redacts the whole debug string for a title holding %s and a split pair', (_shape, held) => {
+    expect(debugText(title(held) + ' ' + split)).toBe('<redacted>');
+  });
+
+  // as it is, the assignment rule takes the head of the pair with its value
+  it('redacts the whole debug string for a split pair glued to a title assignment', () => {
+    expect(debugText(title(assigned) + split)).toBe('<redacted>');
+  });
+
+  it.each([
+    ['nothing behind it', '', ''],
+    [
+      'a visible pair',
+      ' name: DB_' + password + ' value: ' + leaked,
+      ' name: DB_' + password + ' value: <redacted>',
+    ],
+  ])('keeps a title holding an assignment with %s', (_shape, behind, expected) => {
+    // the assignment takes the BEL of the title with its value
+    expect(debugText(title(assigned) + behind)).toBe(
+      '\u001b]0;' + ['tok', 'en'].join('') + '=<redacted>' + expected
+    );
+  });
+});
+
 describe('redaction of URL credentials (row 5)', () => {
   it.each([
     [`https://user:${SYNTHETIC}@host.example/path`, 'https://<redacted>@host.example/path'],

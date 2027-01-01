@@ -14,10 +14,11 @@ const API_KEY_NAME = String.raw`api[_-]?key`;
  */
 const ASSIGNMENT_NAME = String.raw`(?:${API_KEY_NAME}|token|secret(?:(?:[_-]?access)?[_-]?key)?|access[_-]?key(?:[_-]?id)?|private[_-]?key|password)`;
 /**
- * A property of a debug record whose string value is a credential: an
- * assignment name, possibly behind a prefix (`client_secret`, `accessToken`).
+ * A text that ends in an assignment name, possibly behind a prefix
+ * (`client_secret`, `accessToken`): a property of a debug record whose string
+ * value is a credential, or the name in an assignment head.
  */
-const SECRET_PROPERTY_RE = new RegExp(`${ASSIGNMENT_NAME}$`, 'i');
+const ENDS_WITH_ASSIGNMENT_NAME_RE = new RegExp(`${ASSIGNMENT_NAME}$`, 'i');
 /** Properties that end in `token` but hold a progress or page marker. */
 const MARKER_TOKEN_NAMES: ReadonlySet<string> = new Set([
   'progressToken',
@@ -113,6 +114,10 @@ const SK_KEY_RE = /\bsk-[A-Za-z0-9_-]{10,}/gi;
  * are the backslashes in front of the quote and the quote.
  */
 const QUOTED_VALUE_HEAD_RE = new RegExp(String.raw`${QUOTED_NAME}\s*[=:]\s*(\\*)(["'])`, 'gi');
+/** More than the longest assignment name takes. */
+const ASSIGNMENT_NAME_WINDOW = 20;
+const BACKSLASH_RE = /\\/;
+const SPACE_RE = /\s/;
 /**
  * Stands for a space of a quoted value while {@link ASSIGNMENT_RE} runs; no
  * input holds it ({@link withoutJoinedSpace}).
@@ -147,6 +152,14 @@ const ANNOUNCED_KEY_RE = new RegExp(
 const HEAD_WORD = String.raw`(?:authorization|cookie|bearer|${ASSIGNMENT_NAME})`;
 /** `Bearer` up to a value that {@link BEARER_RE} does not see, as in `Bearer: x`, `Bearer "x"`. */
 const PUNCTUATED_BEARER = String.raw`Bearer(?::[ \t]*(?:\\*["'])?|[ \t]+\\*["'])`;
+/**
+ * An announced value that ends in the `Bearer` of a punctuated value, as in
+ * `apikey xBearer: y`: {@link ANNOUNCED_KEY_RE} takes the head of `y` with it.
+ */
+const ANNOUNCED_BEARER_HEAD_RE = new RegExp(
+  String.raw`(${KEY_ANNOUNCER}\s+)(${BEARER_VALUE_CHAR}*(?=${PUNCTUATED_BEARER}${BEARER_VALUE_CHAR})Bearer)`,
+  'gi'
+);
 /**
  * {@link PUNCTUATED_BEARER} with a space or quote in front of the value; a
  * glued value belongs to whatever takes the word.
@@ -335,8 +348,38 @@ function quotedValueEnd(text: string, start: number, quote: string, escapes: num
 }
 
 /**
+ * Where the run of characters that match `char` and end at `end` starts, not in
+ * front of `start`. Walked back by hand: a pattern anchored at the end only is
+ * quadratic.
+ */
+function runStart(text: string, start: number, end: number, char: RegExp): number {
+  let index = end;
+  while (index > start && char.test(text.charAt(index - 1))) index--;
+  return index;
+}
+
+/**
+ * Whether the text from `start` up to the quote at `end` ends in an assignment
+ * head: a name, optionally closed by a quote behind backslashes, `:` or `=`,
+ * then white space and backslashes, all padding of any length. The quote at
+ * `end` then opens a nested value, it does not close the enclosing one.
+ */
+function endsWithAssignmentHead(text: string, start: number, end: number): boolean {
+  const padding = runStart(text, start, end, BACKSLASH_RE);
+  const separator = runStart(text, start, padding, SPACE_RE) - 1;
+  if (separator < start || !':='.includes(text.charAt(separator))) return false;
+  let nameEnd = runStart(text, start, separator, SPACE_RE);
+  if (nameEnd > start && `"'`.includes(text.charAt(nameEnd - 1)))
+    nameEnd = runStart(text, start, nameEnd - 1, BACKSLASH_RE);
+  const inFront = text.slice(Math.max(start, nameEnd - ASSIGNMENT_NAME_WINDOW), nameEnd);
+  return ENDS_WITH_ASSIGNMENT_NAME_RE.test(inFront);
+}
+
+/**
  * The text with the spaces of every quoted assignment value replaced by
  * {@link JOINED_SPACE}, so that {@link ASSIGNMENT_RE} takes the value as a whole.
+ * Where the closing quote of a value opens a nested one, the end of the value is
+ * unknown: everything from the value on is redacted.
  */
 function joinQuotedValues(text: string): string {
   let joined = '';
@@ -346,6 +389,8 @@ function joinQuotedValues(text: string): string {
     const [, escapes = '', quote = ''] = head;
     const start = QUOTED_VALUE_HEAD_RE.lastIndex;
     const end = quotedValueEnd(text, start, quote, escapes.length);
+    if (text[end - 1] === quote && endsWithAssignmentHead(text, start, end - 1))
+      return joined + text.slice(copied, start) + REDACTED;
     joined += text.slice(copied, start) + text.slice(start, end).replaceAll(' ', JOINED_SPACE);
     copied = end;
     // no character is scanned twice
@@ -425,6 +470,18 @@ function redactEstablishedShapes(text: string): string {
 }
 
 /**
+ * Where an announced key would take the head of a `Bearer` value, everything
+ * from the announced key on is redacted.
+ */
+function redactSwallowedBearerHead(text: string): string {
+  for (const match of text.matchAll(ANNOUNCED_BEARER_HEAD_RE)) {
+    const [, announcer = '', value = ''] = match;
+    if (looksLikeKey(value)) return text.slice(0, match.index + announcer.length) + REDACTED;
+  }
+  return text;
+}
+
+/**
  * Encoded assignments, announced keys, punctuated `Bearer` values and URL
  * credentials. It runs on the result of {@link redactEstablishedShapes} and only
  * redacts more of it. The quoted rest of an encoded value comes last, so that
@@ -432,8 +489,7 @@ function redactEstablishedShapes(text: string): string {
  */
 function redactFurtherShapes(text: string): string {
   return (
-    text
-      .replace(ENCODED_ASSIGNMENT_RE, `$1${REDACTED}`)
+    redactSwallowedBearerHead(text.replace(ENCODED_ASSIGNMENT_RE, `$1${REDACTED}`))
       .replace(ANNOUNCED_KEY_RE, (match, announcer: string, value: string) =>
         looksLikeKey(value) ? `${announcer}${REDACTED}` : match
       )
@@ -520,6 +576,10 @@ function withoutSecrets(text: string, secrets: ReadonlySet<string>): string {
  * start of a secret for part of an ANSI sequence, and after it, which joins a
  * secret that a sequence splits. Key blocks are looked for twice for the same
  * reason; one that is whole does not decide about the removal.
+ *
+ * The whole string becomes `<redacted>` if it holds a textual header pair
+ * ({@link HEADER_PAIR_TEXT_RE}), or if neither text hides all: it holds a split
+ * pair and, pairs aside, something is redacted only in the text as it is.
  */
 function redactText(text: string, secrets: ReadonlySet<string>): string {
   const hidden = redactKeyBlocks(withoutJoinedSpace(withoutSecrets(text, secrets)));
@@ -527,20 +587,36 @@ function redactText(text: string, secrets: ReadonlySet<string>): string {
   const clean = redactEstablishedShapes(redactKeyBlocks(withoutSecrets(readable, secrets)));
   if (clean !== readable) return redactNamedValues(redactFurtherShapes(clean));
   const kept = redactEstablishedShapes(hidden);
-  if (kept !== hidden) return redactNamedValues(redactFurtherShapes(kept));
+  // a title sequence can hold the shape; a split pair is not seen as it is
+  if (kept !== hidden)
+    return holdsSplitPair(hidden) ? REDACTED : redactNamedValues(redactFurtherShapes(kept));
   const further = redactFurtherShapes(readable);
   if (further !== readable) return redactNamedValues(further);
   const asItIs = redactFurtherShapes(hidden);
-  // a pair that controls split decides only when nothing else is redacted
   const pairsBehindControls = redactNamedValues(readable);
-  return asItIs === hidden && pairsBehindControls !== readable
-    ? pairsBehindControls
-    : redactNamedValues(asItIs);
+  const asItIsPairs = redactNamedValues(asItIs);
+  // no pair shows without the controls
+  if (pairsBehindControls === readable) return asItIsPairs;
+  // only pairs are redacted: what is left without the controls hides all of them
+  if (asItIs === hidden) return pairsBehindControls;
+  // something else is redacted too (a title URL), which only the as-it-is text
+  // hides; with a pair that controls split, neither text hides all
+  return holdsSplitPair(hidden) ? REDACTED : asItIsPairs;
+}
+
+/**
+ * Whether `text` holds a name/value pair that shows only without its terminal
+ * controls. It is asked of the text as it was: the redaction of another shape
+ * can take the head of such a pair.
+ */
+function holdsSplitPair(text: string): boolean {
+  const readable = withoutTerminalControls(redactNamedValues(text), droppedExceptWhitespace);
+  return redactNamedValues(readable) !== readable;
 }
 
 /** Whether `name` is one whose string value is a credential. */
 function isSecretName(name: string): boolean {
-  return SECRET_PROPERTY_RE.test(name) && !MARKER_TOKEN_NAMES.has(name);
+  return ENDS_WITH_ASSIGNMENT_NAME_RE.test(name) && !MARKER_TOKEN_NAMES.has(name);
 }
 
 /**
