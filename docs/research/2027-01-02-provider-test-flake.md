@@ -1,12 +1,15 @@
-# Provider test flake: two 5 s test timeouts caused by Mac sleep
+# Provider test flake: two 5 s test timeouts coinciding with Mac sleep
 
-Date: 2027-01-02. Base commit: `ed8461a`. Vitest 5.1.2.
+Date: 2027-01-02. Run base commit: `ed8461a`, the tip of
+`feat/vibe-3-2-10-alignment`, not a commit on `main` (`ba0b928`). Vitest
+5.1.2. The runs used that branch's worktree, not `main`.
 
 ## Result
 
-Two local runs failed with a 5000 ms timeout, in two different tests. The
-failures are explained by the machine sleeping while the tests were running.
-They do not demonstrate a defect in the bridge.
+Two local runs failed with a 5000 ms timeout, in two different tests. Run 3's
+timeout is explained by system sleep; run 1's is consistent with that
+explanation but was not reproduced. These failures do not demonstrate a defect
+in the bridge.
 
 Tests (`test/provider.test.ts`):
 
@@ -37,10 +40,12 @@ test (line 7139) was reported at 217163 ms with the same error. Each failure
 was the only failure of its run. The log of run 1 was last written at 02:36:56,
 the log of run 3 at 02:41:01.
 
-All three runs were made in a worktree of another branch that was then at
+All three runs were made in the `feat/vibe-3-2-10-alignment` worktree, then at
 `ed8461a` with work in progress, not in a clean checkout of `ed8461a`. The
-commits that later recorded that work leave `test/provider.test.ts` and
-`src/provider.ts` unchanged against `ed8461a`.
+exact uncommitted work-in-progress content was not captured. The commits that
+later recorded that work leave `test/provider.test.ts` and `src/provider.ts`
+unchanged against `ed8461a`; this does not prove what the uncommitted files
+contained at run time.
 
 ## Sleep evidence
 
@@ -123,8 +128,9 @@ is consistent with the same effect but was not reproduced for that test.
 
 ## Conclusion and recommendation
 
-The flake is explained by system sleep (process suspension). No production or
-test code change is justified by this evidence:
+Run 3's timeout is explained by system sleep (process suspension); run 1's is
+consistent with that explanation but was not reproduced. No production or test
+code change is justified by this evidence:
 
 - Raising the 5000 ms timeout would not cover a sleep of several minutes
   without also hiding real hangs.
@@ -134,8 +140,8 @@ test code change is justified by this evidence:
 
 `man caffeinate` states that `-s` is valid only on AC power and that `-i` only
 prevents idle sleep. `caffeinate -ims` should therefore be used on AC power
-with the lid open. It was not tested whether it prevents any other kind of
-sleep, for example closing the lid.
+with the lid open. It was not tested which kinds of sleep it prevents,
+including the maintenance sleep seen above.
 
 A timeout of these tests on a machine that stayed awake would not be covered by
 this explanation and should be investigated on its own.
