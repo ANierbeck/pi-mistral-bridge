@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2027-01-02).
+Accepted (2027-01-02).
 
 ## Context
 

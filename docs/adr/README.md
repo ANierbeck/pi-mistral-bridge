@@ -59,7 +59,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0043](0043-dead-turn-detector-recognises-bracketed-run-typescript.md) | Dead-turn detector recognises a bracketed run_typescript header (amends ADR-0010, ADR-0039) | Accepted (2026-12-29) | — |
 | [0044](0044-automatic-permission-answers-use-exact-option-ids.md) | Automatic permission answers use exact option IDs | Accepted (2027-01-01) | — |
 | [0046](0046-msys-drive-paths-rejected-on-win32.md) | MSYS drive-form read paths are rejected on win32 (cites ADR-0044) | Proposed (2027-01-02) | — |
-| [0047](0047-missing-exact-option-anomaly-is-operator-visible.md) | Missing exact permission option leaves an operator-visible anomaly (cites ADR-0044) | Proposed (2027-01-02) | — |
+| [0047](0047-missing-exact-option-anomaly-is-operator-visible.md) | Missing exact permission option leaves an operator-visible anomaly (cites ADR-0044) | Accepted (2027-01-02) | — |
 
 ## Template
 

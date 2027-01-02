@@ -1854,7 +1854,7 @@ describe('request_permission exact option ids (ADR-0044)', () => {
     }
   });
 
-  // ADR-0047 (Proposed 2027-01-02): an otherwise allowed request whose
+  // ADR-0047: an otherwise allowed request whose
   // options omit the wanted exact optionId keeps the `cancelled` outcome but
   // is no longer silent - exactly one sanitised error permission-anomaly is
   // emitted (Sourcery PR #152 finding 3). A rejected request keeps its single
