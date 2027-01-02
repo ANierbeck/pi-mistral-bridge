@@ -305,7 +305,7 @@ export function providerDeniedReadPaths(
     const expandedVibeHome = expandHomePath(vibeHome, home);
     if (expandedVibeHome !== undefined) denied.push(expandedVibeHome);
   }
-  return denied;
+  return [...new Set(denied)];
 }
 
 /** ADR-0014 default allowed read prefixes: Pi's skills and npm agent dirs. */
