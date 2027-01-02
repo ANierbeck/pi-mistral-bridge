@@ -73,6 +73,13 @@ Semantic Versioning.
   (`C:/tmp/x`) before opening (Sourcery 5117155382, Fix A; Proposed ADR-0046).
   POSIX behaviour is unchanged: the same strings remain ordinary absolute
   paths there.
+- Security: a provider-mode read of a denied file or directory could be
+  allowed when its path was spelled differently from the deny entry in a way the
+  default macOS filesystem ignores, for example U+017F for `s` in `auth.json`,
+  a ligature, or a decomposed accent. It needed a `providerAllowedReadPaths`
+  entry that covers the denied entry; the default is not affected. 0.2.0 to
+  0.6.0 have the gap. The deny comparison now uses Unicode case folding and
+  normalization; the allowed comparison is unchanged (ADR-0045).
 - The README and `VIBE_VERSION_VERIFIED` no longer name 3.1.4 as the primary
   verification target (see the 3.2.10 entry above). The config error for a
   `toolPreTimeoutMs` above 60000 now says that the 60 s budget was observed on

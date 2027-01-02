@@ -578,13 +578,22 @@ function isUnderPathPrefix(path: string, prefix: string): boolean {
 }
 
 /**
- * ADR-0017: like {@link isUnderPathPrefix} but case-folded. Used only for the
- * deny comparison, because case-insensitive filesystems (macOS APFS default)
- * resolve case variants to the same file; on a case-sensitive filesystem it
- * merely over-denies.
+ * ADR-0045: maps the spellings a case- and normalisation-insensitive filesystem
+ * (macOS APFS default) treats as one name to one string, e.g. U+017F and `s`.
+ * The first lower-casing is needed for U+1E9E, which upper-casing alone leaves
+ * unexpanded. Only for the deny comparison: it over-matches by design.
+ */
+function foldDeniedPath(path: string): string {
+  return path.normalize('NFD').toLowerCase().toUpperCase().toLowerCase().normalize('NFD');
+}
+
+/**
+ * ADR-0017, ADR-0045: like {@link isUnderPathPrefix} but Unicode-folded. Used
+ * only for the deny comparison; on a case-sensitive filesystem it merely
+ * over-denies.
  */
 function isUnderDeniedPathPrefix(path: string, prefix: string): boolean {
-  return isUnderPathPrefix(path.toLowerCase(), prefix.toLowerCase());
+  return isUnderPathPrefix(foldDeniedPath(path), foldDeniedPath(prefix));
 }
 
 /** ADR-0016: true only for the builtins in {@link PROVIDER_ENABLED_BUILTIN_TOOLS}. */
@@ -638,8 +647,9 @@ function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): To
  * A non-absolute location is rejected (fail closed). Matching is
  * normalized-lexical: location and prefixes are compared after
  * `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
- * symlinks are not resolved. ADR-0017: the denied comparison is case-folded,
- * the allowed comparison stays case-sensitive (fail closed on both sides).
+ * symlinks are not resolved. ADR-0017/0045: the denied comparison is
+ * Unicode-folded, the allowed comparison stays exact (fail closed on both
+ * sides).
  */
 export function isAllowedProviderRead(
   info: ToolCallInfo | undefined,
