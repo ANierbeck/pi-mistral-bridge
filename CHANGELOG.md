@@ -42,6 +42,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- On win32, a provider-mode read whose raw path uses the MSYS drive form
+  (`/c/tmp/x`, `/C/tmp/x`, `/c`) is now rejected (fails closed) instead
+  of being checked as one string while Vibe folds it to a native drive path
+  (`C:/tmp/x`) before opening (Sourcery 5117155382, Fix A; Proposed ADR-0046).
+  POSIX behaviour is unchanged: the same strings remain ordinary absolute
+  paths there.
 - The README and `VIBE_VERSION_VERIFIED` no longer name 3.1.4 as the primary
   verification target (see the 3.2.10 entry above). The config error for a
   `toolPreTimeoutMs` above 60000 now says that the 60 s budget was observed on

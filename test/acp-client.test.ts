@@ -2282,6 +2282,37 @@ describe('isStableProviderReadPath / isStableProviderReadRawInput (ADR-0044)', (
       true
     );
   });
+
+  // MSYS drive-form rejection (Sourcery 5117155382, Fix A; Proposed ADR-0046):
+  // on win32 Vibe folds /c/tmp/x to C:/tmp/x before opening (vibe/utils/paths.py
+  // _MSYS_DRIVE), so the raw string the bridge checks is not the string Vibe
+  // opens. The platform is injected so POSIX CI can exercise the win32 branch;
+  // on POSIX the same strings are ordinary absolute paths and stay accepted.
+  it.each<[string, boolean]>([
+    ['/c/tmp/x', false],
+    ['/C/tmp/x', false],
+    ['/c', false],
+    ['/c/', false],
+    ['/c\\tmp', false],
+    ['/c/a/b', false],
+    ['/z', false],
+    ['/Z/', false],
+    ['/tmp/x', true],
+    ['/cd', true],
+    ['/foo/c/tmp/x', true],
+    ['/1/tmp/x', true],
+  ])('isStableProviderReadPath(%j, win32) === %s', (rawPath, expected) => {
+    expect(isStableProviderReadPath(rawPath, 'win32')).toBe(expected);
+  });
+
+  it.each<[string, boolean]>([
+    ['/c/tmp/x', true],
+    ['/C/tmp/x', true],
+    ['/c', true],
+    ['/c\\tmp', true],
+  ])('isStableProviderReadPath(%j, linux) === %s (POSIX unchanged)', (rawPath, expected) => {
+    expect(isStableProviderReadPath(rawPath, 'linux')).toBe(expected);
+  });
 });
 
 describe('cancel + abort watchdog', () => {

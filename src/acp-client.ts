@@ -708,22 +708,47 @@ function pythonStripChanges(value: string): boolean {
  * backslash is a plain character Python would not expand after - it only
  * over-rejects (fail closed).
  */
-function isHomeExpandedByPython(rawPath: string): boolean {
+function isHomeExpandedByPython(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   const firstSegment = rawPath.split(/[/\\]/).find((segment) => segment !== '' && segment !== '.');
   if (!firstSegment?.startsWith('~')) return false;
-  return process.platform === 'win32'
-    ? !/^[A-Za-z]:|^[/\\]/.test(rawPath)
-    : !rawPath.startsWith('/');
+  return platform === 'win32' ? !/^[A-Za-z]:|^[/\\]/.test(rawPath) : !rawPath.startsWith('/');
+}
+
+/**
+ * True when `rawPath` matches Vibe 3.2.10's MSYS drive form
+ * (`vibe/utils/paths.py` L12, `_MSYS_DRIVE = re.compile(r"/([A-Za-z])([/\\].*)?", re.DOTALL)`):
+ * a leading slash, one ASCII drive letter, then optionally a separator and the
+ * rest. On win32 Vibe folds these to native drive paths before opening
+ * (`/c/tmp/x` → `C:/tmp/x`, `/c` → `C:/`, `/c\\tmp` → `C:/tmp`), so the string
+ * the bridge checks is not the string Vibe opens (Sourcery 5117155382,
+ * Proposed ADR-0046). On POSIX the same string is an ordinary absolute path
+ * and Vibe does not fold it (`paths.py` L47 gates the fold on `is_windows()`).
+ */
+function isMsysDrivePath(rawPath: string): boolean {
+  return /^\/[A-Za-z]([/\\][\s\S]*)?$/.test(rawPath);
 }
 
 /**
  * ADR-0044 (amended 2027-01-01): true when `rawPath` is a read path Python
  * would open exactly as spelled - no leading or trailing Python whitespace
  * (Vibe's permission resolver strips it before opening the file) and no home
- * expansion.
+ * expansion. Proposed ADR-0046 adds the win32-only MSYS drive-form rejection:
+ * on win32 a raw path that Vibe would fold to a native drive path before
+ * opening fails closed (Sourcery 5117155382, Fix A).
  */
-export function isStableProviderReadPath(rawPath: string): boolean {
-  return rawPath.length > 0 && !pythonStripChanges(rawPath) && !isHomeExpandedByPython(rawPath);
+export function isStableProviderReadPath(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  return (
+    rawPath.length > 0 &&
+    !pythonStripChanges(rawPath) &&
+    !isHomeExpandedByPython(rawPath, platform) &&
+    !(platform === 'win32' && isMsysDrivePath(rawPath))
+  );
 }
 
 /**
@@ -738,9 +763,10 @@ function providerReadRawInputFilePath(rawInput: unknown): string | undefined {
 }
 
 /**
- * ADR-0044 (amended 2027-01-01): true when the `rawInput` of a `read_file`
- * call carries a `filePath` string that {@link isStableProviderReadPath}
- * accepts. Vibe reports the read argument under the wire key `filePath`
+ * ADR-0044 (amended 2027-01-01) plus Proposed ADR-0046 (win32 MSYS drive-form
+ * rejection): true when the `rawInput` of a `read_file` call carries a
+ * `filePath` string that {@link isStableProviderReadPath} accepts. Vibe
+ * reports the read argument under the wire key `filePath`
  * (ProtocolModel's `to_camel` alias generator; `effect_input_json` dumps
  * `by_alias=True` - verified by running the models of vibe-acp 3.2.3 and
  * 3.2.10). A rawInput without a `filePath` string fails closed: a read-kind

@@ -157,13 +157,16 @@ Inventory for a `read_file` call, 3.2.3 and 3.2.10:
    MSYS drive paths (`/c/Users` to `C:/Users`) and
    `normalize_windows_input_path` rejects unanchored Windows paths (3.2.10
    `vibe/utils/paths.py:44-83`). These change or refuse the string on Windows
-   hosts; the bridge check does not cover them (owner machine and CI are
-   POSIX). Residual risk, reported to the owner.
+   hosts. The MSYS drive form is now rejected on win32 by
+   `isStableProviderReadPath` (see the fourth addendum below); the unanchored
+   Windows path rejection is not modeled (residual risk, reported to the
+   owner). Owner machine and CI are POSIX; no live Windows verification.
 
 ### The check the bridge now runs
 
 `src/acp-client.ts` `isStableProviderReadPath` /
-`isStableProviderReadRawInput` (ADR-0044, amended 2027-01-01): on every
+`isStableProviderReadRawInput` (ADR-0044, amended 2027-01-01; the win32 MSYS
+drive-form rejection is Proposed ADR-0046, fourth addendum below): on every
 non-bridge read auto-allow, with and without request locations, every rawInput
 that carries the call (recorded tool call and request) must show a `filePath`
 string that (1) Python `str.strip()` would not change — Python's whitespace
@@ -225,17 +228,61 @@ Narrow scope note, based only on what the code and the evidence above prove:
   absolute under `path.posix`, so it never passes the allowlist and is
   never auto-allowed: on a Windows host the provider-read auto-allow fails
   closed at the location check.
-- The MSYS/Windows path folding of finding (b)(4) above (Vibe folds
-  `/c/Users` to `C:/Users` and rejects unanchored Windows paths before
-  opening) is still not modeled by any bridge check, but it cannot lead to
-  an auto-allow: no native Windows location passes the POSIX absolute check
-  (`posix.isAbsolute`), so every Windows-shaped read fails closed at the
-  location check. Evidence: the VERIFICATION rows in
-  `test/acp-client.test.ts` (`isAllowedProviderRead`) pin that the backslash
-  drive path `C:\Users\x` and the UNC path `\\server\share\x`
-  never pass (the forward-slash drive-letter variant is omitted: the repo
-  secret scan forbids that literal in added lines). Source-level argument
-  plus those unit rows, not a live Windows verification.
+- The MSYS drive-form folding of finding (b)(4) above (Vibe folds
+  `/c/tmp` to `C:/tmp` before opening) is now rejected on win32 by
+  `isStableProviderReadPath` (see the fourth addendum below). The unanchored
+  Windows path rejection of `normalize_windows_input_path` is still not
+  modeled by any bridge check, but it cannot lead to an auto-allow: no native
+  Windows location passes the POSIX absolute check (`posix.isAbsolute`), so
+  every Windows-shaped read fails closed at the location check. Evidence: the
+  VERIFICATION rows in `test/acp-client.test.ts`
+  (`isAllowedProviderRead`) pin that the backslash drive path `C:\tmp\x`
+  and the UNC path `\\server\share\x` never pass (the forward-slash
+  drive-letter variant is omitted: the repo secret scan forbids that literal
+  in added lines). Source-level argument plus those unit rows, not a live
+  Windows verification.
 - The owner machine and CI are POSIX. No live Windows run and no real
   vibe-acp integration run was performed for this round; the final
   black-box run remains a separate owner-approved step.
+
+## Addendum 2027-01-01 (fourth round): MSYS drive-form rejection on win32 (Fix A)
+
+Sourcery thread 5117155382 (High) on PR #152: an MSYS path such as
+`/c/tmp/x` can be checked as one string while Vibe opens another on
+Windows. Vibe 3.2.10 `vibe/utils/paths.py` L12 defines
+`_MSYS_DRIVE = re.compile(r"/([A-Za-z])([/\\].*)?", re.DOTALL)`; L47 is
+`if not is_windows() or not (match := _MSYS_DRIVE.fullmatch(raw)):` — the
+fold in `normalize_windows_path` (L44-51) matches raw paths on win32 only
+(`/c/tmp/x` → `C:/tmp/x`, `/c` → `C:/`, `/c\\tmp` → `C:/tmp`), so POSIX is
+unaffected. The reported location is built from the RAW argument
+(`vibe/app_server/_unified_tool_projection.py:121-124`, `:616-623`,
+`vibe/acp/session_updates.py:769-786` → `:814-824`,
+`_resolved_path = str(Path(value).resolve())`); on Windows raw `/c/tmp/x`
+reports as `C:\\c\\tmp\\x` (not the opened `C:\\tmp\\x`).
+
+Fix A (owner-approved, recorded as Proposed ADR-0046): on win32 only,
+`isStableProviderReadPath` now returns false for raw paths matching the MSYS
+drive form, so the provider-read decision fails closed. The platform is an
+injected parameter (defaulting to `process.platform`, the same pattern
+`isHomeExpandedByPython` uses) so POSIX CI can exercise the win32 branch.
+POSIX behaviour is byte-for-byte equivalent: a legitimate POSIX path such as
+`/c/tmp/x` is not rejected on non-win32 platforms.
+
+Red-first evidence: the 8 win32 MSYS rejection tests in
+`test/acp-client.test.ts` (`isStableProviderReadPath("/c/tmp/x", win32)
+=== false` and siblings) failed against the implementation without the MSYS
+check (8 failed | 32 passed, log /tmp/msys-fix-a-amended-red.log; the same
+rows with the pre-amend example literals were observed red in
+/tmp/msys-fix-a-red.log) and pass with the fix (40 passed). The 4
+POSIX-unchanged rows (`/c/tmp/x`, `/C/tmp/x`, `/c`, `/c\\tmp` on `linux`)
+pass before and after.
+
+Residual native Windows form limitation (not addressed, out of scope for
+Fix A): native Windows drive paths (`C:/tmp/x`, `C:\\tmp\\x`) and UNC
+paths (`\\\\server\\share\\x`) are not MSYS-formed, so `isMsysDrivePath`
+does not match them. They already fail closed at the location check
+(`posix.isAbsolute` is false for them), but if the location gate ever
+passed, a native-form rawInput would be treated as RELATIVE and accepted
+unchecked (`carriersAllowlisted` L1817). A real Windows fix needs
+`path.win32`-aware comparison everywhere; tracked as residual risk, not a
+blocker for this fix.
