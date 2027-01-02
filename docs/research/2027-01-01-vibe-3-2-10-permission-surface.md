@@ -62,7 +62,7 @@ session, no prompts and no Mistral allowance consumed.
 ## Consequences for the bridge
 
 - Automatic allow/reject selection must use exact optionIds and fail closed
-  with `cancelled` when the exact option is absent (Proposed ADR-0044). The one
+  with `cancelled` when the exact option is absent (ADR-0044, Accepted 2027-01-01). The one
   exception is an ADR-0014 allowlisted read, which may take
   `allow_once_outside_workspace` (finding 5, controller decision 2027-01-01).
   In AskVibe mode a session grant without `allow_once` on offer shows the
@@ -286,3 +286,30 @@ passed, a native-form rawInput would be treated as RELATIVE and accepted
 unchecked (`carriersAllowlisted` L1817). A real Windows fix needs
 `path.win32`-aware comparison everywhere; tracked as residual risk, not a
 blocker for this fix.
+
+## Addendum 2027-01-02 (fifth round): the missing exact option is no longer silent
+
+Unit tests against the in-process fake ACP agent only; no real vibe-acp
+session, no prompts, no allowance consumed, no live Windows testing.
+
+Sourcery PR #152 finding 3: in provider mode an otherwise allowed permission
+request whose options omit the wanted exact optionId was answered `cancelled`
+without any operator-visible record — the always-on error log and the
+rate-limited UI notification stayed silent about why an allowed call was not
+selected. Owner-approved design (docs/plans/2027-01-01-missing-exact-option-anomaly.md,
+reworked onto the ed8461a base where ADR-0044 is Accepted and immutable):
+keep the fail-closed `cancelled` outcome, but emit exactly one sanitised error
+`permission-anomaly` with constant text when the request was allowed and no
+exact selectable option exists; a rejected request keeps its single rejection
+anomaly and is not logged twice. Implemented in `src/acp-client.ts`
+`providerPermissionRequest` and recorded in ADR-0047 (Accepted 2027-01-02; ADR-0044 is
+Accepted and immutable, so the behaviour change gets its own ADR instead of an
+amendment). Red-first evidence: the new driving tests in
+`test/acp-client.test.ts` (describe `missing exact option anomaly`) and the
+updated tracked-read anomaly assertion were observed RED against the unfixed
+implementation on this base — 3 failed | 242 passed (245), log
+/tmp/missing-exact-option-rework-red.log; the rejected-request and
+selectable-option cases are labeled VERIFICATION because they passed before
+and after. Green evidence: 245/245 in `test/acp-client.test.ts`, log
+/tmp/missing-exact-option-rework-green.log. The final black-box run remains a
+separate owner-approved step.

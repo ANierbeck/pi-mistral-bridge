@@ -1753,6 +1753,11 @@ export class VibeAcpProcess {
    * the wanted id the answer is `cancelled`. Only an allowlisted read may take
    * `allow_once_outside_workspace` when `allow_once` is not offered.
    *
+   * ADR-0047: an otherwise allowed request whose options omit the wanted exact
+   * optionId keeps the `cancelled` outcome but leaves exactly one sanitised
+   * error `permission-anomaly` record with constant text; a rejected request
+   * keeps its single rejection anomaly and is not logged twice.
+   *
    * ADR-0044: locations carried by the request must pass the allowlist too, and
    * the outside option needs them. Every reported location is built from the
    * raw model argument (`~` unexpanded, whitespace kept, joined to the cwd) —
@@ -1885,6 +1890,19 @@ export class VibeAcpProcess {
       },
     });
     if (!option) {
+      // ADR-0047: an otherwise allowed request whose options omit the wanted
+      // exact optionId is no longer silent — exactly one sanitised error
+      // anomaly with constant text (ADR-0013: no tool names, request ids,
+      // option ids, paths, arguments, results or payloads). A rejected request
+      // already left its single rejection anomaly above and is not logged again.
+      if (allowed) {
+        this.onAnomaly({
+          severity: 'error',
+          category: 'permission-anomaly',
+          message:
+            'cancelled session/request_permission because the wanted exact optionId was not offered — ADR-0047 anomaly',
+        });
+      }
       // still an answer — never leave the request pending
       return { outcome: { outcome: 'cancelled' } };
     }
