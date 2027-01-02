@@ -4,13 +4,21 @@ Date: 2027-01-01. Branch `fix/inherited-env-case`. Unit-level evidence only;
 no run against the real `vibe-acp` (that would consume the owner's Mistral
 allowance, AGENTS.md §4).
 
+Decision record: [ADR-0048](../adr/0048-inherited-vibe-env-case-sanitizing.md)
+(Proposed, 2027-01-02). Retrospective plan:
+[2027-01-02-inherited-env-case-sensitivity](../plans/2027-01-02-inherited-env-case-sensitivity.md).
+
 ## Finding
 
 `sanitizeInheritedEnv` (src/vibe-protocol.ts) dropped an inherited env key
 only when it started with the exact uppercase prefix `VIBE_`
 (`key.startsWith(VIBE_ENV_PREFIX)`), except the exact key `VIBE_HOME`.
-Vibe however parses its environment case-insensitively, so an inherited
-differently-cased `vibe_*` variable survived sanitization and could override
+Vibe's env config layer however parses its `VIBE_*` config keys
+case-insensitively — this note's initial hypothesis, verified from source
+below and limited to that layer: `VIBE_HOME` itself is read case-sensitively
+on POSIX and case-insensitively on Windows (see the follow-up) — so an
+inherited differently-cased `vibe_*` variable survived sanitization and
+could override
 the bridge-set uppercase key in the child — e.g. an inherited lowercase
 `vibe_enable_auto_approve=true` winning over the bridge-set
 `VIBE_ENABLE_AUTO_APPROVE=false`, which violates AGENTS.md §15 (auto-approve
