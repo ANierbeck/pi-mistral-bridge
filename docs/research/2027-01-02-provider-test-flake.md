@@ -63,7 +63,10 @@ From `pmset -g log` (local time, +0100):
   02:36:56). Its extra suite time (19.75 s against about 11 s, roughly 9 s) and
   the heartbeat test's 8534 ms duration are consistent with that 10 s sleep.
   The suspension was not reproduced for that test, so this is consistency, not
-  proof.
+  proof. The logs prove the suite start and the logged sleep window, but not
+  the heartbeat test's own start time: the exact overlap between this test and
+  the logged sleep window was not measured, so the mapping from the logged 10 s
+  to the measured 8534 ms is not established.
 - The second sleep began about 8 s after run 3 started, inside the roughly 11 s
   that an awake full run takes.
 - The machine woke at 02:41:00; run 3 finished at 02:41:01.
@@ -124,7 +127,9 @@ did not run it again.
 The 8 s case reproduces the original error text. `SIGSTOP` is a stand-in for
 system sleep, not the same mechanism. That the deadline clock also advances
 across real sleep is shown by the 217163 ms duration of run 3; run 1's 8534 ms
-is consistent with the same effect but was not reproduced for that test.
+is consistent with the same effect but was not reproduced for that test, and
+the exact overlap between that test and the logged sleep window was not
+measured.
 
 ## Conclusion and recommendation
 
