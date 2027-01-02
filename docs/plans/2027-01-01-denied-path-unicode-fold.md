@@ -1,7 +1,7 @@
 # Deny matching must follow the filesystem's Unicode folding
 
 **Status:** done (2027-01-01). [ADR-0045](../adr/0045-unicode-folded-deny-matching.md)
-is Proposed and waits for the owner.
+is Accepted (2027-01-01).
 
 ## Problem
 
@@ -27,9 +27,20 @@ The measurements behind the fold are in
 
 ## Open decisions
 
-- Accept ADR-0045.
+None. ADR-0045 was accepted by the owner on 2027-01-01.
 
 ## Verified against
 
 `ba0b9288453d5e18e8b1892e0728f2cbc2529603`; commit `b0cc57a` and
 tags `v0.2.0` to `v0.6.0` for the released code.
+
+## Tasks
+
+- [x] T1 Unicode-fold implementation: `foldDeniedPath` (`NFD → lower → upper → lower → NFD`)
+  in `src/acp-client.ts`, denied comparison only; allowed comparison unchanged.
+- [x] T2 Red-first spelling tests in `test/acp-client.test.ts` and mutation evidence.
+- [x] T3 Probe moved to `docs/research/2027-01-01-denied-path-unicode-fold-probe.md`;
+  affected releases corrected (0.2.0 to 0.6.0, commit `b0cc57a`).
+- [x] T4 ADR-0045 owner acceptance (2027-01-01).
+- [x] T5 PR review documentation corrections: ADR index and this plan aligned with
+  the acceptance.
