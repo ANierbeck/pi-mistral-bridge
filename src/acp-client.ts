@@ -1339,12 +1339,13 @@ export class VibeAcpProcess {
       })
     );
     // Real invariant (AGENTS.md §14): the bridge never SETS a
-    // NEVER_SET_ENV_KEY on the child. An inherited `VIBE_HOME` (the user's
-    // own Vibe installation, where their auth lives) passes through
-    // unchanged; any other appearance here means the bridge itself set it.
-    for (const key of NEVER_SET_ENV_KEYS) {
-      if (key in env && !(key in process.env)) {
-        throw new Error(`internal error: the bridge must never set ${key} (AGENTS.md §14)`);
+    // NEVER_SET_ENV_KEY on the child, in any casing. An inherited `VIBE_HOME`
+    // (the user's own Vibe installation, where their auth lives) passes through
+    // unchanged; a new or different value here means the bridge itself set it.
+    for (const [key, value] of Object.entries(env)) {
+      const upper = key.toUpperCase();
+      if (NEVER_SET_ENV_KEYS.includes(upper) && value !== process.env[key]) {
+        throw new Error(`internal error: the bridge must never set ${upper} (AGENTS.md §14)`);
       }
     }
     const spawnChild = options.spawnChild ?? defaultSpawnChild;

@@ -285,7 +285,9 @@ const PI_AGENT_DIR_DENIED_ENTRIES = [
  * provider-mode reads, even when `providerAllowedReadPaths` also lists them.
  * ADR-0015 adds Pi's `models.json` and the inherited `VIBE_HOME` (the user's
  * relocated Vibe installation, passed to the child unchanged) when it is set
- * and absolute or `~`-relative; `~/.vibe` stays denied either way.
+ * and absolute or `~`-relative; `~/.vibe` stays denied either way. Every casing
+ * of `VIBE_HOME` is denied, because every casing reaches the child
+ * ({@link sanitizeInheritedEnv}): fail closed, whichever one Vibe reads.
  */
 export function providerDeniedReadPaths(
   home: string,
@@ -298,10 +300,11 @@ export function providerDeniedReadPaths(
     ...agentDirs.flatMap((dir) => PI_AGENT_DIR_DENIED_ENTRIES.map((entry) => join(dir, entry))),
     join(home, '.vibe'),
   ];
-  const vibeHome = env[VIBE_HOME_ENV_KEY];
-  const expandedVibeHome =
-    vibeHome === undefined || vibeHome.length === 0 ? undefined : expandHomePath(vibeHome, home);
-  if (expandedVibeHome !== undefined) denied.push(expandedVibeHome);
+  for (const [key, vibeHome] of Object.entries(env)) {
+    if (key.toUpperCase() !== VIBE_HOME_ENV_KEY || !vibeHome) continue;
+    const expandedVibeHome = expandHomePath(vibeHome, home);
+    if (expandedVibeHome !== undefined) denied.push(expandedVibeHome);
+  }
   return denied;
 }
 

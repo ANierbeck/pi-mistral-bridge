@@ -152,6 +152,10 @@ Semantic Versioning.
   is now case-insensitive; `VIBE_HOME` passes through in any casing, unchanged.
   Affected releases: 0.1.0 through 0.6.0 (introduced in `ff367c3`). See
   docs/research/2027-01-01-inherited-env-case-sensitivity.md.
+- The provider-mode read deny list covers the directory of every casing of an
+  inherited `VIBE_HOME`, because every casing reaches `vibe-acp`; before, only
+  the uppercase one was denied. The internal check that the bridge never sets
+  `VIBE_HOME` now also matches any casing and an overwritten inherited value.
 
 ### Security
 

@@ -335,8 +335,8 @@ describe('sanitizeInheritedEnv (AGENTS.md §15: no inherited VIBE_* reaches the 
   });
 
   it('passes VIBE_HOME through in any casing, unchanged (AGENTS.md §14: never hide the user VIBE_HOME)', () => {
-    // Vibe honors VIBE_HOME case-insensitively too, and the bridge never sets
-    // it — so any casing of the user's own VIBE_HOME passes through as-is.
+    // The bridge never sets VIBE_HOME, so there is no bridge value to protect:
+    // any casing of the user's own one passes through as-is.
     expect(sanitizeInheritedEnv({ VIBE_HOME: '/opt/vibe' })).toEqual({ VIBE_HOME: '/opt/vibe' });
     expect(sanitizeInheritedEnv({ vibe_home: '/opt/vibe' })).toEqual({ vibe_home: '/opt/vibe' });
     expect(sanitizeInheritedEnv({ Vibe_Home: '/opt/vibe' })).toEqual({ Vibe_Home: '/opt/vibe' });

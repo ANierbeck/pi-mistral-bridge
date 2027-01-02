@@ -98,6 +98,9 @@ export const VIBE_ENV_PREFIX = 'VIBE_';
  * from the child; AGENTS.md §14, research §d) — but it must not hide an
  * inherited one either: `VIBE_HOME` is the user's own setting, so
  * {@link sanitizeInheritedEnv} passes it through unchanged, in any casing.
+ * Vibe itself reads it with `os.getenv` (vibe-acp 3.2.10,
+ * `vibe/utils/vibe_home.py`), so only the exact uppercase key counts on POSIX;
+ * Windows environment names ignore case.
  */
 export const VIBE_HOME_ENV_KEY = 'VIBE_HOME';
 
@@ -124,9 +127,9 @@ export const NEVER_SET_ENV_KEYS = Object.freeze([VIBE_HOME_ENV_KEY]);
  * sort after and override the bridge-set `VIBE_ENABLE_AUTO_APPROVE=false`
  * in the child. `VIBE_HOME` is the exception in any casing, passed through
  * unchanged: it is the user's own Vibe installation location (their auth
- * lives there), Vibe honors it case-insensitively too, and the bridge never
- * sets it itself (§14) but must not hide it. Non-`VIBE_*` vars (PATH, HOME,
- * …) pass through untouched; `undefined` values are dropped.
+ * lives there), and the bridge never sets it itself (§14) but must not hide
+ * it (see {@link VIBE_HOME_ENV_KEY} for which casing Vibe reads). Non-`VIBE_*`
+ * vars (PATH, HOME, …) pass through untouched; `undefined` values are dropped.
  */
 export function sanitizeInheritedEnv(
   env: Record<string, string | undefined>

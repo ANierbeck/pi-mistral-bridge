@@ -52,9 +52,11 @@ integration run.
 
 `sanitizeInheritedEnv` now matches the prefix case-insensitively
 (`key.toUpperCase()`). Any casing of `VIBE_HOME` passes through unchanged:
-Vibe honors `VIBE_HOME` case-insensitively too, AGENTS.md §14 says the bridge
-must not hide the user's own `VIBE_HOME`, and the bridge never sets it, so
-there is no bridge value to protect. Regression tests in
+AGENTS.md §14 says the bridge must not hide the user's own `VIBE_HOME`, and the
+bridge never sets it, so there is no bridge value to protect. (An earlier
+version of this note, and the message of commit `d0abcd4`, also claimed that
+Vibe honors `VIBE_HOME` case-insensitively. That is wrong on POSIX, see the
+follow-up below.) Regression tests in
 test/vibe-protocol.test.ts (red first: 2 failed, 47 passed against the
 unfixed implementation) cover lowercase/mixed-case `vibe_*` keys, `VIBE_HOME`
 in any casing, and the merged child env (sanitize + `buildProviderProcessEnv`,
@@ -66,15 +68,45 @@ discovery (src/models.ts) and the AskVibe pool (src/ask-vibe.ts, its own
 `VibeProcessPool`) all spawn through `VibeAcpProcess.start`, so the fix
 covers both modes.
 
+## Follow-up (2027-01-02, from code review)
+
+### Which casing of `VIBE_HOME` Vibe reads (vibe-acp 3.2.10, source reading)
+
+- `vibe/utils/vibe_home.py`, `get_vibe_home`: `os.getenv("VIBE_HOME")`.
+  `os.environ` matches names exactly on POSIX, so only the uppercase key
+  relocates the Vibe home; `vibe_home` or `Vibe_Home` are ignored. On Windows
+  `os.environ` ignores case, so any casing counts there.
+- The case-insensitive env config layer
+  (`vibe/core/config/layers/environment.py`) does not change this: it maps
+  `VIBE_*` names to config fields, and no `home` field was found under
+  `vibe/core/config`.
+- The two native extension modules of the install contain no `VIBE_HOME`
+  string.
+
+So the claim "Vibe honors `VIBE_HOME` case-insensitively" was wrong for POSIX.
+The code comments are corrected; passing every casing through stays (it is
+right on Windows and harmless on POSIX). NOT verified: no live run, and no
+source reading on a Windows install.
+
+### Changes
+
+- `providerDeniedReadPaths` (src/config.ts, ADR-0015) read only the exact key
+  `VIBE_HOME`, while every casing reaches the child. The directory of every
+  casing is now denied. On POSIX this denies more than Vibe uses, which is the
+  fail-closed side.
+- The `NEVER_SET_ENV_KEYS` guard in `VibeAcpProcess.start`
+  (src/acp-client.ts) checked only the exact key, and only that it was absent
+  from the Pi environment. It now matches any casing and also refuses a bridge
+  value that overwrites the inherited one. `buildProviderProcessEnv` sets no
+  such key, so this was hardening, not a live defect.
+- The spawn-seam test (test/acp-client.test.ts) now stubs a lowercase
+  `vibe_enable_auto_approve` and asserts that no case variant of a bridge-set
+  key reaches the spawn env. With the sanitiser prefix match temporarily
+  reverted it fails.
+
 ## Observations (not changed here)
 
-- The `NEVER_SET_ENV_KEYS` guard in `VibeAcpProcess.start` (src/acp-client.ts)
-  checks only the exact key `VIBE_HOME`; a differently-cased bridge-set
-  `vibe_home` would not trip it. `buildProviderProcessEnv` never sets any
-  casing of `VIBE_HOME` (pinned by test for the exact key), so this is a
-  hardening opportunity, not a live defect. Widening the guard is left to a
-  separate decision.
 - If the inherited env carries two casings of `VIBE_HOME` with different
-  values, both pass through and Vibe's sorted-then-lowercased last-wins decides
-  between them. That is the user's own environment conflict, not one the bridge
-  introduces.
+  values, both pass through. On POSIX Vibe reads the uppercase one; on Windows
+  the platform decides. That is the user's own environment conflict, not one
+  the bridge introduces.
