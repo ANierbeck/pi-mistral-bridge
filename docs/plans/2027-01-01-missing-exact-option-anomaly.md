@@ -1,6 +1,6 @@
 # Missing exact-option anomaly implementation plan
 
-**Status:** in progress (2027-01-02); owner approved the design in this session. Reworked onto the ed8461a base (branch fix/missing-exact-option-rework) where ADR-0044 is Accepted and immutable; the behaviour change is recorded in Proposed ADR-0047 instead of an ADR-0044 amendment.
+**Status:** done (2027-01-02); implementation complete on branch fix/missing-exact-option-clean, merge paused per owner decision. Owner approved the design in this session. Reworked onto the ed8461a base where ADR-0044 is Accepted and immutable; the behaviour change is recorded in Proposed ADR-0047 instead of an ADR-0044 amendment.
 
 **Problem:** In provider mode, an otherwise allowed permission request whose options omit the exact wanted optionId is answered `cancelled` without an operator-visible anomaly. The always-on error record and UI notification therefore do not explain why an allowed call was not selected (Sourcery PR #152 finding 3).
 

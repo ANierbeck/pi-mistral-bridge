@@ -478,7 +478,10 @@ to anything under Vibe's own directory.
   also accepts `allow_once_outside_workspace`, which `vibe-acp` 3.2.10 offers
   instead of `allow_once` for a path outside the workspace. Locations carried by
   the permission request must pass the allowlist too, and the outside option is
-  only accepted when the request carries them.
+  only accepted when the request carries them. An otherwise allowed request
+  that is cancelled because no accepted option is offered also leaves a
+  `permission-anomaly` error record
+  ([ADR-0047](docs/adr/0047-missing-exact-option-anomaly-is-operator-visible.md)).
 - `providerAllowedReadPaths` limits Vibe's own `read_file` builtin only. It is
   not a credential boundary against the model: Pi's own tools stay
   unrestricted in provider mode (ADR-0002).
