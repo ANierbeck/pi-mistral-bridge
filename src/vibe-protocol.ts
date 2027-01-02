@@ -24,12 +24,13 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { AskVibeMode } from './config.ts';
 
-/** The primary verification target: the `vibe-acp` version the latest release
- * integration runs ran against (docs/research/), also named in the README
- * (drift guard in test/vibe-protocol.test.ts). It does not claim that every
- * entry here was observed on it: the base surface is from 3.1.4, so never
- * quote this constant as the version of a particular observation. */
-export const VIBE_VERSION_VERIFIED = '3.2.3';
+/** The primary verification target: the `vibe-acp` version the bridge is aligned
+ * with, also named in the README (drift guard in test/vibe-protocol.test.ts).
+ * What was really run against which version is listed in the README
+ * ("Verified against"). It does not claim that every entry here was observed
+ * on it: the base surface is from 3.1.4, so never quote this constant as the
+ * version of a particular observation. */
+export const VIBE_VERSION_VERIFIED = '3.2.10';
 /** Where the base-surface observations behind this module live. */
 export const VIBE_EVIDENCE_FILE = 'docs/research/2026-11-24-vibe-acp-surface.md';
 
@@ -493,6 +494,13 @@ export const EXT_NOTIFICATION_CONFIG_CHANGED = '_config/changed';
  */
 export const PERMISSION_OPTION_ALLOW_ONCE = 'allow_once';
 export const PERMISSION_OPTION_REJECT_ONCE = 'reject_once';
+/**
+ * vibe-acp 3.2.10 offers this instead of `allow_once` (same kind) for a file
+ * tool path outside the session workspace (`vibe/acp/utils.py`). Automatic
+ * paths never select it, with one exception (ADR-0044): a provider-mode read
+ * that the ADR-0014 allowlist admits.
+ */
+export const PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE = 'allow_once_outside_workspace';
 
 /**
  * Unified-harness tool-discovery pseudo-tool seen in the model's tool list
