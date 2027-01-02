@@ -1,4 +1,4 @@
-# Provider test flake: two 5 s test timeouts coinciding with Mac sleep
+# Provider test flake: run 3 explained by Mac sleep; run 1 association unconfirmed
 
 Date: 2027-01-02. Run base commit: `ed8461a`, the tip of
 `feat/vibe-3-2-10-alignment`, not a commit on `main` (`ba0b928`). Vitest
