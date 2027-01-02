@@ -61,7 +61,8 @@
  * suffix ` (this Pi session)`, ADR-0028) plus title and a command/diff
  * preview; without a UI (print mode, subagents) it is rejected,
  * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
- * answers `allow_once`. Dismissing the dialog answers `cancelled`; a dialog
+ * answers `allow_once`; a request that offers no `allow_once` is rejected too.
+ * Dismissing the dialog answers `cancelled`; a dialog
  * dismissed by the call's abort answers `reject_once` — the call's
  * `AbortSignal` is passed through to `ctx.ui.select` (Pi 1.6.0
  * `ExtensionUIDialogOptions`), so a pending dialog can never outlive the
@@ -237,13 +238,15 @@ function previewText(answer: string): string {
   return answer.length > ANSWER_TRUNCATE_AT ? answer.slice(0, ANSWER_TRUNCATE_AT) : answer;
 }
 
-/** Picks a permission option by optionId, falling back to its kind. */
+/**
+ * The offered option with exactly this optionId. Never matched by kind
+ * (ADR-0044): `allow_once_outside_workspace` also has kind `allow_once`.
+ */
 function pickOption(
   options: readonly acp.PermissionOption[],
-  optionId: string,
-  kind: acp.PermissionOptionKind
+  optionId: string
 ): acp.PermissionOption | undefined {
-  return options.find((o) => o.optionId === optionId) ?? options.find((o) => o.kind === kind);
+  return options.find((o) => o.optionId === optionId);
 }
 
 /** A permission option that Vibe would persist (`allow_always*`, by kind or id prefix). */
@@ -480,10 +483,15 @@ export class AskVibeManager {
    * the suffix ` (this Pi session)` on persisting options, + title/preview);
    * headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
-   * `allow_once`. Persisting options (`allow_always*`) are never answered to
-   * Vibe (src/vibe-protocol.ts); a user's explicit pick is remembered by the
-   * bridge for the Pi session instead (ADR-0028). Every request is answered —
-   * never left pending (ADR-0006 cancel-hang).
+   * `allow_once`. Automatic answers match exact optionIds, never the kind
+   * (ADR-0044): a session grant covers only a request that offers `allow_once`
+   * (otherwise the dialog is shown), and a headless request that cannot be
+   * allowed is answered `reject_once`, or `cancelled` when that is not offered
+   * either. An explicit UI pick is answered as picked. Persisting options
+   * (`allow_always*`) are never answered to Vibe (src/vibe-protocol.ts); a
+   * user's explicit pick is remembered by the bridge for the Pi session instead
+   * (ADR-0028). Every request is answered — never left pending (ADR-0006
+   * cancel-hang).
    */
   private async handlePermissionRequest(
     params: acp.RequestPermissionRequest,
@@ -492,8 +500,8 @@ export class AskVibeManager {
     const session = proc.getSession(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
     const title = params.toolCall.title ?? info?.title ?? 'Vibe requests permission';
-    const allowOnce = pickOption(params.options, PERMISSION_OPTION_ALLOW_ONCE, 'allow_once');
-    const rejectOnce = pickOption(params.options, PERMISSION_OPTION_REJECT_ONCE, 'reject_once');
+    const allowOnce = pickOption(params.options, PERMISSION_OPTION_ALLOW_ONCE);
+    const rejectOnce = pickOption(params.options, PERMISSION_OPTION_REJECT_ONCE);
     const selected = (option: acp.PermissionOption): acp.RequestPermissionResponse => ({
       outcome: { outcome: 'selected', optionId: option.optionId },
     });
@@ -502,12 +510,13 @@ export class AskVibeManager {
       // headless (print mode / subagents): reject — unless the explicit
       // opt-in flag askVibe.autoApprove is set (ADR-0004)
       if (this.options.config.askVibe.autoApprove && allowOnce) return selected(allowOnce);
-      if (rejectOnce) return selected(rejectOnce);
-      return { outcome: { outcome: 'cancelled' } };
+      return rejectOnce ? selected(rejectOnce) : { outcome: { outcome: 'cancelled' } };
     }
     const grantKey = typeof info?.toolName === 'string' ? info.toolName : undefined;
-    if (grantKey !== undefined && allowOnce && this.sessionGrants.has(grantKey)) {
-      return selected(allowOnce); // the user allowed this tool for the session (ADR-0028)
+    // The user allowed this tool for the session (ADR-0028). The grant does not
+    // cover a request without allow_once: the user decides in the dialog (ADR-0044).
+    if (grantKey !== undefined && this.sessionGrants.has(grantKey) && allowOnce) {
+      return selected(allowOnce);
     }
     // persisting options are labelled with what they really do here
     const labels = params.options.map((o) =>

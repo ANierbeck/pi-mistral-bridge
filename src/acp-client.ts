@@ -35,6 +35,7 @@ import {
   ACP_CLIENT_NAME,
   MODEL_CONFIG_OPTION_ID,
   PERMISSION_OPTION_ALLOW_ONCE,
+  PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE,
   PERMISSION_OPTION_REJECT_ONCE,
   buildBridgeToolMetaPrefix,
   buildMcpDisplayNamePrefix,
@@ -384,8 +385,8 @@ function contextReading(used: unknown, meta: Record<string, unknown>): number {
  * `session/request_permission` (Vibe's agent / subagent / self builtins are
  * outside this gate, ADR-0011 Consequences; docs/research/2026-11-24-vibe-acp-surface.md,
  * paid run prompt 2: `tool_denied` / `approvalSource:"never"` without any
- * request to the client). (b) Permission requests are answered `allow_once`
- * for bridge tools and for allowed `read_file` calls (ADR-0014); a request for
+ * request to the client). (b) Permission requests are granted once for bridge
+ * tools and for allowed `read_file` calls (ADR-0014, ADR-0044); a request for
  * any other toolCallId — a read Vibe flagged outside the allowlist, or an
  * anomaly — is answered `reject_once` and logged.
  */
@@ -608,8 +609,9 @@ function toolActivity(toolName: unknown): AcpSessionEvent {
  * from `_meta.tool_name` (`TOOL_CALL_META_TOOL_NAME`, src/vibe-protocol.ts)
  * exactly like a `tool_call` update - the human-readable `title` is never
  * a decision input, and a request without `_meta.tool_name` fails closed.
- * Locations are forwarded by shape, but vibe-acp 3.2.3 sends none, so a
- * read-kind request still fails closed (ADR-0014).
+ * Locations are forwarded too: vibe-acp 3.2.10 sends them on every request,
+ * so a subagent read is decided by the ADR-0014 allowlist; 3.2.3 sends none,
+ * and such a read fails closed.
  */
 function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): ToolCallInfo {
   return {
@@ -626,14 +628,16 @@ function permissionRequestToolCallInfo(params: acp.RequestPermissionRequest): To
  * builtin (ADR-0016; a missing or foreign tool name fails closed) whose reported
  * locations are ALL under an allowed prefix and NONE under a denied prefix
  * (denied always wins). Reads without a reported location cannot be verified
- * and are not allowed. The caller still answers `allow_once` — never
+ * and are not allowed. The caller still answers with a one-time grant — never
  * `allow_always` / `allow_always_permanent` — and never leaves the
  * request pending (ADR-0006).
  *
  * ADR-0015: locations are taken from Vibe's tracked `tool_call` /
- * `tool_call_update` payloads. A non-absolute location is rejected (fail
- * closed). Matching is normalized-lexical: location and prefixes are compared
- * after `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
+ * `tool_call_update` payloads (from the request itself for a subagent call);
+ * ADR-0044 additionally runs this check on the request's own locations.
+ * A non-absolute location is rejected (fail closed). Matching is
+ * normalized-lexical: location and prefixes are compared after
+ * `path.posix.normalize`, so `..` / `.` segments cannot escape a prefix;
  * symlinks are not resolved. ADR-0017: the denied comparison is case-folded,
  * the allowed comparison stays case-sensitive (fail closed on both sides).
  */
@@ -655,6 +659,131 @@ export function isAllowedProviderRead(
   });
 }
 
+/**
+ * Python `str.strip()` whitespace (str.isspace()), which Vibe's path
+ * normalization applies to the model-supplied read path before resolving it
+ * (vibe/utils/paths.py `normalize_windows_path`, identical in vibe-acp 3.2.3
+ * and 3.2.10). JavaScript `trim()` must not be used here: Python also strips
+ * U+001C-U+001F and U+0085, while JS also strips U+FEFF, which Python keeps.
+ * Written as code points rather than a regex because the set contains control
+ * characters on purpose.
+ */
+function isPythonStripWhitespace(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    (code >= 0x1c && code <= 0x20) ||
+    code === 0x85 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000
+  );
+}
+
+/**
+ * True when Python `str.strip()` would change `value` at either end.
+ * All Python whitespace code points are in the BMP, so `charAt` on the
+ * final UTF-16 code unit is sufficient — no surrogate-pair handling needed.
+ */
+function pythonStripChanges(value: string): boolean {
+  return (
+    value.length > 0 &&
+    (isPythonStripWhitespace(value.charAt(0)) ||
+      isPythonStripWhitespace(value.charAt(value.length - 1)))
+  );
+}
+
+/**
+ * True when Python's `pathlib.PurePath.expanduser()` would home-expand
+ * `rawPath`. It expands only when the path has no root and no drive and its
+ * first parsed part starts with `~`, and parsing drops empty and `.` segments
+ * (so `./~/x` and `.//~/x` expand, while `/~/x` and `a/../~/x` do not;
+ * verified against CPython 3.12). Both `/` and `\\` are treated as
+ * separators: that matches pathlib on Windows, and on POSIX - where a
+ * backslash is a plain character Python would not expand after - it only
+ * over-rejects (fail closed).
+ */
+function isHomeExpandedByPython(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  const firstSegment = rawPath.split(/[/\\]/).find((segment) => segment !== '' && segment !== '.');
+  if (!firstSegment?.startsWith('~')) return false;
+  return platform === 'win32' ? !/^[A-Za-z]:|^[/\\]/.test(rawPath) : !rawPath.startsWith('/');
+}
+
+/**
+ * True when `rawPath` matches Vibe 3.2.10's MSYS drive form
+ * (`vibe/utils/paths.py` L12, `_MSYS_DRIVE = re.compile(r"/([A-Za-z])([/\\].*)?", re.DOTALL)`):
+ * a leading slash, one ASCII drive letter, then optionally a separator and the
+ * rest. On win32 Vibe folds these to native drive paths before opening
+ * (`/c/tmp/x` → `C:/tmp/x`, `/c` → `C:/`, `/c\\tmp` → `C:/tmp`), so the string
+ * the bridge checks is not the string Vibe opens (Sourcery 5117155382,
+ * Proposed ADR-0046). On POSIX the same string is an ordinary absolute path
+ * and Vibe does not fold it (`paths.py` L47 gates the fold on `is_windows()`).
+ */
+function isMsysDrivePath(rawPath: string): boolean {
+  return /^\/[A-Za-z]([/\\][\s\S]*)?$/.test(rawPath);
+}
+
+/**
+ * ADR-0044 (amended 2027-01-01): true when `rawPath` is a read path Python
+ * would open exactly as spelled - no leading or trailing Python whitespace
+ * (Vibe's permission resolver strips it before opening the file) and no home
+ * expansion. Proposed ADR-0046 adds the win32-only MSYS drive-form rejection:
+ * on win32 a raw path that Vibe would fold to a native drive path before
+ * opening fails closed (Sourcery 5117155382, Fix A).
+ */
+export function isStableProviderReadPath(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  return (
+    rawPath.length > 0 &&
+    !pythonStripChanges(rawPath) &&
+    !isHomeExpandedByPython(rawPath, platform) &&
+    !(platform === 'win32' && isMsysDrivePath(rawPath))
+  );
+}
+
+/**
+ * The `filePath` string a rawInput carries, or undefined when the rawInput is
+ * absent, not a plain object, or carries no `filePath` string (the wire key
+ * is `filePath`; see {@link isStableProviderReadRawInput}).
+ */
+function providerReadRawInputFilePath(rawInput: unknown): string | undefined {
+  if (!isPlainObject(rawInput)) return undefined;
+  const filePath = rawInput['filePath'];
+  return typeof filePath === 'string' ? filePath : undefined;
+}
+
+/**
+ * ADR-0044 (amended 2027-01-01) plus Proposed ADR-0046 (win32 MSYS drive-form
+ * rejection): true when the `rawInput` of a `read_file` call carries a
+ * `filePath` string that {@link isStableProviderReadPath} accepts. Vibe
+ * reports the read argument under the wire key `filePath`
+ * (ProtocolModel's `to_camel` alias generator; `effect_input_json` dumps
+ * `by_alias=True` - verified by running the models of vibe-acp 3.2.3 and
+ * 3.2.10). A rawInput without a `filePath` string fails closed: a read-kind
+ * `read_file` effect always carries one (`FileReadEffectInput.file_path` is
+ * required), so its absence means the call cannot be verified.
+ *
+ * Why this check exists: Vibe builds every reported location from the raw
+ * argument (`Path(raw).resolve()` - `~` unexpanded, whitespace kept), while
+ * its permission resolver strips Python whitespace and home-expands before
+ * opening the file. A raw path that either transformation would change can
+ * therefore open a different file than every reported location suggests.
+ */
+export function isStableProviderReadRawInput(rawInput: unknown): boolean {
+  const filePath = providerReadRawInputFilePath(rawInput);
+  return filePath !== undefined && isStableProviderReadPath(filePath);
+}
+
 /** One ACP session inside a {@link VibeAcpProcess}. */
 export class AcpSession {
   readonly sessionId: string;
@@ -666,6 +795,13 @@ export class AcpSession {
    * maps to a bridge tool.
    */
   readonly mcpServerName: string | undefined;
+  /**
+   * The session cwd passed to `session/new`. The Vibe process runs in the
+   * same directory (src/provider.ts passes one value to both the spawn and
+   * session/new), and it is the base `Path(raw).resolve()` joins relative
+   * read arguments to when building the reported locations (ADR-0044).
+   */
+  readonly cwd: string;
   private readonly process: VibeAcpProcess;
   private readonly onParkedToolCall: ((call: ParkedToolCall) => void) | undefined;
   private readonly mapAllToolCalls: boolean;
@@ -735,6 +871,7 @@ export class AcpSession {
     this.modes = response.modes;
     this.configOptions = response.configOptions;
     this.mcpServerName = params.mcpServer?.name;
+    this.cwd = params.cwd;
     this.onParkedToolCall = params.onParkedToolCall;
     this.mapAllToolCalls = params.mapAllToolCalls ?? false;
     this.compactionBraked = params.brakeCompaction ?? false;
@@ -1210,7 +1347,7 @@ export interface VibeAcpProcessOptions {
   /**
    * ADR-0014 provider-mode read allowlist (resolved absolute prefixes from
    * src/config.ts): a non-bridge `kind === "read"` tool call whose
-   * locations are all allowed (none denied) is answered `allow_once`.
+   * locations are all allowed (none denied) is granted once (ADR-0044).
    * Without it the ADR-0006 gate applies unchanged. Omit for AskVibe and
    * discovery-only processes.
    */
@@ -1612,6 +1749,29 @@ export class VibeAcpProcess {
    * otherwise `reject_once` + anomaly log.
    * Never `allow_always` / `allow_always_permanent`.
    *
+   * ADR-0044: options are matched by exact optionId, never by kind; without
+   * the wanted id the answer is `cancelled`. Only an allowlisted read may take
+   * `allow_once_outside_workspace` when `allow_once` is not offered.
+   *
+   * ADR-0044: locations carried by the request must pass the allowlist too, and
+   * the outside option needs them. Every reported location is built from the
+   * raw model argument (`~` unexpanded, whitespace kept, joined to the cwd) —
+   * on local sessions the request locations are too, because the local runtime
+   * never populates resolved_path — so they can all differ from the file Vibe
+   * actually opens. The raw argument itself is therefore checked as well
+   * (amended 2027-01-01): every rawInput that carries the call must show a
+   * filePath Python opens exactly as spelled, and none at all fails closed.
+   * Every present filePath is itself the path Vibe opens: an ABSOLUTE one
+   * must pass the same allowlist check as the reported locations, with or
+   * without request locations; a RELATIVE one is resolved with
+   * `posix.resolve(session cwd, filePath)` and checked the same way when the
+   * request carries no locations (amended 2027-01-01, Sourcery 5117155379).
+   * Carrier equality (amended 2027-01-01): when both the recorded tool_call
+   * rawInput and the request rawInput carry a filePath string, the two strings
+   * must be exactly identical — every reported location derives from one of
+   * the two raw arguments, so the location allowlist cannot catch a divergent
+   * pair; only comparing the raw arguments does.
+   *
    * A Vibe SUBAGENT tool call (Vibe's agent builtin, outside the env
    * gate - ADR-0011 Consequences, issue #91) arrives with the tool call
    * ONLY inside the request: no preceding `tool_call` update exists to map
@@ -1631,13 +1791,79 @@ export class VibeAcpProcess {
     // session's server on the same process is not this session's bridge tool
     const bridge = isBridgeToolName(info.toolName, session?.mcpServerName);
     // ADR-0014: an allowed read is debug-log-only — no anomaly, no error record.
-    const readAllowed = !bridge && isAllowedProviderRead(info, this.providerReadAllowlist);
+    const requested = params.toolCall.locations ?? [];
+    // ADR-0044 (amended 2027-01-01): every rawInput that carries the call — the
+    // recorded tool_call and the request itself — must show a filePath Python
+    // opens exactly as spelled; when neither carries one the read fails closed.
+    // Request-carried locations do not close this gap on local sessions (the
+    // local runtime never populates resolved_path, so they are built from the
+    // same raw argument), which is why the raw argument itself is checked.
+    const rawInputs =
+      recorded === undefined
+        ? [params.toolCall.rawInput]
+        : [recorded.rawInput, params.toolCall.rawInput];
+    const presentRawInputs = rawInputs.filter((rawInput) => rawInput !== undefined);
+    const rawInputStable =
+      presentRawInputs.length > 0 && presentRawInputs.every(isStableProviderReadRawInput);
+    // ADR-0044 (carrier equality, amended 2027-01-01): when BOTH the recorded
+    // tool_call rawInput and the request rawInput are present and both carry a
+    // filePath string, the two strings must be exactly identical — every
+    // reported location derives from one of the two raw arguments, so the
+    // location allowlist cannot catch a divergent pair. With only one rawInput
+    // present, that one decides; a present rawInput without a filePath string
+    // is rejected by the stability check above.
+    const recordedFilePath =
+      recorded === undefined ? undefined : providerReadRawInputFilePath(recorded.rawInput);
+    const requestFilePath = providerReadRawInputFilePath(params.toolCall.rawInput);
+    const carriersAgree =
+      recordedFilePath === undefined ||
+      requestFilePath === undefined ||
+      recordedFilePath === requestFilePath;
+    // ADR-0044 (amended 2027-01-01, Sourcery 5117155379): a present rawInput
+    // filePath is itself the path Vibe opens. An ABSOLUTE filePath must pass
+    // the same allowlist check as the reported locations, with or without
+    // request locations. A RELATIVE filePath is opened relative to the session
+    // cwd: when the request carries no locations nothing reported covers it,
+    // so it is resolved with posix.resolve(session cwd, filePath) and must
+    // pass the same check — without a session cwd it fails closed. With
+    // request locations present the location checks cover it and it is not
+    // matched against them (residual of the location-trust model). Lexical
+    // like the location check (no symlink resolution): a mismatch can only
+    // over-reject, never auto-allow.
+    const carriersAllowlisted = presentRawInputs
+      .map(providerReadRawInputFilePath)
+      .filter((filePath): filePath is string => filePath !== undefined)
+      .every((filePath) => {
+        if (posix.isAbsolute(filePath)) {
+          return isAllowedProviderRead(
+            { ...info, locations: [{ path: filePath }] },
+            this.providerReadAllowlist
+          );
+        }
+        if (requested.length > 0) return true;
+        if (session === undefined) return false;
+        return isAllowedProviderRead(
+          { ...info, locations: [{ path: posix.resolve(session.cwd, filePath) }] },
+          this.providerReadAllowlist
+        );
+      });
+    const readAllowed =
+      !bridge &&
+      rawInputStable &&
+      carriersAgree &&
+      carriersAllowlisted &&
+      isAllowedProviderRead(info, this.providerReadAllowlist) &&
+      (requested.length === 0 ||
+        isAllowedProviderRead({ ...info, locations: requested }, this.providerReadAllowlist));
     const allowed = bridge || readAllowed;
     const wantedId = allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE;
-    const wantedKind: acp.PermissionOptionKind = allowed ? 'allow_once' : 'reject_once';
+    const offered = (optionId: string): acp.PermissionOption | undefined =>
+      params.options.find((o) => o.optionId === optionId);
     const option =
-      params.options.find((o) => o.optionId === wantedId) ??
-      params.options.find((o) => o.kind === wantedKind);
+      offered(wantedId) ??
+      (readAllowed && requested.length > 0
+        ? offered(PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE)
+        : undefined);
     if (!allowed) {
       // constant text (ADR-0013): neither the Vibe-supplied title nor ids/tool names
       this.onAnomaly({
@@ -1651,6 +1877,9 @@ export class VibeAcpProcess {
         toolCallId: params.toolCall.toolCallId,
         bridge,
         readAllowed,
+        rawInputStable,
+        carriersAgree,
+        carriersAllowlisted,
         fromRequest: recorded === undefined,
         optionId: option?.optionId ?? null,
       },

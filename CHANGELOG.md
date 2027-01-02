@@ -8,6 +8,22 @@ Semantic Versioning.
 
 ### Changed
 
+- The primary verification target is `vibe-acp` 3.2.10. It is checked by source
+  inspection and the unit suite only; no real 3.2.10 session has been run yet.
+  `vibe-acp` 3.2.3 keeps working, and there is no minimum-version check.
+- Permission answers the bridge gives on its own match Vibe's exact option ids
+  and no longer fall back to the option kind; a request without the wanted id is
+  answered `cancelled` (ADR-0044). This covers provider mode and AskVibe's
+  headless, session-grant and "Allow always" answers, with two AskVibe
+  specifics: a session grant does not cover a request without `allow_once`, so
+  the dialog is shown, and a headless request that cannot be allowed is answered
+  `reject_once` when that is offered. `vibe-acp` 3.2.10 offers
+  `allow_once_outside_workspace` with the kind of `allow_once`, so the fallback
+  could have granted access outside the workspace. The one exception is a
+  provider-mode `read_file` call admitted by `providerAllowedReadPaths`. A pick
+  in the AskVibe dialog is answered as picked.
+- A provider-mode read is also checked against the locations the permission
+  request carries, and `allow_once_outside_workspace` needs them (ADR-0044).
 - A rebuild transcript replays each past tool call and its output as one
   `[bridge record]` in the bridge's voice, after the assistant message that
   made it, instead of the `--- past tool call/result ---` sections that models
@@ -26,9 +42,14 @@ Semantic Versioning.
 
 ### Fixed
 
-- The primary verification target is now stated as `vibe-acp` 3.2.3, the
-  version the release integration runs ran against, in the README and in
-  `VIBE_VERSION_VERIFIED` (both still said 3.1.4). The config error for a
+- On win32, a provider-mode read whose raw path uses the MSYS drive form
+  (`/c/tmp/x`, `/C/tmp/x`, `/c`) is now rejected (fails closed) instead
+  of being checked as one string while Vibe folds it to a native drive path
+  (`C:/tmp/x`) before opening (Sourcery 5117155382, Fix A; Proposed ADR-0046).
+  POSIX behaviour is unchanged: the same strings remain ordinary absolute
+  paths there.
+- The README and `VIBE_VERSION_VERIFIED` no longer name 3.1.4 as the primary
+  verification target (see the 3.2.10 entry above). The config error for a
   `toolPreTimeoutMs` above 60000 now says that the 60 s budget was observed on
   3.1.4; it has not been re-measured on a later version.
 - A response that wrote a tool call as text under a line that is exactly
@@ -146,6 +167,22 @@ Semantic Versioning.
 
 ### Security
 
+- Provider mode could auto-allow a `read_file` call whose raw path argument
+  Vibe opens differently than every reported location suggests: all reported
+  locations are built from the raw argument without expanding `~` or stripping
+  whitespace, while Vibe's permission resolver strips Python whitespace and
+  home-expands before opening the file. With the session cwd under an allowed
+  `providerAllowedReadPaths` prefix, a home-spelled or whitespace-padded path
+  could be answered `allow_once` for a file outside the allowlist or under the
+  deny list. Affected versions include 0.6.0, with vibe-acp 3.2.3 (no request
+  locations) and 3.2.10 (request locations built from the same raw argument on
+  local sessions). Fixed by checking the raw `filePath` argument of every
+  non-bridge read auto-allow and failing closed when none carries one
+  (ADR-0044, amended 2027-01-01). The recorded and request `filePath` must also
+  be identical when both carry one, and the raw `filePath` itself must pass the
+  read allowlist (a relative one is resolved against the session cwd and checked
+  when the request carries no locations). Source inspection and unit tests only;
+  no live run.
 - Credential redaction of errors, screen output and debug logs left credential
   values visible for nested quoted assignments, for an announced key value
   ending in a `Bearer` head, and (debug log) for name/value pairs split by

@@ -21,6 +21,7 @@ import {
   VIBE_ENV_PREFIX,
   VIBE_HOME_ENV_KEY,
   PERMISSION_OPTION_ALLOW_ONCE,
+  PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE,
   PERMISSION_OPTION_REJECT_ONCE,
   PI_TOOL_PREFIX,
   PROVIDER_ENABLED_BUILTIN_TOOLS,
@@ -71,7 +72,7 @@ describe('VIBE_* env key names (pinned so a Vibe rename fails loudly)', () => {
   });
 
   it('records the primary verification target and the base-surface evidence file', () => {
-    expect(VIBE_VERSION_VERIFIED).toBe('3.2.3');
+    expect(VIBE_VERSION_VERIFIED).toBe('3.2.10');
     expect(VIBE_EVIDENCE_FILE).toBe('docs/research/2026-11-24-vibe-acp-surface.md');
   });
 
@@ -231,6 +232,7 @@ describe('Vibe-specific ACP _meta / extension surfaces (pinned literals)', () =>
   it('pins the only permission options the bridge may answer', () => {
     expect(PERMISSION_OPTION_ALLOW_ONCE).toBe('allow_once');
     expect(PERMISSION_OPTION_REJECT_ONCE).toBe('reject_once');
+    expect(PERMISSION_OPTION_ALLOW_ONCE_OUTSIDE_WORKSPACE).toBe('allow_once_outside_workspace');
   });
 
   it('pins the ACP error code Vibe answers a rate limit with (vibe/acp/exceptions.py RATE_LIMITED)', () => {

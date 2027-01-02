@@ -31,7 +31,8 @@ Acknowledgments).
 - **Not a replacement for the Vibe CLI** — run `vibe` yourself as usual.
 
 **Why it works.** `vibe-acp` speaks ACP natively (verified against
-`vibe-acp` 3.1.4, 3.2.1 and 3.2.3): the bridge spawns one `vibe-acp` process per model
+`vibe-acp` 3.1.4, 3.2.1, 3.2.3 and — by source inspection and unit tests only,
+no live session — 3.2.10): the bridge spawns one `vibe-acp` process per model
 (`VIBE_ACTIVE_MODEL`), and the tool calls Vibe makes are parked and executed
 by Pi through a loopback-only MCP bridge (`127.0.0.1` only, one random port
 and bearer token per ACP session).
@@ -147,7 +148,16 @@ through the tool call carried in the request itself — decided on the same
 or when it is a `read_file` builtin call
 whose locations are all under `providerAllowedReadPaths` and none under the
 fixed deny list ([ADR-0014](docs/adr/0014-provider-mode-read-path-allowlist.md),
-[ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md));
+[ADR-0016](docs/adr/0016-read-allowlist-limited-to-read-file-builtin.md)) and
+whose raw path argument (`rawInput.filePath`) is one Python would open exactly
+as spelled — no `~` home expansion and no leading or trailing whitespace, both
+of which Vibe applies before opening the file while every reported location
+keeps the raw spelling ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md),
+amended 2027-01-01); a read with no verifiable raw argument fails closed.
+When the recorded tool call and the request both carry a `filePath`, the two
+must be identical, and the raw `filePath` itself must pass the allowlist (a
+relative one is resolved against the session cwd and checked when the request
+carries no locations).
 `reject_once` (and a logged anomaly) otherwise. Auto-approve is never used in provider mode.
 
 **Per-turn time budget.** Vibe enforces a hard 60 s per-turn budget on tool
@@ -194,6 +204,15 @@ prefix for quota errors. Calls are serialized (one sub-agent at a time), the
 answer is cut at 20,000 characters, and no Pi transcript is sent — the prompt
 is the `question` verbatim. See
 [ADR-0004](docs/adr/0004-askvibe-agent-mode-and-permission-bridge.md).
+Answers the bridge gives on its own (headless, session grant, "Allow always")
+use exactly Vibe's `allow_once` or `reject_once` option, so they never select
+the separate outside-workspace option (provider mode's allowlisted read is the
+one exception, see ADR-0014 and
+[ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
+A session grant does not cover a request without `allow_once` (`vibe-acp`
+3.2.10: a file path outside the workspace): the dialog is shown and you can
+still pick the offered option yourself. Without a UI such a request is answered
+`reject_once`; a request offering no usable option is `cancelled`.
 
 ## Limitations
 
@@ -415,7 +434,7 @@ move it to `~/.pi/agent/mistral-bridge.json`. See
 | `providerName`          | `"mistral-bridge"` | Name of the Pi provider the bridge registers. Must not collide with Pi's builtin providers or `mistral` (checked at runtime against pi-ai's builtin catalog); in that case the bridge registers nothing and reports an error (`provider-name-collision`). A name already used by `models.json` or another extension is **not** detected — the bridge would replace that provider's model list. |
 | `askVibe.enabled`       | `true`        | Whether the `ask_vibe` tool is registered.                                                                                                                                |
 | `askVibe.defaultMode`   | `"ask"`       | Default `mode` for `ask_vibe`: one of `ask`, `plan`, `edit`.                                                                                                               |
-| `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
+| `askVibe.autoApprove`   | `false`       | Without a UI (print mode, subagents), answer Vibe permission requests `allow_once` instead of rejecting them; a request that offers no `allow_once` (`vibe-acp` 3.2.10: a file path outside the workspace) is still rejected. With a UI the dialog is still shown; the flag is only read headless. Off by default. **Global file only** (ADR-0020); a project file setting it is ignored with a warning. |
 | `debug`                 | `false`       | Write a JSONL debug log of the raw ACP traffic to `~/.pi/agent/logs/mistral-bridge/`. Authorization and cookie values, Bearer and Basic credentials, `token`/`secret`/`password`/`api_key` assignments and properties (also compound names such as `client_secret`), URL credentials and `sk-` keys are redacted on a best-effort basis (see [Security notes](#security-notes)); any other secret is logged as it is, so check a log before sharing it. Off by default. **Global file only** (ADR-0021); a project file setting it is ignored with a warning in the error log (not shown in the UI). |
 | `processIdleTimeoutMs`  | `600000`      | Idle `vibe-acp` processes in the per-model pool are reaped after this many milliseconds.                                                                                   |
 | `toolPreTimeoutMs`      | `55000`       | Pre-emptive timeout for Pi tools executed in provider mode. Must not exceed `60000` (Vibe's hard per-turn budget); larger values are a config error.                        |
@@ -452,7 +471,14 @@ to anything under Vibe's own directory.
   `read_file` builtin when every location is under `providerAllowedReadPaths`
   and none under the fixed deny list, ADR-0014 / ADR-0016; `reject_once` plus a
   logged anomaly otherwise) — a pending request would make `session/cancel`
-  hang.
+  hang. Options are matched by exact id, never by kind, and a request without
+  the wanted one is answered `cancelled`
+  ([ADR-0044](docs/adr/0044-automatic-permission-answers-use-exact-option-ids.md)).
+  One exception: for a `read_file` call that the allowlist admits, the bridge
+  also accepts `allow_once_outside_workspace`, which `vibe-acp` 3.2.10 offers
+  instead of `allow_once` for a path outside the workspace. Locations carried by
+  the permission request must pass the allowlist too, and the outside option is
+  only accepted when the request carries them.
 - `providerAllowedReadPaths` limits Vibe's own `read_file` builtin only. It is
   not a credential boundary against the model: Pi's own tools stay
   unrestricted in provider mode (ADR-0002).
@@ -513,7 +539,12 @@ to anything under Vibe's own directory.
 
 ## Verified against
 
-- `vibe-acp` **3.2.3** (primary verification target): the release integration
+- `vibe-acp` **3.2.10** (primary verification target, 2027-01-01): checked by
+  source inspection of the permission surface
+  ([note](docs/research/2027-01-01-vibe-3-2-10-permission-surface.md)) and by
+  the unit suite against the in-process fake agent. **No real 3.2.10 session has
+  been run yet**, so nothing is verified at runtime on it.
+- `vibe-acp` **3.2.3**: the release integration
   runs for 0.4.0, 0.5.1, 0.6.0 and 0.6.1 ran against it (`docs/research/`).
   Each of these runs has an entry below with its note and what it did and did
   not cover. Behaviour of Vibe versions not listed here is unverified, apart

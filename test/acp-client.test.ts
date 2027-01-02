@@ -32,6 +32,8 @@ import {
   extractModelOptions,
   isAllowedProviderRead,
   isBridgeToolName,
+  isStableProviderReadPath,
+  isStableProviderReadRawInput,
   type AcpPrompt,
   type AcpSession,
   type AcpSessionEvent,
@@ -196,6 +198,14 @@ async function collect(
 }
 
 const CWD = mkdtempSync(join(tmpdir(), 'pi-mistral-bridge-cwd-'));
+
+/**
+ * The rawInput shape vibe-acp 3.2.3 and 3.2.10 send for a read_file call:
+ * ProtocolModel's to_camel alias generator turns FileReadEffectInput.file_path
+ * into the wire key `filePath` (verified by running both versions' models;
+ * docs/research/2027-01-01-vibe-3-2-10-permission-surface.md).
+ */
+const rawReadInput = (filePath: string) => ({ filePath, offset: null, limit: 2000 });
 
 // --------------------------------------------------------------------- tests
 
@@ -639,7 +649,7 @@ describe('prompt: streaming, event mapping, result', () => {
           toolCallId: id,
           title: 'read_file',
           status: 'in_progress',
-          rawInput: { path: 'note.txt' },
+          rawInput: rawReadInput('note.txt'),
           _meta: { [TOOL_CALL_META_TOOL_NAME]: toolName },
         });
         await sendUpdate(agent, sessionId, {
@@ -929,11 +939,11 @@ describe('request_permission bridge (ADR-0006)', () => {
         rawInput: {},
       });
       // a request-carried read-kind call without locations fails closed
-      // (ADR-0014: vibe-acp 3.2.3 sends no locations on requests)
+      // (ADR-0014: the vibe-acp 3.2.3 shape; 3.2.10 sends locations)
       await requestPermission(fake, sessionId, 'effect-sub-read', {
         title: 'read_file',
         kind: 'read',
-        rawInput: { path: '/tmp/x' },
+        rawInput: rawReadInput('/tmp/x'),
         meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
       });
       return { stopReason: 'end_turn' };
@@ -1021,7 +1031,7 @@ describe('request_permission bridge (ADR-0006)', () => {
           toolCallId: id,
           title: 'read_file',
           status: 'in_progress',
-          rawInput: { path: 'note.txt' },
+          rawInput: rawReadInput('note.txt'),
           _meta: { [TOOL_CALL_META_TOOL_NAME]: toolName },
         });
         await requestPermission(fake, sessionId, id);
@@ -1137,6 +1147,20 @@ describe('isAllowedProviderRead (ADR-0014)', () => {
     expect(isAllowedProviderRead(info('read', ['allow/file']), allowlist)).toBe(false);
   });
 
+  // VERIFICATION (Sourcery 5117155382, answered by evidence, not red-first):
+  // Windows-shaped locations are not absolute under node:path.posix, so they
+  // never pass the allowlist and cannot lead to an auto-allow; the MSYS
+  // path folding is not modelled but stays fail-closed. The forward-slash
+  // drive-letter variant is omitted on purpose: the repo secret scan forbids
+  // that literal in added lines (scripts/forbidden-patterns.ts, "absolute
+  // home path"); the backslash row proves the same posix.isAbsolute rejection.
+  it.each([
+    ['C:\\Users\\x', 'a drive-letter path with backslashes'],
+    ['\\\\server\\share\\x', 'a UNC path'],
+  ])('rejects the Windows-shaped location %s (VERIFICATION)', (location) => {
+    expect(isAllowedProviderRead(info('read', [location]), allowlist)).toBe(false);
+  });
+
   it('never allows without an allowlist or without tool call info', () => {
     expect(isAllowedProviderRead(info('read', ['/tmp/allow/file']), undefined)).toBe(false);
     expect(isAllowedProviderRead(undefined, allowlist)).toBe(false);
@@ -1245,7 +1269,7 @@ describe('request_permission read allowlist (ADR-0014)', () => {
         toolCallId,
         title: 'read_file',
         status: 'in_progress',
-        rawInput: { path: locations?.[0]?.path ?? 'skill.md' },
+        rawInput: rawReadInput(locations?.[0]?.path ?? 'skill.md'),
         // exactOptionalPropertyTypes: pass kind/locations only when defined
         ...(kind !== undefined ? { kind } : {}),
         ...(locations !== undefined ? { locations } : {}),
@@ -1330,7 +1354,7 @@ describe('request_permission read allowlist (ADR-0014)', () => {
         toolCallId: 'effect-read-late',
         title: 'read_file',
         status: 'in_progress',
-        rawInput: { path: `${READ_ROOT}/nested/skill.md` },
+        rawInput: rawReadInput(`${READ_ROOT}/nested/skill.md`),
         _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
       });
       await sendUpdate(agent, sessionId, {
@@ -1540,6 +1564,754 @@ describe('request_permission read allowlist (ADR-0014)', () => {
     } finally {
       await h.pool.dispose();
     }
+  });
+});
+
+// vibe-acp 3.2.10 carries title, kind, locations and input on every permission
+// request (docs/research/2027-01-01-vibe-3-2-10-permission-surface.md), so a
+// subagent read_file call - which has no preceding tool_call update - is
+// decided by the ADR-0014 allowlist on the request alone.
+describe('request_permission subagent read_file with request-carried locations (ADR-0014)', () => {
+  const READ_ROOT = '/tmp/pi-mistral-bridge-subagent-read';
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [`${READ_ROOT}/allowed`],
+    denied: [`${READ_ROOT}/allowed/denied`],
+  };
+  const inside = `${READ_ROOT}/allowed/skill.md`;
+  const denied = `${READ_ROOT}/allowed/denied/auth.json`;
+  const outside = `${READ_ROOT}/elsewhere/notes.md`;
+
+  it.each([
+    ['all locations under an allowed prefix', 'read_file', [inside, `${inside}.bak`], true],
+    ['a location under a denied prefix', 'read_file', [denied], false],
+    ['a location outside the allowlist', 'read_file', [outside], false],
+    ['mixed allowed and outside locations', 'read_file', [inside, outside], false],
+    ['a relative location', 'read_file', ['allowed/skill.md'], false],
+    ['no locations', 'read_file', undefined, false],
+    ['a foreign tool name', 'some_foreign_tool', [inside], false],
+    ['no tool name', undefined, [inside], false],
+  ] as const)('decides a request-only read with %s', async (_label, toolName, paths, allowed) => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'effect-sub-read', {
+          title: 'Read skill.md',
+          kind: 'read',
+          rawInput: rawReadInput('skill.md'),
+          ...(paths !== undefined
+            ? {
+                locations: paths.map((path) => ({ path, line: 1, _meta: { type: 'file' } })),
+              }
+            : {}),
+          meta: {
+            ...(toolName !== undefined ? { [TOOL_CALL_META_TOOL_NAME]: toolName } : {}),
+            effect_kind: 'read',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        {
+          outcome: 'selected',
+          optionId: allowed ? PERMISSION_OPTION_ALLOW_ONCE : PERMISSION_OPTION_REJECT_ONCE,
+        },
+      ]);
+      expect(h.anomalies).toHaveLength(allowed ? 0 : 1);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+// ADR-0044: automatic answers match exact optionIds, never the option kind.
+// The one exception is an ADR-0014 allowlisted read, which may take
+// vibe-acp 3.2.10's outside-workspace grant when plain allow_once is absent.
+describe('request_permission exact option ids (ADR-0044)', () => {
+  const READ_ROOT = '/tmp/pi-mistral-bridge-exact-ids';
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [`${READ_ROOT}/allowed`],
+    denied: [`${READ_ROOT}/allowed/denied`],
+  };
+
+  // vibe-acp 3.2.10 offers this pair for a path outside the workspace
+  const allowOnceOutside: acp.PermissionOption = {
+    optionId: 'allow_once_outside_workspace',
+    name: 'Allow once (outside the workspace)',
+    kind: 'allow_once',
+  };
+  const allowOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_ALLOW_ONCE,
+    name: 'Allow once',
+    kind: 'allow_once',
+  };
+  const rejectOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_REJECT_ONCE,
+    name: 'Deny',
+    kind: 'reject_once',
+  };
+  const outsidePair = [allowOnceOutside, rejectOnce];
+  const kindOnlyPair: acp.PermissionOption[] = [
+    { optionId: 'custom-allow', name: 'Allow once', kind: 'allow_once' },
+    { optionId: 'custom-reject', name: 'Deny', kind: 'reject_once' },
+  ];
+
+  const bridgeTool = {
+    toolName: 'mcp_pi.pi__echo',
+    kind: 'other' as const,
+    path: undefined,
+    rawInput: undefined,
+  };
+  const builtinTool = {
+    toolName: 'file_system.bash',
+    kind: 'execute' as const,
+    path: undefined,
+    rawInput: undefined,
+  };
+  const readOf = (path: string) => ({
+    toolName: 'read_file',
+    kind: 'read' as const,
+    path,
+    rawInput: rawReadInput(path),
+  });
+  const selected = (optionId: string) => ({ outcome: 'selected', optionId });
+  const cancelled = { outcome: 'cancelled' };
+
+  it.each([
+    ['a bridge tool offered only the outside pair', bridgeTool, outsidePair, cancelled],
+    ['a bridge tool offered only same-kind custom ids', bridgeTool, kindOnlyPair, cancelled],
+    ['a builtin offered only same-kind custom ids', builtinTool, kindOnlyPair, cancelled],
+    [
+      'an allowlisted read offered only same-kind custom ids',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      kindOnlyPair,
+      cancelled,
+    ],
+    [
+      'an allowlisted read offered the outside pair',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      outsidePair,
+      selected('allow_once_outside_workspace'),
+    ],
+    [
+      'an allowlisted read offered both allow ids',
+      readOf(`${READ_ROOT}/allowed/skill.md`),
+      [allowOnceOutside, allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+    [
+      'a denied read offered the outside pair',
+      readOf(`${READ_ROOT}/allowed/denied/auth.json`),
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a read outside the allowlist offered the outside pair',
+      readOf(`${READ_ROOT}/elsewhere/notes.md`),
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a bridge tool offered both allow ids',
+      bridgeTool,
+      [allowOnceOutside, allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+  ])('answers %s', async (_label, call, options, outcome) => {
+    const h = makePool({
+      promptScript: async (params, _agent, fake) => {
+        await requestPermission(
+          fake,
+          params.sessionId,
+          'effect-exact',
+          {
+            title: 'tool',
+            kind: call.kind,
+            ...(call.path !== undefined ? { locations: [{ path: call.path }] } : {}),
+            ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}),
+            meta: { [TOOL_CALL_META_TOOL_NAME]: call.toolName },
+          },
+          options
+        );
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        outcome,
+      ]);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+
+  // Vibe builds the recorded location and - on local sessions - the request
+  // locations from the same raw model argument, without expanding `~`; both
+  // location checks must pass, and the raw argument itself is checked in the
+  // next describe block. Here the raw argument is the absolute recorded path,
+  // so the raw-argument check passes and the location checks decide.
+  it.each([
+    [
+      'a `~`-spelled recorded path and a request location outside the allowlist',
+      `${READ_ROOT}/allowed/~/secret`,
+      `${READ_ROOT}/elsewhere/secret`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path and a denied request location (the `~/..` shape)',
+      `${READ_ROOT}/allowed/x/y`,
+      `${READ_ROOT}/allowed/denied/x/y`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path, no request locations and only the outside option',
+      `${READ_ROOT}/allowed/skill.md`,
+      undefined,
+      outsidePair,
+      cancelled,
+    ],
+    [
+      'an allowed recorded path and an outside request location offered plain allow_once',
+      `${READ_ROOT}/allowed/skill.md`,
+      `${READ_ROOT}/elsewhere/notes.md`,
+      [allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'a denied recorded path and an allowed request location',
+      `${READ_ROOT}/allowed/denied/auth.json`,
+      `${READ_ROOT}/allowed/skill.md`,
+      outsidePair,
+      selected(PERMISSION_OPTION_REJECT_ONCE),
+    ],
+    [
+      'an allowed recorded path and an allowed request location',
+      `${READ_ROOT}/allowed/skill.md`,
+      `${READ_ROOT}/allowed/skill.md`,
+      outsidePair,
+      selected('allow_once_outside_workspace'),
+    ],
+    [
+      'an allowed recorded path and no request locations offered plain allow_once',
+      `${READ_ROOT}/allowed/skill.md`,
+      undefined,
+      [allowOnce, rejectOnce],
+      selected(PERMISSION_OPTION_ALLOW_ONCE),
+    ],
+  ])('answers a tracked read with %s', async (_label, recorded, requested, options, outcome) => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        const rawInput = rawReadInput(recorded);
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'effect-tracked',
+          title: 'read_file',
+          status: 'in_progress',
+          kind: 'read',
+          rawInput,
+          locations: [{ path: recorded }],
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+        });
+        await requestPermission(
+          fake,
+          params.sessionId,
+          'effect-tracked',
+          {
+            rawInput,
+            ...(requested !== undefined ? { locations: [{ path: requested }] } : {}),
+          },
+          options
+        );
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
+        outcome,
+      ]);
+      // a rejected call leaves the anomaly record, an allowed one none
+      const rejected = 'optionId' in outcome && outcome.optionId === PERMISSION_OPTION_REJECT_ONCE;
+      expect(h.anomalies).toHaveLength(rejected ? 1 : 0);
+    } finally {
+      await h.pool.dispose();
+    }
+  });
+});
+
+// ADR-0044 (amended 2027-01-01): the raw read argument is checked on every
+// non-bridge read auto-allow. Vibe builds the recorded location and - on local
+// sessions - the request locations from the RAW model argument (Path(raw)
+// .resolve(): `~` unexpanded, whitespace kept, relative joined to the cwd),
+// while its permission resolver strips Python whitespace and home-expands
+// before opening the file. With the session cwd under an allowed prefix every
+// location check passes while Vibe opens a different file; only the rawInput
+// check catches it. Source evidence:
+// docs/research/2027-01-01-vibe-3-2-10-permission-surface.md.
+describe('request_permission raw read argument check (ADR-0044)', () => {
+  // the session cwd itself is allowlisted, so the recorded location of a
+  // `~`- or whitespace-spelled raw path lands under the allowlist
+  const READ_ALLOWLIST: ProviderReadAllowlist = {
+    allowed: [CWD],
+    denied: [`${CWD}/denied`],
+  };
+  const allowOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_ALLOW_ONCE,
+    name: 'Allow once',
+    kind: 'allow_once',
+  };
+  const rejectOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_REJECT_ONCE,
+    name: 'Deny',
+    kind: 'reject_once',
+  };
+  const allowOnceOutside: acp.PermissionOption = {
+    optionId: 'allow_once_outside_workspace',
+    name: 'Allow once (outside the workspace)',
+    kind: 'allow_once',
+  };
+
+  const decide = async (opts: {
+    recordedRawInput?: unknown;
+    recordedLocation?: string;
+    requestRawInput?: unknown;
+    requestLocations?: string[];
+    options?: acp.PermissionOption[];
+  }) => {
+    const h = makePool({
+      promptScript: async (params, agent, fake) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'effect-raw-read',
+          title: 'read_file',
+          status: 'in_progress',
+          kind: 'read',
+          ...(opts.recordedRawInput !== undefined ? { rawInput: opts.recordedRawInput } : {}),
+          ...(opts.recordedLocation !== undefined
+            ? { locations: [{ path: opts.recordedLocation }] }
+            : {}),
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+        });
+        await requestPermission(
+          fake,
+          params.sessionId,
+          'effect-raw-read',
+          {
+            meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+            ...(opts.requestRawInput !== undefined ? { rawInput: opts.requestRawInput } : {}),
+            ...(opts.requestLocations !== undefined
+              ? { locations: opts.requestLocations.map((path) => ({ path })) }
+              : {}),
+          },
+          opts.options ?? [allowOnce, rejectOnce]
+        );
+        return { stopReason: 'end_turn' };
+      },
+      providerReadAllowlist: READ_ALLOWLIST,
+    });
+    try {
+      const proc = await h.pool.get('devstral-small');
+      const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+      await collect(session.prompt('go'));
+      return {
+        decisions: h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome),
+        anomalies: [...h.anomalies],
+      };
+    } finally {
+      await h.pool.dispose();
+    }
+  };
+
+  const rejected = { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE };
+  const allowed = { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE };
+
+  // vibe-acp 3.2.3 shape: no request locations. The recorded location is
+  // Path(raw).resolve() - `~` unexpanded, whitespace kept, joined to the cwd.
+  it.each([
+    ['~/x', `${CWD}/~/x`],
+    ['./~/x', `${CWD}/~/x`],
+    ['.//~/x', `${CWD}/~/x`],
+    ['././~/x', `${CWD}/~/x`],
+    ['~/../x', `${CWD}/x`], // resolve() normalizes the `~` segment away
+    ['~user/x', `${CWD}/~user/x`],
+    [' ~/x', `${CWD}/ ~/x`], // leading space: stripped before Vibe opens it
+    ['\u001c~/x', `${CWD}/\u001c~/x`], // Python-only whitespace (JS trim() misses it)
+    ['\u0085~/x', `${CWD}/\u0085~/x`],
+    [`${CWD}/denied `, `${CWD}/denied `], // trailing space hides the denied prefix
+  ])('rejects the raw read argument %j without request locations', async (raw, location) => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(raw),
+      recordedLocation: location,
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    // constant anomaly text (ADR-0013): no path, no ids
+    expect(anomalies[0]).not.toContain(CWD);
+    expect(anomalies[0]).not.toContain('~');
+  });
+
+  // vibe-acp 3.2.10 shape: the request carries locations too, but on local
+  // sessions they are built from the same raw argument, so they do not close
+  // the gap (the local runtime never populates resolved_path).
+  it.each([
+    ['~/x', `${CWD}/~/x`],
+    [' ~/x', `${CWD}/ ~/x`],
+  ])(
+    'rejects the raw read argument %j even with request-carried locations',
+    async (raw, location) => {
+      const { decisions, anomalies } = await decide({
+        recordedRawInput: rawReadInput(raw),
+        recordedLocation: location,
+        requestRawInput: rawReadInput(raw),
+        requestLocations: [location],
+      });
+      expect(decisions).toEqual([rejected]);
+      expect(anomalies).toHaveLength(1);
+    }
+  );
+
+  // fail closed when no rawInput that carries the call shows a filePath string
+  it.each<[string, unknown, unknown]>([
+    ['no rawInput at all', undefined, undefined],
+    ['a rawInput without a filePath key', { path: 'x' }, { path: 'x' }],
+    ['a rawInput with a non-string filePath', { filePath: 42 }, { filePath: 42 }],
+    ['an empty filePath', { filePath: '' }, { filePath: '' }],
+  ])('rejects a read with %s', async (_label, recordedRawInput, requestRawInput) => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput,
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+  });
+
+  // every rawInput that carries the call must pass: the recorded tool_call
+  // and the request itself
+  it('rejects when only the request rawInput is unstable', async () => {
+    const { decisions } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput('~/x'),
+    });
+    expect(decisions).toEqual([rejected]);
+  });
+
+  it('rejects when only the recorded rawInput is unstable', async () => {
+    const { decisions } = await decide({
+      recordedRawInput: rawReadInput('~/x'),
+      recordedLocation: `${CWD}/~/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+    });
+    expect(decisions).toEqual([rejected]);
+  });
+
+  // ADR-0044 carrier equality (amended 2027-01-01): when BOTH the recorded
+  // tool_call rawInput and the request rawInput are present and both carry a
+  // filePath string, the two strings must be exactly identical. Every
+  // reported location derives from one of the two raw arguments, so the
+  // location allowlist cannot catch a divergent pair - only comparing the raw
+  // arguments does. Red-first regression tests: every row below was ALLOWED
+  // (no anomaly) before the carrier-equality check landed.
+  it.each<[string, string, string, string[] | undefined, acp.PermissionOption[]]>([
+    [
+      'divergent stable carriers without request locations',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      undefined,
+      [allowOnce, rejectOnce],
+    ],
+    [
+      'divergent stable carriers with allowlisted request locations',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      [`${CWD}/y`],
+      [allowOnce, rejectOnce],
+    ],
+    [
+      'divergent stable carriers offered only the outside pair',
+      `${CWD}/x`,
+      `${CWD}/y`,
+      [`${CWD}/y`],
+      [allowOnceOutside, rejectOnce],
+    ],
+  ])('rejects %s', async (_label, recordedPath, requestPath, requestLocations, options) => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(recordedPath),
+      recordedLocation: recordedPath,
+      requestRawInput: rawReadInput(requestPath),
+      ...(requestLocations !== undefined ? { requestLocations } : {}),
+      options,
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    // constant anomaly text (ADR-0013): no path, no ids
+    expect(anomalies[0]).not.toContain(CWD);
+  });
+
+  // VERIFICATION (pins already-correct behavior, not red-first): identical
+  // filePath carriers keep the previous allow behavior - the equality check
+  // must not reject a matching pair.
+  it('allows identical filePath carriers (VERIFICATION)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  // Sourcery 5117155379 (High, PR #152 review): the single-carrier gap. When
+  // the request carries no locations, the requested.length === 0 skip left
+  // the request rawInput filePath unchecked, so a stable filePath outside
+  // the allowlist was auto-allowed on the recorded location alone. Hardened
+  // rules (controller decision 2027-01-01): an ABSOLUTE present filePath must
+  // pass isAllowedProviderRead as a location, with or without request
+  // locations; a RELATIVE present filePath is resolved with
+  // posix.resolve(session cwd, filePath) and checked the same way when the
+  // request carries no locations (fail closed without a session cwd); with
+  // request locations present it keeps the location-based coverage and is
+  // not matched against those locations (residual of the location-trust
+  // model). Red-first: the (a), (c) and (d) tests below were observed RED
+  // against the unfixed implementation (allow_once, no anomaly); (b) and (e)
+  // pin allows that must keep working.
+  const OUTSIDE_FILEPATH = '/pi-mistral-bridge-outside/x';
+
+  // (a) both carriers present with the same stable filePath OUTSIDE the
+  // allowlist, recorded location allowlisted, request locations absent,
+  // empty or allowlisted -> reject_once + anomaly.
+  it.each<[string, string[] | undefined]>([
+    ['absent', undefined],
+    ['empty', []],
+    ['inside the allowlist', [`${CWD}/x`]],
+  ])(
+    'rejects an outside rawInput filePath with request locations %s (Sourcery 5117155379)',
+    async (_label, requestLocations) => {
+      const { decisions, anomalies } = await decide({
+        recordedRawInput: rawReadInput(OUTSIDE_FILEPATH),
+        recordedLocation: `${CWD}/x`,
+        requestRawInput: rawReadInput(OUTSIDE_FILEPATH),
+        ...(requestLocations !== undefined ? { requestLocations } : {}),
+      });
+      expect(decisions).toEqual([rejected]);
+      expect(anomalies).toHaveLength(1);
+      // constant anomaly text (ADR-0013): no path, no ids
+      expect(anomalies[0]).not.toContain(CWD);
+      expect(anomalies[0]).not.toContain(OUTSIDE_FILEPATH);
+    }
+  );
+
+  // (b) same shape, but the filePath is inside the allowlist and equals the
+  // recorded location -> allow_once. VERIFICATION: green before and after
+  // the hardening, not red-first.
+  it.each<[string, string[] | undefined]>([
+    ['absent', undefined],
+    ['empty', []],
+  ])(
+    'allows an allowlisted rawInput filePath with request locations %s (VERIFICATION)',
+    async (_label, requestLocations) => {
+      const { decisions, anomalies } = await decide({
+        recordedRawInput: rawReadInput(`${CWD}/x`),
+        recordedLocation: `${CWD}/x`,
+        requestRawInput: rawReadInput(`${CWD}/x`),
+        ...(requestLocations !== undefined ? { requestLocations } : {}),
+      });
+      expect(decisions).toEqual([allowed]);
+      expect(anomalies).toHaveLength(0);
+    }
+  );
+
+  // (c) no recorded rawInput: the single present carrier (the request)
+  // decides, and its stable filePath outside the allowlist must fail closed
+  // even though the recorded location is allowlisted and the request carries
+  // no locations.
+  it('rejects an outside request filePath when no recorded rawInput exists (Sourcery 5117155379)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(OUTSIDE_FILEPATH),
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0]).not.toContain(CWD);
+    expect(anomalies[0]).not.toContain(OUTSIDE_FILEPATH);
+  });
+
+  // (d) driving test for the relative-filePath rule (controller decision
+  // 2027-01-01 after the STEP 2 conflict report): the request carries no
+  // locations, no recorded rawInput exists, and the relative request
+  // filePath escapes the allowlist via `..` -> reject_once. Red-first:
+  // observed RED against the unfixed implementation (allow_once).
+  it('rejects a relative request filePath that escapes the allowlist when the request carries no locations (Sourcery 5117155379)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput('../outside'),
+    });
+    expect(decisions).toEqual([rejected]);
+    expect(anomalies).toHaveLength(1);
+    // constant anomaly text (ADR-0013): no path, no ids
+    expect(anomalies[0]).not.toContain(CWD);
+  });
+
+  // (e) VERIFICATION: a relative request filePath that resolves INSIDE the
+  // allowlist keeps being allowed (green before and after, not red-first).
+  it('allows a relative request filePath that resolves inside the allowlist (VERIFICATION)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput('./x'),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  // VERIFICATION tests (predictive-checks): ADR-0044 checks every PRESENT
+  // rawInput carrier and fails closed when ANY present carrier lacks a
+  // stable filePath. When exactly one carrier is undefined, the other alone
+  // decides. Predicted: both pass immediately on the current implementation.
+  it('allows when only the request rawInput is present and stable', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: undefined,
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('allows when only the recorded rawInput is present and stable', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: undefined,
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  // paths Python opens exactly as spelled keep being allowed
+  it.each([
+    ['an absolute path', `${CWD}/x`, `${CWD}/x`],
+    ['a plain relative path', 'x', `${CWD}/x`],
+    ['an absolute path with a `~` segment', `${CWD}/~/x`, `${CWD}/~/x`],
+    ['a relative path with `..` before `~`', 'a/../~/x', `${CWD}/~/x`],
+    ['a path with interior spaces', `${CWD}/my notes/x.md`, `${CWD}/my notes/x.md`],
+    ['a path with non-ASCII characters', `${CWD}/über/x.md`, `${CWD}/über/x.md`],
+    // Python str.strip() keeps U+FEFF (JS trim() removes it): Vibe opens the
+    // literal file, so the read stays allowed
+    ['a path starting with U+FEFF', '\uFEFF~/x', `${CWD}/\uFEFF~/x`],
+  ])('still allows %s', async (_label, raw, location) => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(raw),
+      recordedLocation: location,
+    });
+    expect(decisions).toEqual([allowed]);
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('keeps the request-location behaviour for a stable read (82b84c0)', async () => {
+    const { decisions, anomalies } = await decide({
+      recordedRawInput: rawReadInput(`${CWD}/x`),
+      recordedLocation: `${CWD}/x`,
+      requestRawInput: rawReadInput(`${CWD}/x`),
+      requestLocations: [`${CWD}/x`],
+      options: [allowOnceOutside, rejectOnce],
+    });
+    expect(decisions).toEqual([{ outcome: 'selected', optionId: 'allow_once_outside_workspace' }]);
+    expect(anomalies).toHaveLength(0);
+  });
+});
+
+describe('isStableProviderReadPath / isStableProviderReadRawInput (ADR-0044)', () => {
+  // matrix verified against CPython 3.12 pathlib.PurePath.expanduser() and
+  // str.strip(); every row means the same on POSIX and Windows hosts
+  it.each<[string, boolean]>([
+    ['~/x', false],
+    ['./~/x', false],
+    ['.//~/x', false],
+    ['././~/x', false],
+    ['~/../x', false],
+    ['~user/x', false],
+    ['~', false],
+    [' ~/x', false],
+    ['x ', false],
+    ['\u001c~/x', false],
+    ['\u001f~/x', false],
+    ['\u0085~/x', false],
+    ['\u00a0~/x', false],
+    ['\u3000~/x', false],
+    ['/~/x', true],
+    ['//~/x', true],
+    ['a/../~/x', true],
+    ['../~/x', true],
+    ['a/~/x', true],
+    ['x', true],
+    ['a b/x', true],
+    ['\uFEFF~/x', true], // Python str.strip() keeps U+FEFF; JS trim() would not
+    ['', false],
+  ])('isStableProviderReadPath(%j) === %s', (rawPath, expected) => {
+    expect(isStableProviderReadPath(rawPath)).toBe(expected);
+  });
+
+  it('isStableProviderReadRawInput fails closed on every shape without a filePath string', () => {
+    expect(isStableProviderReadRawInput(undefined)).toBe(false);
+    expect(isStableProviderReadRawInput(null)).toBe(false);
+    expect(isStableProviderReadRawInput('~/x')).toBe(false);
+    expect(isStableProviderReadRawInput(42)).toBe(false);
+    expect(isStableProviderReadRawInput({})).toBe(false);
+    expect(isStableProviderReadRawInput({ path: 'x' })).toBe(false);
+    expect(isStableProviderReadRawInput({ filePath: 42 })).toBe(false);
+    expect(isStableProviderReadRawInput({ filePath: '' })).toBe(false);
+    expect(isStableProviderReadRawInput({ filePath: '~/x' })).toBe(false);
+    expect(isStableProviderReadRawInput({ filePath: '/tmp/x', offset: null, limit: 2000 })).toBe(
+      true
+    );
+  });
+
+  // MSYS drive-form rejection (Sourcery 5117155382, Fix A; Proposed ADR-0046):
+  // on win32 Vibe folds /c/tmp/x to C:/tmp/x before opening (vibe/utils/paths.py
+  // _MSYS_DRIVE), so the raw string the bridge checks is not the string Vibe
+  // opens. The platform is injected so POSIX CI can exercise the win32 branch;
+  // on POSIX the same strings are ordinary absolute paths and stay accepted.
+  it.each<[string, boolean]>([
+    ['/c/tmp/x', false],
+    ['/C/tmp/x', false],
+    ['/c', false],
+    ['/c/', false],
+    ['/c\\tmp', false],
+    ['/c/a/b', false],
+    ['/z', false],
+    ['/Z/', false],
+    ['/tmp/x', true],
+    ['/cd', true],
+    ['/foo/c/tmp/x', true],
+    ['/1/tmp/x', true],
+  ])('isStableProviderReadPath(%j, win32) === %s', (rawPath, expected) => {
+    expect(isStableProviderReadPath(rawPath, 'win32')).toBe(expected);
+  });
+
+  it.each<[string, boolean]>([
+    ['/c/tmp/x', true],
+    ['/C/tmp/x', true],
+    ['/c', true],
+    ['/c\\tmp', true],
+  ])('isStableProviderReadPath(%j, linux) === %s (POSIX unchanged)', (rawPath, expected) => {
+    expect(isStableProviderReadPath(rawPath, 'linux')).toBe(expected);
   });
 });
 
