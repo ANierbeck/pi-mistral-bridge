@@ -42,6 +42,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- An otherwise allowed provider-mode permission request whose options omit the
+  wanted exact optionId is still answered `cancelled`, but no longer silently:
+  exactly one sanitised error `permission-anomaly` record with constant text is
+  emitted, and the existing error sink provides the rate-limited UI
+  notification (Proposed ADR-0047; Sourcery PR #152 finding 3). A rejected
+  request keeps its single rejection anomaly and is not logged twice.
 - On win32, a provider-mode read whose raw path uses the MSYS drive form
   (`/c/tmp/x`, `/C/tmp/x`, `/c`) is now rejected (fails closed) instead
   of being checked as one string while Vibe folds it to a native drive path

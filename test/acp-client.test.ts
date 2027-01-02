@@ -1843,12 +1843,99 @@ describe('request_permission exact option ids (ADR-0044)', () => {
       expect(h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome)).toEqual([
         outcome,
       ]);
-      // a rejected call leaves the anomaly record, an allowed one none
+      // a rejected call leaves the rejection anomaly; an allowed call whose
+      // wanted exact option is missing leaves the new cancelled anomaly
+      // (ADR-0047); a selected allowed call leaves none
       const rejected = 'optionId' in outcome && outcome.optionId === PERMISSION_OPTION_REJECT_ONCE;
-      expect(h.anomalies).toHaveLength(rejected ? 1 : 0);
+      const missingOption = !('optionId' in outcome);
+      expect(h.anomalies).toHaveLength(rejected || missingOption ? 1 : 0);
     } finally {
       await h.pool.dispose();
     }
+  });
+
+  // ADR-0047 (Proposed 2027-01-02): an otherwise allowed request whose
+  // options omit the wanted exact optionId keeps the `cancelled` outcome but
+  // is no longer silent - exactly one sanitised error permission-anomaly is
+  // emitted (Sourcery PR #152 finding 3). A rejected request keeps its single
+  // rejection anomaly and is never logged twice.
+  describe('missing exact option anomaly', () => {
+    const MISSING_OPTION_MESSAGE =
+      'cancelled session/request_permission because the wanted exact optionId was not offered — ADR-0047 anomaly';
+
+    const runRequest = async (
+      call: { toolName: string; kind: acp.ToolKind; path?: string | undefined; rawInput?: unknown },
+      options: acp.PermissionOption[]
+    ) => {
+      const h = makePool({
+        promptScript: async (params, _agent, fake) => {
+          await requestPermission(
+            fake,
+            params.sessionId,
+            'effect-missing-option',
+            {
+              title: 'tool',
+              kind: call.kind,
+              ...(call.path !== undefined ? { locations: [{ path: call.path }] } : {}),
+              ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}),
+              meta: { [TOOL_CALL_META_TOOL_NAME]: call.toolName },
+            },
+            options
+          );
+          return { stopReason: 'end_turn' };
+        },
+        providerReadAllowlist: READ_ALLOWLIST,
+      });
+      try {
+        const proc = await h.pool.get('devstral-small');
+        const session = await proc.newSession({ cwd: CWD, mcpServer: MCP_SERVER });
+        await collect(session.prompt('go'));
+        return {
+          decisions: h.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome),
+          anomalies: h.anomalies,
+          anomalyEvents: h.anomalyEvents,
+        };
+      } finally {
+        await h.pool.dispose();
+      }
+    };
+
+    it('emits exactly one error anomaly when an allowed bridge tool is offered no allow_once', async () => {
+      const { decisions, anomalies, anomalyEvents } = await runRequest(bridgeTool, outsidePair);
+      expect(decisions).toEqual([cancelled]);
+      expect(anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
+        ['error', 'permission-anomaly'],
+      ]);
+      expect(anomalies).toEqual([MISSING_OPTION_MESSAGE]);
+      // constant text (ADR-0013): no request ids, tool names, option ids or paths
+      expect(anomalies[0]).not.toMatch(/effect-missing-option|pi__|allow_once|skill\.md/);
+    });
+
+    it('emits exactly one error anomaly when an allowlisted read is offered no exact allow option', async () => {
+      const { decisions, anomalies, anomalyEvents } = await runRequest(
+        readOf(`${READ_ROOT}/allowed/skill.md`),
+        kindOnlyPair
+      );
+      expect(decisions).toEqual([cancelled]);
+      expect(anomalyEvents.map((e) => [e.severity, e.category])).toEqual([
+        ['error', 'permission-anomaly'],
+      ]);
+      expect(anomalies).toEqual([MISSING_OPTION_MESSAGE]);
+    });
+
+    it('keeps exactly one rejection anomaly when a rejected request is offered no reject_once (VERIFICATION)', async () => {
+      const { decisions, anomalies } = await runRequest(builtinTool, [allowOnce]);
+      expect(decisions).toEqual([cancelled]);
+      expect(anomalies).toEqual([
+        'rejected session/request_permission for a non-Pi tool call — ADR-0006 anomaly',
+      ]);
+    });
+
+    it('selects a normally offered exact option with no anomaly (VERIFICATION)', async () => {
+      const { decisions, anomalies } = await runRequest(bridgeTool, [allowOnce, rejectOnce]);
+      expect(decisions).toEqual([selected(PERMISSION_OPTION_ALLOW_ONCE)]);
+      expect(anomalies).toHaveLength(0);
+    });
   });
 });
 
