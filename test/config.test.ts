@@ -460,6 +460,35 @@ describe('provider read allowlist (ADR-0014)', () => {
     );
   });
 
+  it('denies the directory of every casing of an inherited VIBE_HOME (fail closed, ADR-0015)', () => {
+    // sanitizeInheritedEnv passes any casing on to the child, so each is denied.
+    const denied = providerDeniedReadPaths('/srv/fixture-home', {
+      VIBE_HOME: '/opt/vibe-upper',
+      vibe_home: '/opt/vibe-lower',
+      Vibe_Home: '~/vibe-mixed',
+    });
+    expect(denied).toEqual([
+      ...providerDeniedReadPaths('/srv/fixture-home', {}),
+      '/opt/vibe-upper',
+      '/opt/vibe-lower',
+      join('/srv/fixture-home', 'vibe-mixed'),
+    ]);
+    expect(denied).toContain(join('/srv/fixture-home', '.vibe'));
+  });
+
+  it('lists a path named by several casings of VIBE_HOME only once (ADR-0015)', () => {
+    const denied = providerDeniedReadPaths('/srv/fixture-home', {
+      VIBE_HOME: '/opt/vibe',
+      vibe_home: '/opt/vibe',
+      Vibe_Home: '/opt/vibe-other',
+    });
+    expect(denied).toEqual([
+      ...providerDeniedReadPaths('/srv/fixture-home', {}),
+      '/opt/vibe',
+      '/opt/vibe-other',
+    ]);
+  });
+
   it('adds nothing for a missing, empty or relative VIBE_HOME (ADR-0015)', () => {
     const baseline = providerDeniedReadPaths('/srv/fixture-home', {});
     expect(providerDeniedReadPaths('/srv/fixture-home', { VIBE_HOME: '' })).toEqual(baseline);

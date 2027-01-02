@@ -699,7 +699,7 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
       expect(ui.selectCalls[0].options).toEqual([
         'Allow once',
         'Allow always (this Pi session)',
-        'Allow always (this Pi session)',
+        'Allow always (this Pi session) (2)',
         'Reject once',
       ]);
       expect(ui.selectCalls[0].title).toContain('write_file');
@@ -856,6 +856,189 @@ describe('ask_vibe permission bridge (ADR-0004: UI select, headless reject, auto
   });
 });
 
+// ADR-0044: automatic AskVibe answers match exact optionIds, never the kind.
+describe('ask_vibe automatic permission answers use exact option ids (ADR-0044)', () => {
+  // vibe-acp 3.2.10 offers this pair for a path outside the workspace
+  const allowOnceOutside: acp.PermissionOption = {
+    optionId: 'allow_once_outside_workspace',
+    name: 'Allow once (outside the workspace)',
+    kind: 'allow_once',
+  };
+  const allowOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_ALLOW_ONCE,
+    name: 'Allow once',
+    kind: 'allow_once',
+  };
+  const allowAlways: acp.PermissionOption = {
+    optionId: 'allow_always',
+    name: 'Allow always',
+    kind: 'allow_always',
+  };
+  const rejectOnce: acp.PermissionOption = {
+    optionId: PERMISSION_OPTION_REJECT_ONCE,
+    name: 'Deny',
+    kind: 'reject_once',
+  };
+  const autoApproveConfig: BridgeConfig = {
+    ...CONFIG,
+    askVibe: { enabled: true, defaultMode: 'ask', autoApprove: true },
+  };
+
+  /** Each prompt sends one request for the same tool with the next option list. */
+  const requestsScript = (...optionLists: acp.PermissionOption[][]): PromptScript => {
+    let prompt = 0;
+    return async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-exact',
+        title: 'read_file',
+        status: 'pending',
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'read_file' },
+      });
+      await requestPermissionWith(fake, params.sessionId, 'tc-exact', optionLists[prompt++]!);
+      return { stopReason: 'end_turn' };
+    };
+  };
+
+  const outcomes = (h: Harness) =>
+    h.fake.agents[0].permissionRequests.map((r) => (r.response as any)?.outcome);
+
+  it('headless autoApprove never selects the outside-workspace grant: reject_once', async () => {
+    const h = makeHarness(
+      { promptScript: requestsScript([allowOnceOutside, rejectOnce]) },
+      autoApproveConfig
+    );
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless autoApprove with neither allow_once nor reject_once offered: cancelled', async () => {
+    const h = makeHarness({ promptScript: requestsScript([allowOnceOutside]) }, autoApproveConfig);
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless autoApprove selects the exact allow_once even when the outside grant comes first', async () => {
+    const h = makeHarness(
+      { promptScript: requestsScript([allowOnceOutside, allowOnce, rejectOnce]) },
+      autoApproveConfig
+    );
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('headless rejection never selects a same-kind reject option: cancelled', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript([
+        { optionId: 'custom-reject', name: 'Deny', kind: 'reject_once' },
+      ]),
+    });
+    try {
+      await execAsk(h, { question: 'q' }, { ctx: makeCtx({ hasUI: false }).ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    ['the outside-workspace option', 0, 'allow_once_outside_workspace'],
+    ['Deny', 1, PERMISSION_OPTION_REJECT_ONCE],
+  ])(
+    'a session grant does not cover an outside-only request: the dialog is shown and picking %s is answered',
+    async (_label, pickedIndex, optionId) => {
+      const h = makeHarness({
+        promptScript: requestsScript(
+          [allowOnce, allowAlways, rejectOnce],
+          [allowOnceOutside, rejectOnce]
+        ),
+      });
+      try {
+        let dialog = 0;
+        // first dialog: 'Allow always' (grants the tool); second: the case under test
+        const ui = makeCtx({
+          hasUI: true,
+          pick: (options) => options[dialog++ === 0 ? 1 : pickedIndex],
+        });
+        await execAsk(h, { question: 'grant' }, { ctx: ui.ctx });
+        await execAsk(h, { question: 'outside' }, { ctx: ui.ctx });
+        expect(outcomes(h)).toEqual([
+          { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+          { outcome: 'selected', optionId },
+        ]);
+        expect(ui.selectCalls).toHaveLength(2);
+        expect(ui.selectCalls[1].options).toEqual([allowOnceOutside.name, rejectOnce.name]);
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('a session grant still answers a request that offers allow_once without a dialog', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript(
+        [allowOnce, allowAlways, rejectOnce],
+        [allowOnceOutside, allowOnce, rejectOnce]
+      ),
+    });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[1] });
+      await execAsk(h, { question: 'grant' }, { ctx: ui.ctx });
+      await execAsk(h, { question: 'granted' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+        { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      ]);
+      expect(ui.selectCalls).toHaveLength(1);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('a persisting pick is never downgraded to the outside-workspace grant: cancelled', async () => {
+    const h = makeHarness({
+      promptScript: requestsScript([allowAlways, allowOnceOutside, rejectOnce]),
+    });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([{ outcome: 'cancelled' }]);
+      expect(h.anomalies.some((m) => m.includes('no allow_once'))).toBe(true);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('an explicit UI pick of the outside-workspace option is answered unchanged', async () => {
+    const h = makeHarness({ promptScript: requestsScript([allowOnceOutside, rejectOnce]) });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (options) => options[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(outcomes(h)).toEqual([
+        { outcome: 'selected', optionId: 'allow_once_outside_workspace' },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});
+
 // ------------------------------------------------- T6 slice 2b: edge branches
 
 /** Sends a session/request_permission with custom options (pickOption kind-fallback etc.). */
@@ -941,7 +1124,7 @@ describe('ask_vibe edge branches', () => {
     }
   });
 
-  it('pickOption falls back to the option KIND when the optionId is absent (answers the kind-matched option)', async () => {
+  it('an explicit UI pick of a custom optionId is answered as picked (ADR-0044)', async () => {
     const script: PromptScript = async (params, agent, fake) => {
       await sendUpdate(agent, params.sessionId, {
         sessionUpdate: 'tool_call',
@@ -949,7 +1132,7 @@ describe('ask_vibe edge branches', () => {
         title: 'kind-tool',
         status: 'pending',
       });
-      // optionIds deliberately NOT allow_once/reject_once — only kinds match
+      // optionIds deliberately NOT allow_once/reject_once
       await requestPermissionWith(fake, params.sessionId, 't1', [
         { optionId: 'custom-allow', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'custom-reject', name: 'Reject once', kind: 'reject_once' },
@@ -1132,6 +1315,607 @@ describe('ask_vibe edge branches', () => {
       expect(result.details.filesTouched).toEqual([]);
       expect(result.content[0].text).not.toContain('Files touched');
       expect(result.content[0].text).toBe('done');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});
+
+describe('ask_vibe rawInput wire keys (Vibe sends effect inputs by alias: filePath primary, file_path fallback)', () => {
+  it('collects a read path sent with the camelCase wire key filePath into filesTouched and the answer', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/wire-read.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'read it' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/wire-read.ts']);
+      expect(result.content[0].text).toContain('/tmp/wire-read.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('shows the read path in the permission dialog preview when rawInput uses the wire key filePath', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-wire',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: '/tmp/wire-secret.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-wire');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/wire-secret.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('prefers the wire key filePath over file_path when both are present', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/primary.ts', file_path: '/tmp/legacy.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/primary.ts']);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('shows only one preview line when both filePath and file_path are present, labelled filePath', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-both',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: '/tmp/primary.ts', file_path: '/tmp/legacy.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-both');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/primary.ts');
+      expect(ui.selectCalls[0].title).not.toContain('file_path:');
+      expect(ui.selectCalls[0].title).not.toContain('/tmp/legacy.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('VERIFICATION: deduplicates the same path sent once as filePath and once as file_path in filesTouched', async () => {
+    // Prediction: this should pass immediately — collectFilePath already dedup
+    // via files.includes(filePath). This is a verification test, not red-first.
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { filePath: '/tmp/same-path.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't2',
+        title: 'read_file',
+        status: 'in_progress',
+        rawInput: { file_path: '/tmp/same-path.ts' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/same-path.ts']);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('keeps the file_path fallback and ignores tool calls with neither key', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't1',
+        title: 'write_file',
+        status: 'in_progress',
+        rawInput: { file_path: '/tmp/legacy-fallback.ts', content: '...' },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.write' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't2',
+        title: 'bash',
+        status: 'in_progress',
+        rawInput: { command: 'ls' }, // neither filePath nor file_path
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 't3',
+        title: 'read',
+        status: 'in_progress',
+        rawInput: { path: '/tmp/preview-only.ts' }, // 'path' is preview-only, never collected
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.filesTouched).toEqual(['/tmp/legacy-fallback.ts']);
+      expect(result.content[0].text).toContain('/tmp/legacy-fallback.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+});
+
+// ------------------------------------------- Sourcery review follow-ups (PR #153)
+// Findings 5118952843 (control characters in displayed paths) and 5118952846
+// (permission preview without cached tool-call info), plus the
+// decision-invariance guard for the display sanitiser.
+
+describe('ask_vibe review follow-ups: display sanitisation + preview fallback (Sourcery 5118952843/5118952846)', () => {
+  // A requested path with an embedded newline, tab, carriage return, terminal
+  // escape, DEL, a C1 control and U+2028 — the shape of Sourcery 5118952843.
+  const maliciousPath = '/tmp/report.ts\nFAKE\tallow\rall\u001b[0m\u007f\u0085\u2028';
+  const escapedPath = '/tmp/report.ts\\nFAKE\\tallow\\rall\\u001b[0m\\u007f\\u0085\\u2028';
+
+  /** True when `s` contains a raw C0/C1 control character, DEL, U+2028 or U+2029. */
+  const hasControlChars = (s: string): boolean =>
+    Array.from(s).some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+    });
+
+  it('Sourcery 5118952843: a path with newline + terminal-control characters never reaches the permission preview or files-touched output unescaped', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-evil',
+        title: 'read_file',
+        status: 'pending',
+        rawInput: { filePath: maliciousPath },
+        _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-evil');
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      const result = await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(1);
+      const title = ui.selectCalls[0].title;
+      // the raw path (real newline, tab, ESC, DEL, C1, U+2028) must not appear verbatim
+      expect(title).not.toContain(maliciousPath);
+      // the escaped form is displayed instead
+      expect(title).toContain('filePath: ' + escapedPath);
+      // no raw C0/C1/DEL/U+2028/U+2029 outside the preview's own separator newlines
+      expect(hasControlChars(title.split('\n').join(''))).toBe(false);
+      // no raw newline from the path: only the one preview separator remains
+      expect(title.split('\n')).toHaveLength(2);
+      // files-touched output in the answer text
+      const text = result.content[0].text;
+      expect(text).toContain('Files touched by Vibe:');
+      expect(text).not.toContain(maliciousPath);
+      expect(text).toContain('- ' + escapedPath);
+      const filesSection = text.slice(text.indexOf('Files touched by Vibe:'));
+      expect(hasControlChars(filesSection.split('\n').join(''))).toBe(false);
+      expect(filesSection.split('\n')).toHaveLength(2);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('Sourcery 5118952846: a permission request without a preceding tool_call update shows the path from params.toolCall.rawInput', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      // NO tool_call update for these ids: the bridge has no cached info.
+      await requestPermission(fake, params.sessionId, 'tc-nocache', {
+        title: 'read_file',
+        rawInput: { filePath: '/tmp/no-cache.ts' },
+      });
+      await requestPermission(fake, params.sessionId, 'tc-nocache-legacy', {
+        title: 'read_file',
+        rawInput: { file_path: '/tmp/no-cache-legacy.ts' },
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true, pick: (o) => o[0] });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls).toHaveLength(2);
+      // filePath first, file_path fallback — the wire-key order of extractFilePath
+      expect(ui.selectCalls[0].title).toContain('filePath: /tmp/no-cache.ts');
+      expect(ui.selectCalls[1].title).toContain('file_path: /tmp/no-cache-legacy.ts');
+      // the decision still works without cached info
+      for (const r of h.fake.agents[0].permissionRequests) {
+        expect(r.response).toEqual({
+          outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+        });
+      }
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('decision invariance: the sanitised display keeps the raw path for logic and changes no allow/deny decision', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      for (const toolCallId of ['tc-evil-allow', 'tc-evil-reject']) {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId,
+          title: 'read_file',
+          status: 'pending',
+          rawInput: { filePath: maliciousPath },
+          _meta: { [TOOL_CALL_META_TOOL_NAME]: 'file_system.read_file' },
+        });
+        await requestPermission(fake, params.sessionId, toolCallId);
+      }
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'done' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      // first dialog: Allow once; second dialog: Reject once
+      let dialog = 0;
+      const ui = makeCtx({
+        hasUI: true,
+        pick: (o) => {
+          dialog += 1;
+          return dialog === 1 ? o[0] : o[o.length - 1];
+        },
+      });
+      const result = await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      const requests = h.fake.agents[0].permissionRequests;
+      expect(requests).toHaveLength(2);
+      // the allow/deny decisions are exactly the user's picks — the display
+      // sanitisation changed nothing
+      expect(requests[0].response).toEqual({
+        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_ALLOW_ONCE },
+      });
+      expect(requests[1].response).toEqual({
+        outcome: { outcome: 'selected', optionId: PERMISSION_OPTION_REJECT_ONCE },
+      });
+      // the raw path is still what the logic sees: filesTouched keeps the RAW
+      // value (collection and dedup decide on raw strings, never display text)
+      expect(result.details.filesTouched).toEqual([maliciousPath]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  // Newline, terminal escape and U+2028 in the other Vibe-controlled strings.
+  const evil = 'x\nFAKE\u001b[2J\u2028y';
+  const escaped = 'x\\nFAKE\\u001b[2J\\u2028y';
+
+  it('escapes control characters in the permission dialog title, from the request and from the cached tool_call', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-request-title', {
+        title: `request ${evil}`,
+      });
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-cached-title',
+        title: `cached ${evil}`,
+        status: 'pending',
+      });
+      await requestPermission(fake, params.sessionId, 'tc-cached-title');
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls.map((c) => c.title)).toEqual([
+        `request ${escaped}`,
+        `cached ${escaped}`,
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  const evilOptions: acp.PermissionOption[] = [
+    { optionId: PERMISSION_OPTION_ALLOW_ONCE, name: `allow ${evil}`, kind: 'allow_once' },
+    { optionId: 'allow_always', name: `always ${evil}`, kind: 'allow_always' },
+    { optionId: PERMISSION_OPTION_REJECT_ONCE, name: `reject ${evil}`, kind: 'reject_once' },
+  ];
+
+  it('escapes control characters in the permission option labels', async () => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-labels', {}, evilOptions);
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].options).toEqual([
+        `allow ${escaped}`,
+        `always ${escaped} (this Pi session)`,
+        `reject ${escaped}`,
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { index: 0, optionId: PERMISSION_OPTION_ALLOW_ONCE },
+    { index: 1, optionId: PERMISSION_OPTION_ALLOW_ONCE }, // persisting → allow_once (ADR-0028)
+    { index: 2, optionId: PERMISSION_OPTION_REJECT_ONCE },
+  ])(
+    'picking shown label $index of options with control characters answers $optionId',
+    async ({ index, optionId }) => {
+      const script: PromptScript = async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'tc-pick', {}, evilOptions);
+        return { stopReason: 'end_turn' };
+      };
+      const h = makeHarness({ promptScript: script });
+      try {
+        const ui = makeCtx({ hasUI: true, pick: (o) => o[index] });
+        await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+        expect(h.fake.agents[0].permissionRequests[0].response).toEqual({
+          outcome: { outcome: 'selected', optionId },
+        });
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('escapes control characters in details.lastTool of progress updates and the result', async () => {
+    const script: PromptScript = async (params, agent) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-last',
+        title: evil,
+        status: 'pending',
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const updates: Array<string | undefined> = [];
+      const result = await execAsk(
+        h,
+        { question: 'q' },
+        { onUpdate: (partial) => updates.push(partial.details.lastTool) }
+      );
+      expect(updates).toEqual([escaped]);
+      expect(result.details.lastTool).toBe(escaped);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error text of a failed prompt', async () => {
+    const h = makeHarness({
+      promptScript: async () => {
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: escaped }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error notice of an aborted call, but not in the partial answer', async () => {
+    const controller = new AbortController();
+    const h = makeHarness({
+      promptScript: async (params, agent) => {
+        await sendUpdate(agent, params.sessionId, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'line 1\nline 2' },
+        });
+        controller.abort();
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' }, { signal: controller.signal });
+      expect(result.content).toEqual([
+        { type: 'text', text: `${escaped}\n\nPartial answer:\n\nline 1\nline 2` },
+      ]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in the error text of a failed session setup', async () => {
+    const h = makeHarness({
+      onSessionNew: async () => {
+        throw new acp.RequestError(-32603, evil);
+      },
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: escaped }]);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes control characters in details.vibeModeId and details.modeNote', async () => {
+    const h = makeHarness({
+      promptScript: answerScript('ok'),
+      availableModes: [],
+      currentModeId: evil,
+    });
+    try {
+      const result = await execAsk(h, { question: 'q' });
+      expect(result.details.vibeModeId).toBe(escaped);
+      expect(result.details.modeNote).toContain(`"${escaped}"`);
+      expect(hasControlChars(result.details.modeNote)).toBe(false);
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it('escapes Unicode format characters (bidi, zero width, tag characters) in the preview', async () => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-format', {
+        title: 'run',
+        rawInput: {
+          command: 'ls \u202egnp.exe\u2066\u200b\u061c\u2060\ufeff\u{E0041}',
+        },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe(
+        'run\ncommand: ls \\u202egnp.exe\\u2066\\u200b\\u061c\\u2060\\ufeff\\u{e0041}'
+      );
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { index: 0, shown: 'Run\\n', optionId: 'run-literal' },
+    { index: 1, shown: 'Run\\n (2)', optionId: 'run-newline' },
+    { index: 2, shown: 'Run\\n (2) (2)', optionId: 'run-suffixed' },
+  ])(
+    'labels that sanitise to the same text stay distinct: picking label $index answers $optionId',
+    async ({ index, shown, optionId }) => {
+      const options: acp.PermissionOption[] = [
+        { optionId: 'run-literal', name: 'Run\\n', kind: 'allow_once' },
+        { optionId: 'run-newline', name: 'Run\n', kind: 'reject_once' },
+        // collides with the numbered label of the option before it
+        { optionId: 'run-suffixed', name: 'Run\\n (2)', kind: 'reject_once' },
+      ];
+      const script: PromptScript = async (params, _agent, fake) => {
+        await requestPermission(fake, params.sessionId, 'tc-same', {}, options);
+        return { stopReason: 'end_turn' };
+      };
+      const h = makeHarness({ promptScript: script });
+      try {
+        const ui = makeCtx({ hasUI: true, pick: (o) => o[index] });
+        await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+        expect(ui.selectCalls[0].options[index]).toBe(shown);
+        expect(h.fake.agents[0].permissionRequests[0].response).toEqual({
+          outcome: { outcome: 'selected', optionId },
+        });
+      } finally {
+        await h.manager.dispose();
+      }
+    }
+  );
+
+  it('previews the request rawInput when the cached tool call has none', async () => {
+    const script: PromptScript = async (params, agent, fake) => {
+      await sendUpdate(agent, params.sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-no-input',
+        title: 'read_file',
+        status: 'pending',
+      });
+      await requestPermission(fake, params.sessionId, 'tc-no-input', {
+        title: 'read_file',
+        rawInput: { filePath: '/tmp/request-only.ts' },
+      });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe('read_file\nfilePath: /tmp/request-only.ts');
+    } finally {
+      await h.manager.dispose();
+    }
+  });
+
+  it.each([
+    { field: 'command', rawInput: { command: 'a\u001bb' }, line: 'command: a\\u001bb' },
+    { field: 'path', rawInput: { path: 'a\u001bb' }, line: 'path: a\\u001bb' },
+    { field: 'pattern', rawInput: { pattern: 'a\u001bb' }, line: 'pattern: a\\u001bb' },
+    { field: 'file_path', rawInput: { file_path: 'a\u001bb' }, line: 'file_path: a\\u001bb' },
+    {
+      field: 'JSON fallback',
+      rawInput: { other: '\u007f\u0085\u2028' },
+      line: '{"other":"\\u007f\\u0085\\u2028"}',
+    },
+  ])('escapes control characters in the $field preview', async ({ rawInput, line }) => {
+    const script: PromptScript = async (params, _agent, fake) => {
+      await requestPermission(fake, params.sessionId, 'tc-field', { title: 'run', rawInput });
+      return { stopReason: 'end_turn' };
+    };
+    const h = makeHarness({ promptScript: script });
+    try {
+      const ui = makeCtx({ hasUI: true });
+      await execAsk(h, { question: 'q' }, { ctx: ui.ctx });
+      expect(ui.selectCalls[0].title).toBe(`run\n${line}`);
     } finally {
       await h.manager.dispose();
     }
