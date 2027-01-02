@@ -302,7 +302,7 @@ keep the fail-closed `cancelled` outcome, but emit exactly one sanitised error
 `permission-anomaly` with constant text when the request was allowed and no
 exact selectable option exists; a rejected request keeps its single rejection
 anomaly and is not logged twice. Implemented in `src/acp-client.ts`
-`providerPermissionRequest` and recorded in Proposed ADR-0047 (ADR-0044 is
+`providerPermissionRequest` and recorded in ADR-0047 (Accepted 2027-01-02; ADR-0044 is
 Accepted and immutable, so the behaviour change gets its own ADR instead of an
 amendment). Red-first evidence: the new driving tests in
 `test/acp-client.test.ts` (describe `missing exact option anomaly`) and the
