@@ -62,7 +62,7 @@ session, no prompts and no Mistral allowance consumed.
 ## Consequences for the bridge
 
 - Automatic allow/reject selection must use exact optionIds and fail closed
-  with `cancelled` when the exact option is absent (Proposed ADR-0044). The one
+  with `cancelled` when the exact option is absent (ADR-0044, Accepted 2027-01-01). The one
   exception is an ADR-0014 allowlisted read, which may take
   `allow_once_outside_workspace` (finding 5, controller decision 2027-01-01).
   In AskVibe mode a session grant without `allow_once` on offer shows the

@@ -8,7 +8,7 @@
 
 **Open decisions:** None for behaviour. Merge order: follow-up PR into `feat/vibe-3-2-10-alignment`, then PR #152 into `main`; the AskVibe PR remains after PR #152.
 
-**Verified against:** `ed8461a61f91c7a52805cde7d1be74b39c896a16` (baseline gates green: typecheck, lint, format:check, 1870 tests, coverage floors unchanged, build), plan cherry-picked as `b6bcbcd`, vibe-acp 3.2.3 and 3.2.10 source evidence already recorded in the research note. No live vibe-acp integration run is claimed.
+**Verified against:** `ed8461a61f91c7a52805cde7d1be74b39c896a16` (baseline gates green: typecheck, lint, format:check, 1870 tests, coverage floors unchanged, build), plan committed as `c2a09fe`, vibe-acp 3.2.3 and 3.2.10 source evidence already recorded in the research note. No live vibe-acp integration run is claimed.
 
 ---
 
