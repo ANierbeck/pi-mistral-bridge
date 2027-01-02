@@ -61,6 +61,7 @@ ADRs record architecture decisions as they were made. Rules (AGENTS.md §12):
 | [0045](0045-unicode-folded-deny-matching.md) | Unicode-folded deny matching for the provider read allowlist (amends ADR-0017) | Accepted (2027-01-01) | — |
 | [0046](0046-msys-drive-paths-rejected-on-win32.md) | MSYS drive-form read paths are rejected on win32 (cites ADR-0044) | Proposed (2027-01-02) | — |
 | [0047](0047-missing-exact-option-anomaly-is-operator-visible.md) | Missing exact permission option leaves an operator-visible anomaly (cites ADR-0044) | Accepted (2027-01-02) | — |
+| [0048](0048-inherited-vibe-env-case-sanitizing.md) | Inherited `VIBE_*` env keys are sanitized case-insensitively; `VIBE_HOME` passes through in every casing, is never set by the bridge, and is denied in every casing for provider reads | Proposed (2027-01-02) | — |
 
 ## Template
 

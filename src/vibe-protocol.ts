@@ -98,7 +98,10 @@ export const VIBE_ENV_PREFIX = 'VIBE_';
  * lives. The bridge must NEVER set it (relocating it would hide Vibe's auth
  * from the child; AGENTS.md §14, research §d) — but it must not hide an
  * inherited one either: `VIBE_HOME` is the user's own setting, so
- * {@link sanitizeInheritedEnv} passes it through unchanged.
+ * {@link sanitizeInheritedEnv} passes it through unchanged, in any casing.
+ * Vibe itself reads it with `os.getenv` (vibe-acp 3.2.10,
+ * `vibe/utils/vibe_home.py`), so only the exact uppercase key counts on POSIX;
+ * Windows environment names ignore case.
  */
 export const VIBE_HOME_ENV_KEY = 'VIBE_HOME';
 
@@ -112,15 +115,22 @@ export const NEVER_SET_ENV_KEYS = Object.freeze([VIBE_HOME_ENV_KEY]);
 
 /**
  * Sanitizes an inherited environment for the `vibe-acp` child: drops every
- * `VIBE_*` key except {@link VIBE_HOME_ENV_KEY}. The child must not inherit
- * arbitrary `VIBE_*` config from the Pi process — e.g. an inherited
- * `VIBE_TOOLS={"x_pi__y":{"permission":"always"}}`,
+ * `VIBE_*` key — in ANY casing — except {@link VIBE_HOME_ENV_KEY}. The child
+ * must not inherit arbitrary `VIBE_*` config from the Pi process — e.g. an
+ * inherited `VIBE_TOOLS={"x_pi__y":{"permission":"always"}}`,
  * `VIBE_DEFAULT_APPROVAL_POLICY=auto` or `VIBE_ENABLE_AUTO_APPROVE=true`
- * would auto-approve tools in provider mode (AGENTS.md §15). `VIBE_HOME` is
- * the exception: it is the user's own Vibe installation location (their auth
- * lives there), the bridge never sets it itself (§14) but must not hide it.
- * Non-`VIBE_*` vars (PATH, HOME, …) pass through untouched; `undefined`
- * values are dropped.
+ * would auto-approve tools in provider mode (AGENTS.md §15). The prefix match
+ * is case-insensitive because Vibe parses its environment case-insensitively
+ * (vibe-acp 3.2.10, `vibe/core/config/layers/environment.py`:
+ * `case_sensitive=False`, filter on `name.upper().startswith("VIBE_")`,
+ * result keyed by `name.lower()` with later name-sorted entries winning) —
+ * an inherited lowercase `vibe_enable_auto_approve=true` would otherwise
+ * sort after and override the bridge-set `VIBE_ENABLE_AUTO_APPROVE=false`
+ * in the child. `VIBE_HOME` is the exception in any casing, passed through
+ * unchanged: it is the user's own Vibe installation location (their auth
+ * lives there), and the bridge never sets it itself (§14) but must not hide
+ * it (see {@link VIBE_HOME_ENV_KEY} for which casing Vibe reads). Non-`VIBE_*`
+ * vars (PATH, HOME, …) pass through untouched; `undefined` values are dropped.
  */
 export function sanitizeInheritedEnv(
   env: Record<string, string | undefined>
@@ -128,7 +138,8 @@ export function sanitizeInheritedEnv(
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue;
-    if (key.startsWith(VIBE_ENV_PREFIX) && key !== VIBE_HOME_ENV_KEY) continue;
+    const upper = key.toUpperCase();
+    if (upper.startsWith(VIBE_ENV_PREFIX) && upper !== VIBE_HOME_ENV_KEY) continue;
     clean[key] = value;
   }
   return clean;

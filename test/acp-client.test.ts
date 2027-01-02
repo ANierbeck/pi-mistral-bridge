@@ -53,6 +53,7 @@ import {
   VIBE_ENV,
   VIBE_RATE_LIMIT_ERROR_CODE,
   buildAcpMcpServerEntry,
+  buildProviderProcessEnv,
 } from '../src/vibe-protocol.ts';
 import { errorLogFileName, type ErrorEvent } from '../src/error-log.ts';
 import {
@@ -64,6 +65,9 @@ import {
   type FakeBehavior,
   type PromptScript,
 } from './helpers/fake-acp-agent.ts';
+
+// Pass-through spy: one test makes the env overlay set a key it must never set.
+vi.mock('../src/vibe-protocol.ts', { spy: true });
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -255,6 +259,8 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
     vi.stubEnv('VIBE_TOOLS', '{"x_pi__y":{"permission":"always"}}');
     vi.stubEnv('VIBE_DEFAULT_APPROVAL_POLICY', 'auto');
     vi.stubEnv('VIBE_ENABLE_AUTO_APPROVE', 'true');
+    // Vibe's env config layer ignores case, so a lowercase key would override
+    vi.stubEnv('vibe_enable_auto_approve', 'true');
     vi.stubEnv('VIBE_HOME', '/custom/vibe-home');
     try {
       const h = makePool();
@@ -267,6 +273,13 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
         // the bridge's own overlay wins over any inherited value
         expect(env[VIBE_ENV.DEFAULT_APPROVAL_POLICY]).toBe('ask');
         expect(env[VIBE_ENV.ENABLE_AUTO_APPROVE]).toBe('false');
+        // no case variant of a bridge-set key reaches the child
+        const bridgeKeys: string[] = Object.values(VIBE_ENV);
+        expect(
+          Object.keys(env).filter(
+            (key) => bridgeKeys.includes(key.toUpperCase()) && !bridgeKeys.includes(key)
+          )
+        ).toEqual([]);
         // VIBE_HOME is the user's own Vibe installation (auth lives there): the
         // bridge never SETS it (§14) but must not hide it either (§15)
         expect(env.VIBE_HOME).toBe('/custom/vibe-home');
@@ -280,6 +293,31 @@ describe('VibeProcessPool: spawn, env, handshake, dispose', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it.each([
+    { setKey: 'VIBE_HOME', inherited: undefined },
+    { setKey: 'vibe_home', inherited: undefined },
+    { setKey: 'Vibe_Home', inherited: undefined },
+    // overwriting the user's inherited value is setting it too
+    { setKey: 'VIBE_HOME', inherited: '/custom/vibe-home' },
+  ])(
+    'refuses to spawn when the bridge env sets $setKey (inherited: $inherited, AGENTS.md §14)',
+    async ({ setKey, inherited }) => {
+      vi.stubEnv('VIBE_HOME', inherited);
+      vi.mocked(buildProviderProcessEnv).mockReturnValueOnce({ [setKey]: '/bridge/vibe-home' });
+      const h = makePool();
+      try {
+        await expect(h.pool.get('devstral-small')).rejects.toThrow(
+          'the bridge must never set VIBE_HOME'
+        );
+        expect(h.spawns).toHaveLength(0);
+      } finally {
+        vi.mocked(buildProviderProcessEnv).mockReset();
+        vi.unstubAllEnvs();
+        await h.pool.dispose();
+      }
+    }
+  );
 
   it('reuses the pooled process for the same alias and pools per alias', async () => {
     const h = makePool();
