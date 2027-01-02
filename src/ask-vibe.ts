@@ -58,11 +58,12 @@
  *
  * Permissions (ADR-0004): with a UI, `session/request_permission` is shown
  * via `ctx.ui.select` with Vibe's option labels (persisting options get the
- * suffix ` (this Pi session)`, ADR-0028) plus title and a command/diff
- * preview; without a UI (print mode, subagents) it is rejected,
- * unless the explicit opt-in `askVibe.autoApprove: true` (never the default)
- * answers `allow_once`; a request that offers no `allow_once` is rejected too.
- * Dismissing the dialog answers `cancelled`; a dialog
+ * suffix ` (this Pi session)`, ADR-0028; labels that would read the same are
+ * numbered ` (2)`, ` (3)`, …) plus title and a command/diff preview; without
+ * a UI (print mode, subagents) it is rejected, unless the explicit opt-in
+ * `askVibe.autoApprove: true` (never the default) answers `allow_once`; a
+ * request that offers no `allow_once` is rejected too. Dismissing the dialog
+ * answers `cancelled`; a dialog
  * dismissed by the call's abort answers `reject_once` — the call's
  * `AbortSignal` is passed through to `ctx.ui.select` (Pi 1.6.0
  * `ExtensionUIDialogOptions`), so a pending dialog can never outlive the
@@ -177,17 +178,79 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The file path of a tool call input. Vibe serializes effect inputs by alias
+ * (ProtocolModel `to_camel` with `serialize_by_alias=True`, dumped by_alias),
+ * so the wire key is `filePath`; `file_path` is kept as a fallback.
+ * Verified against vibe-acp 3.2.3 and 3.2.10 source; see
+ * docs/research/2027-01-01-askvibe-rawinput-wire-keys.md.
+ */
+function extractFilePath(rawInput: Record<string, unknown>): string | undefined {
+  for (const key of ['filePath', 'file_path']) {
+    const value = rawInput[key];
+    if (typeof value === 'string' && value.length > 0) return value;
+  }
+  return undefined;
+}
+
+// Control characters (C0, C1, DEL), format characters (bidi overrides and
+// isolates, zero width, tag characters) and the line / paragraph separators.
+const DISPLAY_UNSAFE_CHAR_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+
+/**
+ * Display sanitiser for user-visible text that carries Vibe-controlled input
+ * (permission dialog title, option labels and preview, files-touched list,
+ * error texts, `details.lastTool` / `vibeModeId` / `modeNote` — Sourcery
+ * 5118952843): Vibe must not inject raw control characters into the UI, nor
+ * invisible format characters that reorder or hide what the user reads. The
+ * streamed answer is markdown content and is deliberately not passed through.
+ * Newline, tab and carriage return become the visible escapes \n, \t, \r, so a
+ * multi-line value shows as one line; every other matched character becomes
+ * \uXXXX, or \u{XXXXX} above U+FFFF. Used ONLY for display — rawInput,
+ * details.filesTouched and the dedup in collectFilePath keep the raw value,
+ * so no allow/deny or collection decision ever sees a sanitised string.
+ */
+function sanitizeDisplayText(value: string): string {
+  return value.replace(DISPLAY_UNSAFE_CHAR_RE, (char) => {
+    if (char === '\n') return '\\n';
+    if (char === '\t') return '\\t';
+    if (char === '\r') return '\\r';
+    const code = char.codePointAt(0) ?? 0;
+    const hex = code.toString(16).padStart(4, '0');
+    return code > 0xffff ? `\\u{${hex}}` : `\\u${hex}`;
+  });
+}
+
 /** Short preview of a tool call's input for the permission dialog (command / paths / raw JSON, capped). */
 function permissionPreview(rawInput: unknown): string {
   if (!isPlainObject(rawInput)) return '';
   const parts: string[] = [];
-  for (const key of ['command', 'file_path', 'path', 'pattern']) {
+  for (const key of ['command', 'path', 'pattern']) {
     const value = rawInput[key];
-    if (typeof value === 'string' && value.length > 0) parts.push(`${key}: ${value}`);
+    if (typeof value === 'string' && value.length > 0) {
+      parts.push(`${key}: ${sanitizeDisplayText(value)}`);
+    }
+  }
+  // File path: Vibe sends the camelCase alias `filePath` on the wire (verified
+  // against vibe-acp 3.2.3 and 3.2.10, see
+  // docs/research/2027-01-01-askvibe-rawinput-wire-keys.md); `file_path` is a
+  // defensive fallback. Label the preview with the key actually read; when both
+  // are present, show only `filePath`.
+  const wireValue = rawInput['filePath'];
+  const fallbackValue = rawInput['file_path'];
+  if (typeof wireValue === 'string' && wireValue.length > 0) {
+    parts.push(`filePath: ${sanitizeDisplayText(wireValue)}`);
+  } else if (typeof fallbackValue === 'string' && fallbackValue.length > 0) {
+    parts.push(`file_path: ${sanitizeDisplayText(fallbackValue)}`);
   }
   if (parts.length === 0) {
     const json = JSON.stringify(rawInput);
-    if (json) parts.push(json.length > 400 ? `${json.slice(0, 400)}…` : json);
+    if (json) {
+      // JSON.stringify escapes C0 controls already, but not DEL, C1, format
+      // characters or U+2028/U+2029 — sanitise the fallback too.
+      const safe = sanitizeDisplayText(json);
+      parts.push(safe.length > 400 ? `${safe.slice(0, 400)}…` : safe);
+    }
   }
   return parts.length > 0 ? `\n${parts.join('\n')}` : '';
 }
@@ -195,8 +258,8 @@ function permissionPreview(rawInput: unknown): string {
 /** Collects the file path of a tool call input (ADR-0004 changed-files list). */
 function collectFilePath(rawInput: unknown, files: string[]): void {
   if (!isPlainObject(rawInput)) return;
-  const filePath = rawInput['file_path'];
-  if (typeof filePath === 'string' && filePath.length > 0 && !files.includes(filePath)) {
+  const filePath = extractFilePath(rawInput);
+  if (filePath !== undefined && !files.includes(filePath)) {
     files.push(filePath);
   }
 }
@@ -213,7 +276,7 @@ function formatAnswer(
     : answer;
   if (files.length > 0) {
     if (text.length > 0 && !text.endsWith('\n')) text += '\n';
-    text += `\nFiles touched by Vibe:\n${files.map((f) => `- ${f}`).join('\n')}`;
+    text += `\nFiles touched by Vibe:\n${files.map((f) => `- ${sanitizeDisplayText(f)}`).join('\n')}`;
   }
   if (text.length === 0) text = '(vibe-acp returned no text answer)';
   return { text, truncated };
@@ -247,6 +310,21 @@ function pickOption(
   optionId: string
 ): acp.PermissionOption | undefined {
   return options.find((o) => o.optionId === optionId);
+}
+
+/**
+ * Numbers repeated dialog labels (` (2)`, ` (3)`, …): sanitising can make
+ * different option names read the same, and the picked option is looked up by
+ * its label.
+ */
+function uniqueLabels(labels: readonly string[]): string[] {
+  const unique: string[] = [];
+  for (const label of labels) {
+    let candidate = label;
+    for (let n = 2; unique.includes(candidate); n += 1) candidate = `${label} (${n})`;
+    unique.push(candidate);
+  }
+  return unique;
 }
 
 /** A permission option that Vibe would persist (`allow_always*`, by kind or id prefix). */
@@ -385,11 +463,11 @@ export class AskVibeManager {
         // not actually set. With nothing advertised, the resolver echoes the
         // request as a last resort and set is false — report the session's
         // current mode (or an explicit unknown) instead.
-        details.vibeModeId = resolution.set
-          ? resolution.modeId
-          : (modes?.currentModeId ?? 'unknown');
+        details.vibeModeId = sanitizeDisplayText(
+          resolution.set ? resolution.modeId : (modes?.currentModeId ?? 'unknown')
+        );
         if (resolution.note) {
-          details.modeNote = resolution.note;
+          details.modeNote = sanitizeDisplayText(resolution.note);
           this.errorSink({
             severity: 'warning',
             category: 'ask-vibe',
@@ -423,7 +501,7 @@ export class AskVibeManager {
             });
           } else if (event.type === 'tool_call') {
             collectFilePath(event.toolCall.rawInput, details.filesTouched);
-            details.lastTool = event.toolCall.title ?? event.toolCall.name;
+            details.lastTool = sanitizeDisplayText(event.toolCall.title ?? event.toolCall.name);
             hooks.onUpdate?.({
               content: [{ type: 'text', text: previewText(answer) }],
               details: { ...details },
@@ -457,9 +535,8 @@ export class AskVibeManager {
         // After a user abort Vibe may also exit or fail the prompt instead of
         // settling it. The signal alone decides: 'aborted' (abort watchdog) is only
         // raised by session.cancel(), which runs only from onAbort above.
-        const text = hooks.signal?.aborted
-          ? abortedText(classified.message, answer, details)
-          : classified.message;
+        const notice = sanitizeDisplayText(classified.message);
+        const text = hooks.signal?.aborted ? abortedText(notice, answer, details) : notice;
         return { content: [{ type: 'text', text }], details, isError: true };
       } finally {
         hooks.signal?.removeEventListener('abort', onAbort);
@@ -471,7 +548,8 @@ export class AskVibeManager {
       // setup failures: disposed manager, dead child, failed session/new, …
       const classified = classifyAcpError(error);
       details.error = classified.kind;
-      return { content: [{ type: 'text', text: classified.message }], details, isError: true };
+      const text = sanitizeDisplayText(classified.message);
+      return { content: [{ type: 'text', text }], details, isError: true };
     } finally {
       this.uiState = { hasUI: false };
     }
@@ -480,7 +558,8 @@ export class AskVibeManager {
   /**
    * ADR-0004 permission bridge (installed as the process `permissionHandler`):
    * with a UI the request is shown via `ctx.ui.select` (Vibe's labels, with
-   * the suffix ` (this Pi session)` on persisting options, + title/preview);
+   * the suffix ` (this Pi session)` on persisting options and numbered when
+   * two would read the same, + title/preview);
    * headless it is rejected unless
    * `askVibe.autoApprove` (explicit opt-in, never default) answers
    * `allow_once`. Automatic answers match exact optionIds, never the kind
@@ -500,6 +579,13 @@ export class AskVibeManager {
     const session = proc.getSession(params.sessionId);
     const info = session?.toolCallInfo(params.toolCall.toolCallId);
     const title = params.toolCall.title ?? info?.title ?? 'Vibe requests permission';
+    // A permission request can arrive without a preceding tool_call update (the
+    // issue-#91 shape — Sourcery 5118952846), or that update carried no
+    // rawInput: fall back to the request's own rawInput so the preview still
+    // shows the path. Display only, no decision reads it. permissionPreview
+    // reads the wire keys filePath first, file_path fallback — the same order as
+    // extractFilePath.
+    const previewRawInput = info?.rawInput ?? params.toolCall.rawInput;
     const allowOnce = pickOption(params.options, PERMISSION_OPTION_ALLOW_ONCE);
     const rejectOnce = pickOption(params.options, PERMISSION_OPTION_REJECT_ONCE);
     const selected = (option: acp.PermissionOption): acp.RequestPermissionResponse => ({
@@ -518,15 +604,19 @@ export class AskVibeManager {
     if (grantKey !== undefined && this.sessionGrants.has(grantKey) && allowOnce) {
       return selected(allowOnce);
     }
-    // persisting options are labelled with what they really do here
-    const labels = params.options.map((o) =>
-      isPersistingOption(o) ? `${o.name} (this Pi session)` : o.name
+    // persisting options are labelled with what they really do here; the picked
+    // label is looked up in this same array, the answer carries the optionId
+    const labels = uniqueLabels(
+      params.options.map((o) => {
+        const name = sanitizeDisplayText(o.name);
+        return isPersistingOption(o) ? `${name} (this Pi session)` : name;
+      })
     );
     // The call's AbortSignal is passed through (Pi 1.6.0 ExtensionUIDialogOptions),
     // so a pending dialog can never outlive the call: on abort Pi dismisses it.
     // No extra timeout is set — the signal already bounds the dialog to the call.
     const picked = await select(
-      `${title}${permissionPreview(info?.rawInput)}`,
+      `${sanitizeDisplayText(title)}${permissionPreview(previewRawInput)}`,
       labels,
       signal ? { signal } : undefined
     );

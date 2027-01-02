@@ -42,6 +42,25 @@ Semantic Versioning.
 
 ### Fixed
 
+- AskVibe (ADR-0004) missed read paths in permission previews and the
+  changed-files list: Vibe serializes effect inputs by alias, so
+  `FileReadEffectInput.file_path` arrives on the wire as `filePath`, which the
+  rawInput readers in `src/ask-vibe.ts` did not recognize. Both now read
+  `filePath` first and fall back to `file_path`; the permission preview label
+  names the key actually read. Wire-key behaviour verified against vibe-acp
+  3.2.3 and 3.2.10 source (see
+  `docs/research/2027-01-01-askvibe-rawinput-wire-keys.md`); no live ACP
+  integration run was performed. Found during the provider-mode permission
+  review.
+- AskVibe no longer shows raw control characters from Vibe-controlled text in
+  the permission dialog (title, option labels, preview), the files-touched list,
+  error texts and the result details: they appear as visible escapes. This also
+  covers invisible Unicode format characters (bidirectional overrides, zero
+  width and tag characters). A multi-line command therefore shows as one line
+  with literal `\n`. Option labels that would read the same are numbered. The
+  streamed answer is unchanged. A permission request whose tool call was not
+  announced, or was announced without input, now shows the requested path in
+  its preview.
 - An otherwise allowed provider-mode permission request whose options omit the
   wanted exact optionId is still answered `cancelled`, but no longer silently:
   exactly one sanitised error `permission-anomaly` record with constant text is
